@@ -161,8 +161,10 @@ func TestRPAFilters(t *testing.T) {
 		t.Fatal("no cfheaders")
 	}
 
-	conn.peer.QueueMessage(wire.NewMsgGetCFilters(wire.GCSFilterInputPrefix, 0, bestHash), nil)
-	for height := int32(0); height <= tip; height++ {
+	// With 1-minute blocks the chain is longer than one request may ask for.
+	first := max(0, tip+1-wire.MaxGetCFiltersReqRange)
+	conn.peer.QueueMessage(wire.NewMsgGetCFilters(wire.GCSFilterInputPrefix, uint32(first), bestHash), nil)
+	for height := first; height <= tip; height++ {
 		select {
 		case msg := <-conn.filters:
 			if msg.FilterType != wire.GCSFilterInputPrefix || msg.BlockHash != hashes[height] ||
@@ -175,8 +177,8 @@ func TestRPAFilters(t *testing.T) {
 		}
 	}
 
-	// The chain is shorter than the checkpoint interval, so the answer
-	// lists no headers, for filter type 2.
+	// The answer lists a header for each whole checkpoint interval, none for
+	// a shorter chain, for filter type 2.
 	conn.peer.QueueMessage(wire.NewMsgGetCFCheckpt(wire.GCSFilterInputPrefix, bestHash), nil)
 	select {
 	case msg := <-conn.checkpts:
