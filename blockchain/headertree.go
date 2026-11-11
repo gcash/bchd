@@ -334,6 +334,7 @@ func (t *headerTree) prune(b *BlockChain) {
 type HeaderState struct {
 	Hash   chainhash.Hash
 	Height int32
+	Ticks  int64
 
 	// Work is the work of the chain up to and including the block, and
 	// WorkCmp compares it with the tip's: it is -1 when it is less, 0 when
@@ -377,6 +378,7 @@ func (b *BlockChain) ProcessBlockHeaders(headers []*wire.BlockHeader, peerID int
 	return &HeaderState{
 		Hash:    node.hash,
 		Height:  node.height,
+		Ticks:   node.ticks,
 		Work:    new(big.Int).Set(node.workSum),
 		WorkCmp: node.workSum.Cmp(b.bestChain.Tip().workSum),
 	}, -1, nil
@@ -469,6 +471,7 @@ func (b *BlockChain) BestHeader() *HeaderState {
 	return &HeaderState{
 		Hash:    best.hash,
 		Height:  best.height,
+		Ticks:   best.ticks,
 		Work:    new(big.Int).Set(best.workSum),
 		WorkCmp: best.workSum.Cmp(tip.workSum),
 	}
