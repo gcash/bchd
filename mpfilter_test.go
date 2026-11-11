@@ -473,8 +473,7 @@ func TestMpTxsMaxBytesCap(t *testing.T) {
 		ChainParams:            params,
 		FetchUtxoView:          chain.FetchUtxoView,
 		FetchUtxoEntryUncached: chain.FetchUtxoEntryUncached,
-		BestHeight:             func() int32 { return chain.BestSnapshot().Height },
-		MedianTimePast:         func() time.Time { return chain.BestSnapshot().MedianTime },
+		BestSnapshot:           chain.BestSnapshot,
 		CalcSequenceLock: func(tx *bchutil.Tx, view *blockchain.UtxoViewpoint) (*blockchain.SequenceLock, error) {
 			return chain.CalcSequenceLock(tx, view, true)
 		},
