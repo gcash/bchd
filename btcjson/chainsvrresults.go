@@ -145,6 +145,7 @@ type GetBlockChainInfoResult struct {
 	Difficulty           float64                             `json:"difficulty"`
 	MedianTime           int64                               `json:"mediantime"`
 	VerificationProgress float64                             `json:"verificationprogress,omitempty"`
+	InitialBlockDownload bool                                `json:"initialblockdownload"`
 	SyncHeight           uint64                              `json:"syncheight,omitempty"`
 	Pruned               bool                                `json:"pruned"`
 	PruneHeight          int32                               `json:"pruneheight,omitempty"`
@@ -318,6 +319,13 @@ type ListBannedResult struct {
 	BanReason     string `json:"ban_reason"`
 	BanDuration   int64  `json:"ban_duration"`
 	TimeRemaining int64  `json:"time_remaining"`
+}
+
+// ListBcmrIdentitiesResult models the data returned from the listbcmridentities
+// command.
+type ListBcmrIdentitiesResult struct {
+	Identities []GetBcmrIdentityResult `json:"identities"`
+	More       bool                    `json:"more"`
 }
 
 // GetPeerInfoResult models the data returned from the getpeerinfo command.

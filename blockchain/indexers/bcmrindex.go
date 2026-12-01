@@ -148,6 +148,8 @@ var bcmrBucketNames = [bcmrTop][]byte{
 // mempool spends.  The index manager hands the index the chain before it
 // initializes it.
 type bcmrChain interface {
+	BestSnapshot() *blockchain.BestState
+	NextBlockSizeLimit(prevHash *chainhash.Hash) (uint64, error)
 	BlockHashByHeight(height int32) (*chainhash.Hash, error)
 	FetchSpendJournal(block *bchutil.Block) ([]blockchain.SpentTxOut, error)
 	FetchUtxoEntry(outpoint wire.OutPoint) (*blockchain.UtxoEntry, error)
@@ -369,7 +371,8 @@ func (idx *BcmrIndex) ConnectBlock(dbTx database.Tx, block *bchutil.Block,
 	// A block before CashTokens activated can create no token, and only
 	// extends an authchain the index already tracks.
 	tokensActive := block.Height() > idx.chainParams.Upgrade9ForkHeight
-	if !idx.blockMatters(block, tokensActive) {
+	firstAt, first, matters := idx.blockMatters(block, tokensActive)
+	if !matters {
 		return nil
 	}
 
@@ -383,11 +386,14 @@ func (idx *BcmrIndex) ConnectBlock(dbTx database.Tx, block *bchutil.Block,
 		w:       w,
 		block:   block,
 		stxos:   stxos,
+		firstAt: firstAt,
+		first:   first,
 		added:   make(map[chainhash.Hash]uint64),
 		removed: make(map[chainhash.Hash]struct{}),
 	}
 	txs := block.Transactions()
-	for _, i := range bcmrTxOrder(txs) {
+	c.positions = bcmrTxPositions(txs)
+	for _, i := range bcmrTxOrder(txs, c.positions) {
 		if err := c.connectTx(i, tokensActive); err != nil {
 			return err
 		}
@@ -396,29 +402,46 @@ func (idx *BcmrIndex) ConnectBlock(dbTx database.Tx, block *bchutil.Block,
 }
 
 // blockMatters returns whether the block extends an authchain the index
-// tracks, creates a token category or holds a publication.  A transaction that
-// spends the identity output of a transaction in the same block extends an
-// authchain only if that transaction does, so this needs no order of the
-// block's transactions.
-func (idx *BcmrIndex) blockMatters(block *bchutil.Block, tokensActive bool) bool {
-	for _, tx := range block.Transactions() {
+// tracks, creates a token category or holds a publication, with the position of
+// the first transaction that does and what it parsed of it, for connecting it.
+// The transactions before it hold no publication and, with tokensActive,
+// create no category.  A transaction that spends the identity output of a
+// transaction in the same block extends an authchain only if that transaction
+// does, so this needs no order of the block's transactions.  Most blocks don't
+// matter, so it keeps nothing of each transaction it reads.
+func (idx *BcmrIndex) blockMatters(block *bchutil.Block, tokensActive bool) (int, bcmrParsedTx, bool) {
+	for i, tx := range block.Transactions() {
 		msgTx := tx.MsgTx()
-		if bcmr.ParsePublication(msgTx) != nil {
-			return true
+		var p bcmrParsedTx
+		p.pub, p.pubRead = bcmr.ParsePublication(msgTx), true
+		if p.pub != nil {
+			return i, p, true
 		}
 		for _, in := range msgTx.TxIn {
 			if in.PreviousOutPoint.Index != 0 {
 				continue
 			}
 			if _, ok := idx.heads[in.PreviousOutPoint.Hash]; ok {
-				return true
+				return i, p, true
 			}
 		}
-		if tokensActive && len(bcmr.Geneses(msgTx)) > 0 {
-			return true
+		if tokensActive {
+			p.geneses, p.genesesRead = bcmr.Geneses(msgTx), true
+			if len(p.geneses) > 0 {
+				return i, p, true
+			}
 		}
 	}
-	return false
+	return 0, bcmrParsedTx{}, false
+}
+
+// bcmrParsedTx is what was parsed of a transaction of a block, so that it
+// isn't parsed again: its publication and its geneses, each when read.
+type bcmrParsedTx struct {
+	pub         *bcmr.Publication
+	pubRead     bool
+	geneses     []bcmr.Genesis
+	genesesRead bool
 }
 
 // DisconnectBlock is invoked by the index manager when a block has been
@@ -599,33 +622,13 @@ func fetchBcmrIdentityState(dbTx database.Tx, authbase *chainhash.Hash) (*bcmrId
 	if err != nil {
 		return nil, err
 	}
-	state := &bcmrIdentityState{}
-	var segmentID uint64
-	if raw := w.get(bcmrIdentities, authbase[:]); raw != nil {
-		id, err := deserializeBcmrIdentity(raw)
-		if err != nil {
-			return nil, err
-		}
-		state.identity = id
-		segmentID, state.place = id.segment, id.place
-	} else {
-		raw := w.get(bcmrLinks, authbase[:])
-		if raw == nil {
-			return nil, nil
-		}
-		link, err := deserializeBcmrLink(raw)
-		if err != nil {
-			return nil, err
-		}
-		segmentID, state.place = link.segment, link.place
+	state, segmentID, err := startBcmrIdentityState(w, authbase)
+	if state == nil || err != nil {
+		return nil, err
 	}
 
 	for {
-		raw := w.get(bcmrSegments, bcmrSegmentKey(segmentID))
-		if raw == nil {
-			return nil, AssertError(fmt.Sprintf("BCMR segment %d is missing", segmentID))
-		}
-		s, err := deserializeBcmrSegment(raw)
+		s, err := readBcmrSegment(w, segmentID)
 		if err != nil {
 			return nil, err
 		}
@@ -649,6 +652,154 @@ func fetchBcmrIdentityState(dbTx database.Tx, authbase *chainhash.Hash) (*bcmrId
 		}
 		segmentID = s.next
 	}
+}
+
+// startBcmrIdentityState returns the state of the identity with the passed
+// authbase with only its genesis supply and the authbase's place, and the
+// segment that holds the authbase, or a nil state if the index tracks no such
+// link.
+func startBcmrIdentityState(w *bcmrWriter, authbase *chainhash.Hash) (*bcmrIdentityState, uint64, error) {
+	state := &bcmrIdentityState{}
+	if raw := w.get(bcmrIdentities, authbase[:]); raw != nil {
+		id, err := deserializeBcmrIdentity(raw)
+		if err != nil {
+			return nil, 0, err
+		}
+		state.identity = id
+		state.place = id.place
+		return state, id.segment, nil
+	}
+	raw := w.get(bcmrLinks, authbase[:])
+	if raw == nil {
+		return nil, 0, nil
+	}
+	link, err := deserializeBcmrLink(raw)
+	if err != nil {
+		return nil, 0, err
+	}
+	state.place = link.place
+	return state, link.segment, nil
+}
+
+// readBcmrSegment reads a segment the index holds.
+func readBcmrSegment(w *bcmrWriter, id uint64) (*bcmrSegment, error) {
+	raw := w.get(bcmrSegments, bcmrSegmentKey(id))
+	if raw == nil {
+		return nil, AssertError(fmt.Sprintf("BCMR segment %d is missing", id))
+	}
+	return deserializeBcmrSegment(raw)
+}
+
+// bcmrSuffix is what the state of an identity needs of the segments from one
+// on: the authhead and whether it burned the identity, the newest link of
+// those segments with a well-formed publication, the number of segments and
+// the links they hold.
+type bcmrSuffix struct {
+	head     chainhash.Hash
+	burned   bool
+	pubLink  chainhash.Hash
+	segments int
+	length   uint32
+}
+
+// bcmrSuffixes holds the suffixes of the segments read in one database
+// transaction, so that authchains that join are read once from where they
+// join, however many identities run through them.
+type bcmrSuffixes map[uint64]*bcmrSuffix
+
+// suffix returns the suffix of the segments from the passed one on, reading
+// the segments it doesn't hold yet.
+func (suffixes bcmrSuffixes) suffix(w *bcmrWriter, id uint64) (*bcmrSuffix, error) {
+	// Only what a suffix takes of each segment is kept on the way, as an
+	// authchain can run through millions of them: the authhead and whether
+	// it burned the identity come from the last.
+	type read struct {
+		id      uint64
+		pubLink chainhash.Hash
+		length  uint32
+	}
+	var walked []read
+	var head chainhash.Hash
+	var burned bool
+	for id != 0 {
+		if _, ok := suffixes[id]; ok {
+			break
+		}
+		if len(walked) >= bcmrMaxPathSegments {
+			return nil, AssertError(fmt.Sprintf("BCMR segment %d leads "+
+				"through too many segments", walked[0].id))
+		}
+		s, err := readBcmrSegment(w, id)
+		if err != nil {
+			return nil, err
+		}
+		walked = append(walked, read{id, s.pubLink, s.length})
+		head, burned = s.head, s.burned
+		id = s.next
+	}
+	after := suffixes[id]
+	for i := len(walked) - 1; i >= 0; i-- {
+		s := walked[i]
+		suffix := &bcmrSuffix{head: head, burned: burned, pubLink: s.pubLink,
+			segments: 1, length: s.length}
+		if after != nil {
+			suffix.head, suffix.burned = after.head, after.burned
+			suffix.segments += after.segments
+			suffix.length += after.length
+			if after.pubLink != (chainhash.Hash{}) {
+				suffix.pubLink = after.pubLink
+			}
+		}
+		suffixes[walked[i].id] = suffix
+		after = suffix
+	}
+	return after, nil
+}
+
+// fetchBcmrIdentitySummary returns the state of the identity with the passed
+// authbase as fetchBcmrIdentityState does, but without its path, which only a
+// query for the authchain needs, so that the segments in suffixes aren't read
+// again.  Its lengths hold the length of the whole path.
+func fetchBcmrIdentitySummary(dbTx database.Tx, authbase *chainhash.Hash,
+	suffixes bcmrSuffixes) (*bcmrIdentityState, error) {
+
+	w, err := newBcmrWriter(dbTx)
+	if err != nil {
+		return nil, err
+	}
+	state, segmentID, err := startBcmrIdentityState(w, authbase)
+	if state == nil || err != nil {
+		return nil, err
+	}
+	first, err := readBcmrSegment(w, segmentID)
+	if err != nil {
+		return nil, err
+	}
+	state.head, state.burned = first.head, first.burned
+	length := first.length
+
+	// In the segment that holds the authbase, only the links from the
+	// authbase on are the identity's.
+	if first.pubLink != (chainhash.Hash{}) && first.pubPlace >= state.place {
+		state.pubLink = first.pubLink
+	}
+	if first.next != 0 {
+		after, err := suffixes.suffix(w, first.next)
+		if err != nil {
+			return nil, err
+		}
+		if 1+after.segments > bcmrMaxPathSegments {
+			return nil, AssertError(fmt.Sprintf("BCMR identity %v runs "+
+				"through too many segments", authbase))
+		}
+		state.head, state.burned = after.head, after.burned
+		length += after.length
+		if after.pubLink != (chainhash.Hash{}) {
+			state.pubLink = after.pubLink
+		}
+	}
+	state.lengths = []uint32{length}
+	return state, nil
 }
 
 // DropBcmrIndex drops the BCMR index from the provided database if it exists.

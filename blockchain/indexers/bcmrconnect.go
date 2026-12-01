@@ -19,12 +19,9 @@ import (
 // which each one comes after the transactions of the block whose outputs it
 // spends.  Blocks list their transactions by txid since the canonical
 // transaction ordering upgrade, so a link can come before the link whose
-// identity output it spends.
-func bcmrTxOrder(txs []*bchutil.Tx) []int {
-	positions := make(map[chainhash.Hash]int, len(txs))
-	for i, tx := range txs {
-		positions[*tx.Hash()] = i
-	}
+// identity output it spends.  positions is where each transaction is, by its
+// txid, which the connector keeps too, so that it's built once a block.
+func bcmrTxOrder(txs []*bchutil.Tx, positions map[chainhash.Hash]int) []int {
 	children := make([][]int, len(txs))
 	parents := make([]int, len(txs))
 	for i, tx := range txs {
@@ -80,6 +77,13 @@ type bcmrConnector struct {
 
 	// blocks are the blocks read to find authbases in.
 	blocks bcmrBlockCache
+
+	// firstAt is the position of the first of the block's transactions that
+	// blockMatters found to matter, and first what it parsed of it.  It
+	// stopped there, and those before it hold no publication and create no
+	// category.
+	firstAt int
+	first   bcmrParsedTx
 }
 
 // head returns the segment of which hash is the current head, if it is one.
@@ -148,6 +152,32 @@ func (c *bcmrConnector) putIdentity(authbase chainhash.Hash, id *bcmrIdentity) e
 	return c.w.put(bcmrIdentities, authbase[:], serializeBcmrIdentity(id))
 }
 
+// bcmrTxPositions returns the position of each of a block's transactions, by
+// txid.
+func bcmrTxPositions(txs []*bchutil.Tx) map[chainhash.Hash]int {
+	positions := make(map[chainhash.Hash]int, len(txs))
+	for i, tx := range txs {
+		positions[*tx.Hash()] = i
+	}
+	return positions
+}
+
+// bcmrStxoStarts returns where the spent outputs of each of a block's
+// transactions start in its spend journal, which lists them in the order of
+// the transactions and their inputs, the coinbase spending none, and how many
+// spent outputs the block has.
+func bcmrStxoStarts(txs []*bchutil.Tx) ([]int, int) {
+	starts := make([]int, len(txs))
+	n := 0
+	for k, tx := range txs {
+		starts[k] = n
+		if k > 0 {
+			n += len(tx.MsgTx().TxIn)
+		}
+	}
+	return starts, n
+}
+
 // txLoc returns where the transaction at position i of the block is.
 func (c *bcmrConnector) txLoc(i int) (wire.TxLoc, error) {
 	if c.locs == nil {
@@ -164,11 +194,7 @@ func (c *bcmrConnector) txLoc(i int) (wire.TxLoc, error) {
 // passed txid, if the block has it.
 func (c *bcmrConnector) position(hash chainhash.Hash) (int, bool) {
 	if c.positions == nil {
-		txs := c.block.Transactions()
-		c.positions = make(map[chainhash.Hash]int, len(txs))
-		for i, tx := range txs {
-			c.positions[*tx.Hash()] = i
-		}
+		c.positions = bcmrTxPositions(c.block.Transactions())
 	}
 	i, ok := c.positions[hash]
 	return i, ok
@@ -190,15 +216,7 @@ func (c *bcmrConnector) spentOutput(i, j int) (*blockchain.SpentTxOut, error) {
 		c.stxos = stxos
 	}
 	if c.stxoStarts == nil {
-		txs := c.block.Transactions()
-		starts := make([]int, len(txs))
-		n := 0
-		for k, tx := range txs {
-			starts[k] = n
-			if k > 0 {
-				n += len(tx.MsgTx().TxIn)
-			}
-		}
+		starts, n := bcmrStxoStarts(c.block.Transactions())
 		if n != len(c.stxos) {
 			return nil, AssertError(fmt.Sprintf("block %v spends %d outputs, "+
 				"but has %d spent outputs", c.block.Hash(), n, len(c.stxos)))
@@ -262,8 +280,17 @@ func (c *bcmrConnector) authbaseLink(g bcmr.Genesis, i int) (*bcmrLink, bool, er
 	}, bcmrSpendsIdentity(msgTx), nil
 }
 
-// bcmrMaxReadBlocks is the size of the blocks that a bcmrBlockCache keeps.
+// bcmrMaxReadBlocks is the serialized size of the blocks that a bcmrBlockCache
+// keeps, unless it has a limit of its own.  Decoded, they take several times
+// that.
 var bcmrMaxReadBlocks = 256 << 20
+
+// bcmrMinWalkBlocks is the least serialized size of the blocks that the
+// walker's cache keeps, which is twice the largest block the network allows
+// now if that's more.  It lives for a whole pass, alongside the cache of the
+// block being connected, so it keeps less than that, but at least two of the
+// largest blocks, as walks near one another share the blocks they read.
+var bcmrMinWalkBlocks = 64 << 20
 
 // bcmrReadBlock is a block that the index read to find transactions in, with
 // what finding each of them takes, so that finding many in a block doesn't
@@ -283,11 +310,21 @@ type bcmrReadBlock struct {
 }
 
 // bcmrBlockCache keeps the blocks read while connecting a block or walking.  It
-// starts over once they pass bcmrMaxReadBlocks, so that a block whose
-// transactions reach into many others needs no more memory than that.
+// starts over once they pass its limit, or bcmrMaxReadBlocks without one, so
+// that a block whose transactions reach into many others needs no more memory
+// than that.
 type bcmrBlockCache struct {
 	blocks map[chainhash.Hash]*bcmrReadBlock
 	size   int
+	limit  int
+}
+
+// max returns the serialized size of the blocks the cache keeps.
+func (c *bcmrBlockCache) max() int {
+	if c.limit > 0 {
+		return c.limit
+	}
+	return bcmrMaxReadBlocks
 }
 
 // fetch returns the block with the passed hash, at the passed height, reading
@@ -309,16 +346,12 @@ func (c *bcmrBlockCache) fetch(dbTx database.Tx, hash *chainhash.Hash, height in
 	if err != nil {
 		return nil, err
 	}
-	txs := block.Transactions()
 	read := &bcmrReadBlock{
 		block:     block,
-		positions: make(map[chainhash.Hash]int, len(txs)),
+		positions: bcmrTxPositions(block.Transactions()),
 		locs:      locs,
 	}
-	for k, tx := range txs {
-		read.positions[*tx.Hash()] = k
-	}
-	if c.blocks == nil || c.size+len(raw) > bcmrMaxReadBlocks {
+	if c.blocks == nil || c.size+len(raw) > c.max() {
 		c.blocks = make(map[chainhash.Hash]*bcmrReadBlock)
 		c.size = 0
 	}
@@ -362,11 +395,24 @@ func (c *bcmrConnector) connectTx(i int, tokensActive bool) error {
 			spent = append(spent, in.PreviousOutPoint.Hash)
 		}
 	}
+	var parsed bcmrParsedTx
+	switch {
+	case i < c.firstAt:
+		parsed = bcmrParsedTx{pubRead: true, genesesRead: tokensActive}
+	case i == c.firstAt:
+		parsed = c.first
+	}
 	var geneses []bcmr.Genesis
 	if tokensActive {
-		geneses = bcmr.Geneses(msgTx)
+		geneses = parsed.geneses
+		if !parsed.genesesRead {
+			geneses = bcmr.Geneses(msgTx)
+		}
 	}
-	pub := bcmr.ParsePublication(msgTx)
+	pub := parsed.pub
+	if !parsed.pubRead {
+		pub = bcmr.ParsePublication(msgTx)
+	}
 	if len(spent) == 0 && len(geneses) == 0 && pub == nil {
 		return nil
 	}
@@ -390,9 +436,11 @@ func (c *bcmrConnector) connectTx(i int, tokensActive bool) error {
 	// the segment of each authhead it spends.  Any other identity output it
 	// spends is of a transaction the index doesn't track.
 	var fresh []bcmr.Genesis
+	isFresh := make(map[chainhash.Hash]struct{})
 	for _, g := range geneses {
 		if _, ok := c.head(g.Category); !ok {
 			fresh = append(fresh, g)
+			isFresh[g.Category] = struct{}{}
 		}
 	}
 	segments := make([]uint64, 0, len(spent))
@@ -547,7 +595,7 @@ func (c *bcmrConnector) connectTx(i int, tokensActive bool) error {
 
 	// A category whose authbase was an authhead starts where that is.
 	for _, g := range geneses {
-		if containsBcmrGenesis(fresh, g.Category) {
+		if _, ok := isFresh[g.Category]; ok {
 			continue
 		}
 		auth, err := c.link(g.Category)
@@ -574,16 +622,6 @@ func (c *bcmrConnector) connectTx(i int, tokensActive bool) error {
 		return nil
 	}
 	return c.addHead(txHash, segmentID)
-}
-
-// containsBcmrGenesis returns whether geneses creates the category.
-func containsBcmrGenesis(geneses []bcmr.Genesis, category chainhash.Hash) bool {
-	for _, g := range geneses {
-		if g.Category == category {
-			return true
-		}
-	}
-	return false
 }
 
 // finish stores the block's undo record and updates the heads of the index.

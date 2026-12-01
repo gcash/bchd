@@ -399,3 +399,34 @@ func BenchmarkExecuteArithmetic(b *testing.B) {
 		})
 	}
 }
+
+// BenchmarkUnparseScript serializes a parsed multisig script, as the sighash
+// does with the script code.
+func BenchmarkUnparseScript(b *testing.B) {
+	pops, err := parseScript(newBenchScripts(b).multisig)
+	if err != nil {
+		b.Fatal(err)
+	}
+	b.ReportAllocs()
+	for b.Loop() {
+		if _, err := unparseScript(pops); err != nil {
+			b.Fatal(err)
+		}
+	}
+}
+
+// BenchmarkBip143SigHash computes the signature hash of a P2SH multisig
+// input.
+func BenchmarkBip143SigHash(b *testing.B) {
+	pops, err := parseScript(newBenchScripts(b).multisig)
+	if err != nil {
+		b.Fatal(err)
+	}
+	tx := createSpendingTx(nil, nil, 0)
+	sigHashes := NewTxSigHashes(tx)
+	b.ReportAllocs()
+	for b.Loop() {
+		_, _, _ = calcBip143SignatureHash(pops, sigHashes,
+			SigHashAll|SigHashForkID|SigHashUTXO, tx, 0, 1000, true)
+	}
+}

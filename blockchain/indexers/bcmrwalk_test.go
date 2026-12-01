@@ -8,6 +8,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"maps"
 	"reflect"
 	"slices"
 	"strings"
@@ -17,6 +18,7 @@ import (
 	"github.com/gcash/bchd/chaincfg/chainhash"
 	"github.com/gcash/bchd/database"
 	"github.com/gcash/bchd/wire"
+	"github.com/gcash/bchutil"
 )
 
 // walk walks behind the segments left for the walker until none are left,
@@ -580,7 +582,7 @@ func TestBcmrWalkChainChanges(t *testing.T) {
 	c.connect(true, p)
 
 	// A block extends p's segment after the walk read it.
-	walk, err := c.idx.readBcmrWalk()
+	walk, err := c.idx.readBcmrWalk(new(bcmrBlockCache))
 	if err != nil || walk == nil {
 		t.Fatalf("reading a walk: %v, %v", walk, err)
 	}
@@ -598,7 +600,7 @@ func TestBcmrWalkChainChanges(t *testing.T) {
 	c.connect(true, s)
 	ps := bcmrTestTx([]wire.OutPoint{bcmrOutPoint(s)}, bcmrOut(), bcmrPub(2))
 	c.connect(true, ps)
-	walk, err = c.idx.readBcmrWalk()
+	walk, err = c.idx.readBcmrWalk(new(bcmrBlockCache))
 	if err != nil || walk == nil {
 		t.Fatalf("reading a walk: %v, %v", walk, err)
 	}
@@ -613,7 +615,7 @@ func TestBcmrWalkChainChanges(t *testing.T) {
 
 	// A disconnect and a connect put the block back.
 	c.connect(true, ps)
-	walk, err = c.idx.readBcmrWalk()
+	walk, err = c.idx.readBcmrWalk(new(bcmrBlockCache))
 	if err != nil || walk == nil {
 		t.Fatalf("reading a walk: %v, %v", walk, err)
 	}
@@ -640,7 +642,7 @@ func TestBcmrWalkChainChanges(t *testing.T) {
 	pg := bcmrTestTx([]wire.OutPoint{bcmrOutPoint(genesis)},
 		bcmrTokens(authbase.TxHash(), 5), bcmrPub(4))
 	c.connect(true, pg)
-	walk, err = c.idx.readBcmrWalk()
+	walk, err = c.idx.readBcmrWalk(new(bcmrBlockCache))
 	if err != nil || walk == nil {
 		t.Fatalf("reading a walk: %v, %v", walk, err)
 	}
@@ -663,7 +665,7 @@ func TestBcmrWalkChainChanges(t *testing.T) {
 		c.onJournal = nil
 		c.disconnect()
 	}
-	if _, err := c.idx.readBcmrWalk(); !errors.Is(err, errBcmrWalkAgain) {
+	if _, err := c.idx.readBcmrWalk(new(bcmrBlockCache)); !errors.Is(err, errBcmrWalkAgain) {
 		t.Errorf("reading while a disconnect removes the block read: %v", err)
 	}
 	if got := c.pending(); len(got) != 0 {
@@ -840,9 +842,208 @@ func TestBcmrBlockCache(t *testing.T) {
 		if len(cache.blocks) != 1 {
 			t.Errorf("%d blocks kept, want 1", len(cache.blocks))
 		}
+
+		// A cache with a limit of its own starts over at it, whatever
+		// the others keep, as the walker's does.
+		bcmrMaxReadBlocks = saved
+		own := bcmrBlockCache{limit: cache.size}
+		for _, block := range []*bchutil.Block{first, second} {
+			if _, err := own.fetch(dbTx, block.Hash(), block.Height()); err != nil {
+				return err
+			}
+		}
+		if len(own.blocks) != 1 {
+			t.Errorf("%d blocks kept under the cache's own limit, want 1",
+				len(own.blocks))
+		}
 		return nil
 	})
 	if err != nil {
 		t.Fatal(err)
+	}
+}
+
+// TestBcmrWalkCacheLimit ensures the walker's cache keeps twice the largest
+// block the network allows now, as ABLA moves that, but no less than
+// bcmrMinWalkBlocks, also when the chain can't say, which is less than the
+// others keep while blocks are 32 MB, as it lives for a whole pass alongside
+// the cache of the block being connected.
+func TestBcmrWalkCacheLimit(t *testing.T) {
+	c := newBcmrTestChain(t, 0)
+	c.connect(true, bcmrTestTx([]wire.OutPoint{c.funding()}, bcmrOut()))
+	if got := c.idx.newWalkCache().max(); got != bcmrMinWalkBlocks || got >= bcmrMaxReadBlocks {
+		t.Fatalf("with 32 MB blocks, the walker's cache keeps %d bytes, want %d, below %d",
+			got, bcmrMinWalkBlocks, bcmrMaxReadBlocks)
+	}
+	c.sizeLimit = 100000000
+	if got := c.idx.newWalkCache().max(); got != 200000000 {
+		t.Fatalf("with 100 MB blocks, the walker's cache keeps %d bytes, want 200000000", got)
+	}
+	c.sizeErr = errors.New("no limit")
+	if got := c.idx.newWalkCache().max(); got != bcmrMinWalkBlocks {
+		t.Fatalf("with no limit known, the walker's cache keeps %d bytes, want %d", got, bcmrMinWalkBlocks)
+	}
+	if got := new(BcmrIndex).newWalkCache().max(); got != bcmrMinWalkBlocks {
+		t.Fatalf("with no chain, the walker's cache keeps %d bytes, want %d", got, bcmrMinWalkBlocks)
+	}
+	if got := new(bcmrBlockCache).max(); got != bcmrMaxReadBlocks {
+		t.Fatalf("a cache with no limit keeps %d bytes, want %d", got, bcmrMaxReadBlocks)
+	}
+}
+
+// TestBcmrWalkChecksJournal ensures the walker refuses a block whose spend
+// journal has more spent outputs than its transactions spend, as the connector
+// does, rather than reading a transaction's from wherever they'd start.
+func TestBcmrWalkChecksJournal(t *testing.T) {
+	c := newBcmrTestChain(t, 0)
+	r1 := bcmrTestTx([]wire.OutPoint{c.funding()}, bcmrOut())
+	c.connect(true, r1)
+	p1 := bcmrTestTx([]wire.OutPoint{bcmrOutPoint(r1)}, bcmrOut(), bcmrPub(1))
+	published := c.connect(true, p1)
+
+	// One spent output too many in the block the walk reads it from.
+	journal := c.stxos[*published.Hash()]
+	c.stxos[*published.Hash()] = append(journal, journal[len(journal)-1])
+
+	err := c.idx.walkPending()
+	var assert AssertError
+	if !errors.As(err, &assert) || !strings.Contains(err.Error(), "spent outputs") {
+		t.Fatalf("walking behind a block with a wrong journal: %v", err)
+	}
+}
+
+// TestBcmrTxOrderTakesPositions ensures the order of a block's transactions
+// comes from the positions it's given, the map the connector keeps, rather than
+// one it builds again: a spend of a transaction the map doesn't have counts as
+// a spend of one outside the block.
+func TestBcmrTxOrderTakesPositions(t *testing.T) {
+	c := newBcmrTestChain(t, 0)
+	parent := bcmrTestTx([]wire.OutPoint{c.funding()}, bcmrOut())
+	child := bcmrTestTx([]wire.OutPoint{bcmrOutPoint(parent)}, bcmrOut())
+	txs := []*bchutil.Tx{bchutil.NewTx(child), bchutil.NewTx(parent)}
+
+	if got := bcmrTxOrder(txs, bcmrTxPositions(txs)); !reflect.DeepEqual(got, []int{1, 0}) {
+		t.Errorf("with every position, the order is %v, want [1 0]", got)
+	}
+	without := map[chainhash.Hash]int{*txs[0].Hash(): 0}
+	if got := bcmrTxOrder(txs, without); !reflect.DeepEqual(got, []int{0, 1}) {
+		t.Errorf("without the parent's position, the order is %v, want [0 1]", got)
+	}
+}
+
+// TestBcmrSuffixes ensures the suffix of a run of segments takes the authhead
+// and burn of the last, the newest publication of any, and the counts of all,
+// and that a run joining one already read takes those from where it joins.
+func TestBcmrSuffixes(t *testing.T) {
+	c := newBcmrTestChain(t, 0)
+	head := chainhash.Hash{3}
+	pub1, pub4 := chainhash.Hash{0x11}, chainhash.Hash{0x44}
+	segments := map[uint64]*bcmrSegment{
+		1: {length: 2, pubLink: pub1, next: 2},
+		2: {length: 3, next: 3},
+		3: {length: 5, head: head, burned: true},
+		4: {length: 7, pubLink: pub4, next: 2},
+	}
+	err := c.db.Update(func(dbTx database.Tx) error {
+		w, err := newBcmrWriter(dbTx)
+		if err != nil {
+			return err
+		}
+		for id, s := range segments {
+			if err := w.putSegment(id, s); err != nil {
+				return err
+			}
+		}
+		suffixes := make(bcmrSuffixes)
+		got, err := suffixes.suffix(w, 1)
+		if err != nil {
+			return err
+		}
+		want := bcmrSuffix{head: head, burned: true, pubLink: pub1, segments: 3, length: 10}
+		if *got != want {
+			t.Errorf("suffix from 1: %+v, want %+v", *got, want)
+		}
+		want = bcmrSuffix{head: head, burned: true, segments: 2, length: 8}
+		if *suffixes[2] != want {
+			t.Errorf("suffix from 2: %+v, want %+v", *suffixes[2], want)
+		}
+		got, err = suffixes.suffix(w, 4)
+		if err != nil {
+			return err
+		}
+		want = bcmrSuffix{head: head, burned: true, pubLink: pub4, segments: 3, length: 15}
+		if *got != want {
+			t.Errorf("suffix from 4, joining 2: %+v, want %+v", *got, want)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+// TestBcmrBlockMatters ensures blockMatters gives the position of the first
+// transaction that matters, with what it parsed of it, and nothing for a block
+// with none.
+func TestBcmrBlockMatters(t *testing.T) {
+	c := newBcmrTestChain(t, 0)
+	plain := bcmrTestTx([]wire.OutPoint{c.funding()}, bcmrOut())
+	other := bcmrTestTx([]wire.OutPoint{c.funding()}, bcmrOut())
+	published := bcmrTestTx([]wire.OutPoint{c.funding()}, bcmrOut(), bcmrPub(1))
+	block := func(txs ...*wire.MsgTx) *bchutil.Block {
+		return bchutil.NewBlock(&wire.MsgBlock{Transactions: txs})
+	}
+
+	if _, _, matters := c.idx.blockMatters(block(plain, other), false); matters {
+		t.Error("a block of plain transactions matters")
+	}
+	at, parsed, matters := c.idx.blockMatters(block(plain, other, published), false)
+	if !matters || at != 2 || !parsed.pubRead || parsed.pub == nil {
+		t.Errorf("a block with a publication third: %v, %d, %+v", matters, at, parsed)
+	}
+}
+
+// TestBcmrWalkSharesBlocks checks that the walks of one pass share the blocks
+// they read: a walk behind a second publication keeps what the walk behind
+// the first read, as two segments behind one block need it read only once.
+func TestBcmrWalkSharesBlocks(t *testing.T) {
+	c := newBcmrTestChain(t, 0)
+	r1 := bcmrTestTx([]wire.OutPoint{c.funding()}, bcmrOut())
+	r2 := bcmrTestTx([]wire.OutPoint{c.funding()}, bcmrOut())
+	shared := c.connect(true, r1, r2)
+	p1 := bcmrTestTx([]wire.OutPoint{bcmrOutPoint(r1)}, bcmrOut(), bcmrPub(1))
+	c.connect(true, p1)
+	p2 := bcmrTestTx([]wire.OutPoint{bcmrOutPoint(r2)}, bcmrOut(), bcmrPub(2))
+	c.connect(true, p2)
+
+	var blocks bcmrBlockCache
+	walk, err := c.idx.readBcmrWalk(&blocks)
+	if err != nil || walk == nil {
+		t.Fatalf("reading the first walk: %v, %v", walk, err)
+	}
+	if err := c.idx.writeBcmrWalk(walk); err != nil {
+		t.Fatal(err)
+	}
+	read := maps.Clone(blocks.blocks)
+	if _, ok := read[*shared.Hash()]; !ok {
+		t.Fatal("the first walk didn't read the shared block")
+	}
+	walk, err = c.idx.readBcmrWalk(&blocks)
+	if err != nil || walk == nil {
+		t.Fatalf("reading the second walk: %v, %v", walk, err)
+	}
+	// It found r2, which only the shared block holds, so it read that block,
+	// and from the cache, as it's the one the first walk read.
+	foundR2 := false
+	for _, tx := range walk.found {
+		foundR2 = foundR2 || tx.hash == r2.TxHash()
+	}
+	if !foundR2 {
+		t.Fatal("the second walk didn't find what's behind its publication")
+	}
+	for hash, block := range read {
+		if blocks.blocks[hash] != block {
+			t.Fatalf("the second walk read block %v again", hash)
+		}
 	}
 }

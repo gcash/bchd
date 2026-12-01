@@ -7,6 +7,7 @@ package indexers
 import (
 	"bytes"
 	"errors"
+	"slices"
 	"testing"
 
 	"github.com/gcash/bchd/chaincfg/chainhash"
@@ -148,6 +149,12 @@ func (c *bcmrTestChain) checkProof(t *testing.T, info *BcmrIdentityInfo, tx *wir
 		len(matches) != 1 || *matches[0] != hash || info.ProofIndex != index {
 
 		t.Errorf("the proof doesn't prove %v at index %d", hash, index)
+	}
+	if info.ProofBlock == nil || *info.ProofBlock.Hash() != *block.Hash() ||
+		info.ProofBlock.Height() != c.heights[hash] {
+
+		t.Errorf("the proof's block is %v, want %v at height %d", info.ProofBlock,
+			block.Hash(), c.heights[hash])
 	}
 }
 
@@ -345,15 +352,30 @@ func TestBcmrQueryMempoolGenesis(t *testing.T) {
 	yCat := y.TxHash()
 	gy := bcmrTestTx([]wire.OutPoint{bcmrOutPoint(y)}, bcmrTokens(yCat, 6), bcmrPub(2))
 
+	// An authbase in a block that the index doesn't track, as it has no
+	// publication, with another transaction before it in its block.
+	z := bcmrTestTx([]wire.OutPoint{c.funding()}, bcmrOut())
+	c.connect(true, bcmrTestTx([]wire.OutPoint{c.funding()}, bcmrOut()), z)
+	zCat := z.TxHash()
+	gz := bcmrTestTx([]wire.OutPoint{bcmrOutPoint(z)}, bcmrTokens(zCat, 8))
+
 	// The authhead of another identity.
 	links := bcmrTestAuthchain(c)
 	head := links[3]
 	hCat := head.TxHash()
 	gh := bcmrTestTx([]wire.OutPoint{bcmrOutPoint(head)}, bcmrTokens(hCat, 7))
 
-	mempool := newBcmrTestMempool(gx, y, gy, gh)
+	mempool := newBcmrTestMempool(gx, y, gy, gh, gz)
 
-	info := c.mustQuery(t, mempool, xCat, true, nil, 0)
+	info := c.mustQuery(t, mempool, zCat, true, nil, 0)
+	if info.Head.Hash != gz.TxHash() || info.GenesisSupply != 8 || info.Publication != nil {
+		t.Errorf("z: head %v, supply %d, publication %+v", info.Head.Hash,
+			info.GenesisSupply, info.Publication)
+	}
+	c.checkAuthchain(t, info, 0, false, z, gz)
+	c.checkProof(t, info, z, 0)
+
+	info = c.mustQuery(t, mempool, xCat, true, nil, 0)
 	if info.Head.Hash != gx.TxHash() || info.GenesisSupply != 5 || info.Publication == nil ||
 		info.Publication.Hash != xCat || info.Current {
 
@@ -439,5 +461,129 @@ func TestBcmrQueryMempoolGenesis(t *testing.T) {
 		[]byte{txscript.OP_TRUE}, wire.TokenData{}))
 	if _, err := c.query(t, newBcmrTestMempool(spend), lone.TxHash(), false, nil, 0); !errors.Is(err, ErrBcmrIdentityNotFound) {
 		t.Errorf("a spend that creates no token: %v", err)
+	}
+}
+
+// TestBcmrListIdentities checks that the pages of ListIdentities hold every
+// identity once, in order, each answered as a query is, and that an answer
+// comes from the chain alone.
+func TestBcmrListIdentities(t *testing.T) {
+	c := newBcmrTestChain(t, 0)
+	var want []chainhash.Hash
+	for range 5 {
+		want = append(want, bcmrTestAuthchain(c)[0].TxHash())
+	}
+	slices.SortFunc(want, func(a, b chainhash.Hash) int {
+		return bytes.Compare(a[:], b[:])
+	})
+
+	var got []chainhash.Hash
+	var after *chainhash.Hash
+	for pages := 0; ; pages++ {
+		infos, more, err := c.idx.ListIdentities(after, 2)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if pages > 5 {
+			t.Fatal("the pages don't end")
+		}
+		if more && len(infos) != 2 {
+			t.Fatalf("%d identities on a page with more", len(infos))
+		}
+		for _, info := range infos {
+			hash := info.Authbase
+			got = append(got, hash)
+			after = &hash
+			query := c.mustQuery(t, newBcmrTestMempool(), hash, false, nil, 0)
+			if info.Head.Hash != query.Head.Hash || info.Burned != query.Burned ||
+				info.GenesisSupply != query.GenesisSupply ||
+				info.Publication.Hash != query.Publication.Hash {
+
+				t.Fatalf("listed %+v, queried %+v", info, query)
+			}
+		}
+		if !more {
+			break
+		}
+	}
+	if !slices.Equal(got, want) {
+		t.Fatalf("listed %v, want %v", got, want)
+	}
+
+	// The page after the last is empty, and an authbase that isn't one still
+	// places a page.
+	infos, more, err := c.idx.ListIdentities(&want[len(want)-1], 10)
+	if err != nil || len(infos) != 0 || more {
+		t.Fatalf("after the last: %d identities, more %v, %v", len(infos), more, err)
+	}
+	between := want[1]
+	between[len(between)-1]++
+	infos, _, err = c.idx.ListIdentities(&between, 1)
+	if err != nil || len(infos) != 1 || infos[0].Authbase != want[2] {
+		t.Fatalf("after a hash that isn't an authbase: %+v, %v", infos, err)
+	}
+}
+
+// TestBcmrListJoinedIdentities checks that ListIdentities answers identities
+// whose authchains join as queries do, over the segments it shares: each link
+// of one authchain makes a token of the link before, some links start a
+// segment by spending an identity output the index doesn't track, and a
+// publication before an identity's authbase in its first segment isn't its.
+func TestBcmrListJoinedIdentities(t *testing.T) {
+	c := newBcmrTestChain(t, 0)
+	links := []*wire.MsgTx{bcmrTestTx([]wire.OutPoint{c.funding()}, bcmrOut())}
+	c.connect(true, links[0])
+	for i := 1; i <= 10; i++ {
+		prev := links[i-1]
+		ins := []wire.OutPoint{bcmrOutPoint(prev)}
+		if i == 4 || i == 8 {
+			untracked := c.funding()
+			untracked.Index = 0
+			ins = append(ins, untracked)
+		}
+		head := bcmrOut()
+		if i == 10 {
+			head = wire.NewTxOut(0, []byte{txscript.OP_RETURN}, wire.TokenData{})
+		}
+		outs := []*wire.TxOut{head, bcmrTokens(prev.TxHash(), uint64(i))}
+		switch i {
+		case 2, 6:
+			outs = append(outs, bcmrPub(byte(i), "p.example"))
+		case 9:
+			outs = append(outs, bcmrMalformedPub())
+		}
+		links = append(links, bcmrTestTx(ins, outs...))
+		c.connect(true, links[i])
+	}
+
+	infos, more, err := c.idx.ListIdentities(nil, 0)
+	if err != nil || more || len(infos) != 10 {
+		t.Fatalf("%d identities, more %v, %v", len(infos), more, err)
+	}
+	var noPublication int
+	for _, info := range infos {
+		query := c.mustQuery(t, newBcmrTestMempool(), info.Authbase, false, nil, 0)
+		if (info.Publication == nil) != (query.Publication == nil) ||
+			info.Publication != nil && info.Publication.Hash != query.Publication.Hash {
+
+			t.Fatalf("%v: listed publication %+v, queried %+v", info.Authbase,
+				info.Publication, query.Publication)
+		}
+		if info.Head.Hash != query.Head.Hash || info.Burned != query.Burned ||
+			info.Current != query.Current || info.GenesisSupply != query.GenesisSupply {
+
+			t.Fatalf("listed %+v, queried %+v", info, query)
+		}
+		if info.Head.Hash != links[10].TxHash() || !info.Burned {
+			t.Fatalf("%v: head %v, burned %v", info.Authbase, info.Head.Hash, info.Burned)
+		}
+		if info.Publication == nil {
+			noPublication++
+		}
+	}
+	// The tokens of links 7, 8 and 9 have no publication of their own: link
+	// 6's comes before the authbase of link 7's token, in its segment.
+	if noPublication != 3 {
+		t.Fatalf("%d identities without a publication, want 3", noPublication)
 	}
 }

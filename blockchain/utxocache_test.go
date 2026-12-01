@@ -5,8 +5,10 @@ import (
 	"encoding/binary"
 	"fmt"
 	"math"
+	"reflect"
 	"runtime"
 	"slices"
+	"strconv"
 	"testing"
 	"time"
 
@@ -972,5 +974,189 @@ func TestUtxoCacheReaddedOutputSpent(t *testing.T) {
 			}
 			requireRuleError(t, err, ErrMissingTxOut)
 		})
+	}
+}
+
+// TestUtxoCacheMemoryAccounting checks the cache's memory usage against the
+// heap it really uses, at sizes across the map's growth: just before it grows it
+// takes about 69 bytes per entry, and just after, its peak of about 119.  The
+// count can't be far under the heap at any of them, nor much over it.
+func TestUtxoCacheMemoryAccounting(t *testing.T) {
+	for _, n := range []int{13000, 15400, 55000, 61500, 214000, 241000, 428000} {
+		t.Run(strconv.Itoa(n), func(t *testing.T) {
+			testUtxoCacheMemoryAccounting(t, n)
+		})
+	}
+}
+
+func testUtxoCacheMemoryAccounting(t *testing.T, n int) {
+	var category [32]byte
+	category[0] = 1
+	token := wire.TokenData{CategoryID: category, BitField: wire.HAS_NFT |
+		wire.HAS_COMMITMENT_LENGTH | wire.HAS_AMOUNT, Amount: 1 << 40}
+
+	// Entries the cache creates from transaction outputs.
+	t.Run("created", func(t *testing.T) {
+		checkUtxoCacheMemory(t, n, func(i int) *UtxoEntry {
+			txOut := wire.NewTxOut(int64(i), make([]byte, 25), wire.TokenData{})
+			if i%10 == 0 {
+				txOut.TokenData = token
+				txOut.TokenData.Commitment = make([]byte, 40)
+			}
+			return NewUtxoEntry(txOut, 1, false)
+		})
+	})
+
+	// Token entries read from the database, which stores the token data
+	// in front of the script.
+	t.Run("loaded", func(t *testing.T) {
+		src := NewUtxoEntry(wire.NewTxOut(1000, make([]byte, 25), token), 1, false)
+		src.tokenData.Commitment = make([]byte, 40)
+		serialized, err := serializeUtxoEntry(src)
+		if err != nil {
+			t.Fatal(err)
+		}
+		checkUtxoCacheMemory(t, n, func(int) *UtxoEntry {
+			entry, err := DeserializeUtxoEntry(serialized)
+			if err != nil {
+				t.Fatal(err)
+			}
+			return entry
+		})
+	})
+}
+
+// checkUtxoCacheMemory adds n entries to a cache and checks its memory usage
+// against the heap growth.
+func checkUtxoCacheMemory(t *testing.T, n int, newEntry func(i int) *UtxoEntry) {
+	runtime.GC()
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	cache := newUtxoCache(nil, math.MaxUint64)
+	for i := range n {
+		op := wire.OutPoint{Hash: chainhash.Hash{byte(i), byte(i >> 8), byte(i >> 16)}}
+		if err := cache.addEntry(op, newEntry(i), false); err != nil {
+			t.Fatal(err)
+		}
+	}
+	runtime.GC()
+	runtime.ReadMemStats(&after)
+	heap := after.HeapAlloc - before.HeapAlloc
+	counted := cache.totalMemoryUsage()
+
+	// utxoMapEntrySize is below the map's measured peak, so the count can fall
+	// a little under the heap just after the map grows.
+	if counted < heap*96/100 || counted > heap*5/4 {
+		t.Fatalf("%d entries: cache counts %d bytes, heap grew %d", n, counted, heap)
+	}
+	runtime.KeepAlive(cache)
+}
+
+// TestDeserializeTokenUtxoScript checks that token entries read back keep
+// their script and token data, and that the script doesn't share the
+// serialized buffer.
+func TestDeserializeTokenUtxoScript(t *testing.T) {
+	var category [32]byte
+	category[0] = 1
+	token := wire.TokenData{CategoryID: category, BitField: wire.HAS_NFT |
+		wire.HAS_COMMITMENT_LENGTH, Commitment: []byte{1, 2, 3}}
+	pkScript := hexToBytes("76a914ee8bd501094a7d5ca318da2506de35e1cb025ddc88ac")
+
+	prefix := token.TokenDataBuffer()
+	script := append(prefix.Bytes(), pkScript...)
+	serialized := make([]byte, 52, 52+len(script))
+	binary.LittleEndian.PutUint32(serialized[36:], 100)
+	binary.LittleEndian.PutUint64(serialized[40:], 1000)
+	binary.LittleEndian.PutUint32(serialized[48:], uint32(len(script)))
+	serialized = append(serialized, script...)
+
+	_, entry, err := deserializeUtxoCommitmentFormat(serialized)
+	if err != nil {
+		t.Fatal(err)
+	}
+	clear(serialized)
+	if !bytes.Equal(entry.PkScript(), pkScript) {
+		t.Fatalf("script %x, want %x", entry.PkScript(), pkScript)
+	}
+	if !reflect.DeepEqual(entry.tokenData, token) {
+		t.Fatalf("token data %v, want %v", entry.tokenData, token)
+	}
+
+	src := NewUtxoEntry(wire.NewTxOut(1000, pkScript, token), 100, false)
+	serialized, err = serializeUtxoEntry(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	entry, err = DeserializeUtxoEntry(serialized)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.Equal(entry.PkScript(), pkScript) ||
+		!reflect.DeepEqual(entry.tokenData, token) {
+		t.Fatalf("got script %x, token data %v", entry.PkScript(),
+			entry.tokenData)
+	}
+}
+
+// TestDisconnectTokenUtxoScript checks that a token output restored from the
+// spend journal keeps its script, and that the script doesn't share the
+// journal's buffer.
+func TestDisconnectTokenUtxoScript(t *testing.T) {
+	var category [32]byte
+	category[0] = 1
+	token := wire.TokenData{CategoryID: category, BitField: wire.HAS_NFT |
+		wire.HAS_COMMITMENT_LENGTH, Commitment: []byte{1, 2, 3}}
+	pkScript := hexToBytes("76a914ee8bd501094a7d5ca318da2506de35e1cb025ddc88ac")
+	prefix := token.TokenDataBuffer()
+	stxos := []SpentTxOut{{Amount: 1000,
+		PkScript: append(prefix.Bytes(), pkScript...), Height: 100}}
+
+	coinbase := wire.NewMsgTx(1)
+	coinbase.AddTxIn(wire.NewTxIn(wire.NewOutPoint(&chainhash.Hash{},
+		math.MaxUint32), nil))
+	coinbase.AddTxOut(wire.NewTxOut(1000, opTrueScript, wire.TokenData{}))
+	spent := wire.OutPoint{Hash: chainhash.Hash{1}}
+	spend := wire.NewMsgTx(1)
+	spend.AddTxIn(wire.NewTxIn(&spent, nil))
+	spend.AddTxOut(wire.NewTxOut(900, opTrueScript, wire.TokenData{}))
+	block := bchutil.NewBlock(&wire.MsgBlock{
+		Transactions: []*wire.MsgTx{coinbase, spend}})
+
+	view := NewUtxoViewpoint()
+	if err := disconnectTransactions(view, block, stxos); err != nil {
+		t.Fatal(err)
+	}
+	clear(stxos[0].PkScript)
+	entry := view.LookupEntry(spent)
+	if entry == nil || !bytes.Equal(entry.PkScript(), pkScript) ||
+		!reflect.DeepEqual(entry.tokenData, token) {
+		t.Fatalf("restored entry %v, want script %x", entry, pkScript)
+	}
+}
+
+// TestSizeClassesMatchRuntime checks the copy of Go's size classes against the
+// runtime, as append rounds an allocation up to its size class, so that a Go
+// upgrade that changes them fails here.
+func TestSizeClassesMatchRuntime(t *testing.T) {
+	previous := 0
+	for _, class := range sizeClasses {
+		// The first size past the class before finds a class the copy lacks.
+		for _, n := range []int{previous + 1, int(class) - 1, int(class)} {
+			if got, want := allocSize(n), uint64(cap(append([]byte(nil), make([]byte, n)...))); got != want {
+				t.Errorf("allocSize(%d) = %d, the runtime allocates %d", n, got, want)
+			}
+		}
+		previous = int(class)
+	}
+}
+
+// TestAllocSize checks allocSize against some of Go's size classes.
+func TestAllocSize(t *testing.T) {
+	for n, want := range map[int]uint64{0: 0, 1: 8, 25: 32, 120: 128,
+		1025: 1152, 4097: 4864, 8193: 9472, 10000: 10240, 32768: 32768,
+		32769: 40960} {
+		if got := allocSize(n); got != want {
+			t.Errorf("allocSize(%d) = %d, want %d", n, got, want)
+		}
 	}
 }

@@ -38,6 +38,9 @@ const (
 	bcmrMaxMempoolLinks = 1 << 22
 )
 
+// BcmrMaxListedIdentities is the most identities ListIdentities returns.
+const BcmrMaxListedIdentities = 1000
+
 // bcmrMaxAuthchainBytes is BcmrMaxAuthchainBytes, which tests lower.
 var bcmrMaxAuthchainBytes = BcmrMaxAuthchainBytes
 
@@ -178,6 +181,86 @@ func (idx *BcmrIndex) Identity(query *BcmrQuery, mempool BcmrMempool) (*BcmrIden
 	return info, err
 }
 
+// bcmrNoMempool is a mempool with nothing in it, for answers from the chain
+// alone.
+type bcmrNoMempool struct{}
+
+// CheckSpend reports that nothing spends op.
+func (bcmrNoMempool) CheckSpend(wire.OutPoint) *bchutil.Tx {
+	return nil
+}
+
+// FetchTransaction reports that the mempool doesn't have the transaction.
+func (bcmrNoMempool) FetchTransaction(hash *chainhash.Hash) (*bchutil.Tx, error) {
+	return nil, fmt.Errorf("transaction %v is not in the mempool", hash)
+}
+
+// ListIdentities returns what the index knows of the identities after the
+// passed authbase, or from the first when it is nil, in the order of their
+// authbases' bytes, up to limit of them, and whether there are more.  An answer
+// is from the chain alone, without the mempool.  The identities of a call and
+// of the next can be of different blocks, and an identity a reorganization
+// removes meanwhile is left out.
+//
+// This function is safe for concurrent access.
+func (idx *BcmrIndex) ListIdentities(after *chainhash.Hash, limit int) ([]*BcmrIdentityInfo, bool, error) {
+	if limit <= 0 || limit > BcmrMaxListedIdentities {
+		limit = BcmrMaxListedIdentities
+	}
+
+	// One more than the limit shows whether there are more.  Identities
+	// whose authchains join share what's read of the segments from there.
+	var infos []*BcmrIdentityInfo
+	var more bool
+	err := idx.db.View(func(dbTx database.Tx) error {
+		var authbases []chainhash.Hash
+		bucket := dbTx.Metadata().Bucket(bcmrIndexKey).Bucket(bcmrBucketNames[bcmrIdentities])
+		cursor := bucket.Cursor()
+		var ok bool
+		if after == nil {
+			ok = cursor.First()
+		} else {
+			ok = cursor.Seek(after[:])
+			if ok && bytes.Equal(cursor.Key(), after[:]) {
+				ok = cursor.Next()
+			}
+		}
+		for ; ok && len(authbases) <= limit; ok = cursor.Next() {
+			var authbase chainhash.Hash
+			copy(authbase[:], cursor.Key())
+			authbases = append(authbases, authbase)
+		}
+		more = len(authbases) > limit
+		if more {
+			authbases = authbases[:limit]
+		}
+
+		suffixes := make(bcmrSuffixes)
+		infos = make([]*BcmrIdentityInfo, 0, len(authbases))
+		for i := range authbases {
+			state, err := fetchBcmrIdentitySummary(dbTx, &authbases[i], suffixes)
+			if err != nil {
+				return err
+			}
+			if state == nil {
+				continue
+			}
+			q := &bcmrQuerier{idx: idx, dbTx: dbTx, query: &BcmrQuery{Authbase: authbases[i]},
+				mempool: bcmrNoMempool{}, summary: state}
+			info, err := q.answer()
+			if err != nil {
+				return err
+			}
+			infos = append(infos, info)
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, false, err
+	}
+	return infos, more, nil
+}
+
 // bcmrQuerier answers a query in a database transaction.
 type bcmrQuerier struct {
 	idx     *BcmrIndex
@@ -191,8 +274,11 @@ type bcmrQuerier struct {
 	utxoEntry *blockchain.UtxoEntry
 
 	// state is what the index knows of the identity, or nil for a token
-	// whose genesis is in the mempool.
-	state *bcmrIdentityState
+	// whose genesis is in the mempool.  A summary, set before the query is
+	// answered, is the state without its path, for an answer without the
+	// authchain.
+	state   *bcmrIdentityState
+	summary *bcmrIdentityState
 
 	// unconfirmedBase is the authbase of a token whose genesis is in the
 	// mempool, when it is in the mempool too.
@@ -205,10 +291,12 @@ type bcmrQuerier struct {
 	mempoolIndex uint32
 
 	// authbase is the authbase of a token whose genesis is in the mempool,
-	// with its transaction, once it is found, and authbaseBlock the block
-	// it was found in, if that was read.
-	authbase      *BcmrLinkInfo
-	authbaseBlock *bchutil.Block
+	// with its transaction, once it is found.
+	authbase *BcmrLinkInfo
+
+	// blocks are the blocks the query read, as the authbase's block can
+	// also be the proof's.
+	blocks bcmrBlockCache
 }
 
 // mempoolLinksFrom returns the links in the mempool that the identity output
@@ -239,11 +327,18 @@ func (q *bcmrQuerier) mempoolLinksFrom(hash chainhash.Hash) ([]*bchutil.Tx, erro
 // answer answers the query.
 func (q *bcmrQuerier) answer() (*BcmrIdentityInfo, error) {
 	info := &BcmrIdentityInfo{Authbase: q.query.Authbase}
-	state, err := fetchBcmrIdentityState(q.dbTx, &q.query.Authbase)
-	if err != nil {
-		return nil, err
+	state := q.summary
+	if state == nil {
+		var err error
+		state, err = fetchBcmrIdentityState(q.dbTx, &q.query.Authbase)
+		if err != nil {
+			return nil, err
+		}
+	} else if q.query.Authchain {
+		return nil, AssertError("a summary of a BCMR identity has no path for its authchain")
 	}
 	q.state = state
+	var err error
 
 	// Follow the identity output through the mempool, from the newest
 	// confirmed link, or from the genesis of a token whose genesis is in the
@@ -267,8 +362,7 @@ func (q *bcmrQuerier) answer() (*BcmrIdentityInfo, error) {
 		// authhead that is no token's authbase makes it one, as it does
 		// once it confirms.
 		if state.identity == nil && len(q.mempoolLinks) > 0 {
-			g, ok := findBcmrGenesis(bcmr.Geneses(q.mempoolLinks[0].MsgTx()),
-				q.query.Authbase)
+			g, ok := bcmr.FindGenesis(q.mempoolLinks[0].MsgTx(), q.query.Authbase)
 			if ok {
 				info.HasGenesisSupply = true
 				info.GenesisSupply = g.Supply
@@ -279,7 +373,7 @@ func (q *bcmrQuerier) answer() (*BcmrIdentityInfo, error) {
 		if genesis == nil {
 			return nil, ErrBcmrIdentityNotFound
 		}
-		g, ok := findBcmrGenesis(bcmr.Geneses(genesis.MsgTx()), q.query.Authbase)
+		g, ok := bcmr.FindGenesis(genesis.MsgTx(), q.query.Authbase)
 		if !ok {
 			return nil, ErrBcmrIdentityNotFound
 		}
@@ -322,16 +416,6 @@ func (s *bcmrIdentityState) length() uint32 {
 		n += length
 	}
 	return n - s.place
-}
-
-// findBcmrGenesis returns the genesis of a category among geneses.
-func findBcmrGenesis(geneses []bcmr.Genesis, category chainhash.Hash) (bcmr.Genesis, bool) {
-	for _, g := range geneses {
-		if g.Category == category {
-			return g, true
-		}
-	}
-	return bcmr.Genesis{}, false
 }
 
 // answerHead fills in the authhead, the publication to read, and the token
@@ -498,32 +582,26 @@ func (q *bcmrQuerier) findAuthbase() (*BcmrLinkInfo, error) {
 	if err != nil {
 		return nil, err
 	}
-	raw, err := q.dbTx.FetchBlock(blockHash)
+	read, err := q.blocks.fetch(q.dbTx, blockHash, height)
 	if err != nil {
 		return nil, err
 	}
-	block, err := bchutil.NewBlockFromBytes(raw)
+	k, ok := read.positions[authbase]
+	if !ok {
+		return nil, AssertError(fmt.Sprintf("authbase %v is not in block %v", authbase, blockHash))
+	}
+	raw, err := read.block.Bytes()
 	if err != nil {
 		return nil, err
 	}
-	locs, err := blockTxLocs(block)
-	if err != nil {
-		return nil, err
-	}
-	for i, tx := range block.Transactions() {
-		if *tx.Hash() != authbase {
-			continue
-		}
-		q.authbaseBlock = block
-		return &BcmrLinkInfo{
-			Hash:        authbase,
-			Height:      height,
-			BlockHash:   blockHash,
-			Publication: bcmr.ParsePublication(tx.MsgTx()),
-			Tx:          bytes.Clone(raw[locs[i].TxStart : locs[i].TxStart+locs[i].TxLen]),
-		}, nil
-	}
-	return nil, AssertError(fmt.Sprintf("authbase %v is not in block %v", authbase, blockHash))
+	loc := read.locs[k]
+	return &BcmrLinkInfo{
+		Hash:        authbase,
+		Height:      height,
+		BlockHash:   blockHash,
+		Publication: bcmr.ParsePublication(read.block.Transactions()[k].MsgTx()),
+		Tx:          bytes.Clone(raw[loc.TxStart : loc.TxStart+loc.TxLen]),
+	}, nil
 }
 
 // serializeBcmrTx serializes a transaction.
@@ -684,18 +762,11 @@ func (q *bcmrQuerier) answerAuthchain(info *BcmrIdentityInfo) error {
 	if proofLink == nil {
 		return nil
 	}
-	block := q.authbaseBlock
-	if block == nil || *block.Hash() != *proofLink.BlockHash {
-		raw, err := q.dbTx.FetchBlock(proofLink.BlockHash)
-		if err != nil {
-			return err
-		}
-		block, err = bchutil.NewBlockFromBytes(raw)
-		if err != nil {
-			return err
-		}
+	read, err := q.blocks.fetch(q.dbTx, proofLink.BlockHash, proofLink.Height)
+	if err != nil {
+		return err
 	}
-	block.SetHeight(proofLink.Height)
+	block := read.block
 	info.Proof, _ = merkleblock.NewMerkleBlockWithTxnSet(block,
 		[]*chainhash.Hash{&proofLink.Hash})
 	info.ProofBlock = block

@@ -36,6 +36,16 @@ var helpDescsEnUS = map[string]string{
 	"setban-bantime":   "How long the ban lasts in seconds, or until when if absolute is set; 0 or less means the time of --banduration",
 	"setban-absolute":  "Whether bantime is a time in seconds since the Unix epoch",
 
+	// ListBcmrIdentitiesCmd help.
+	"listbcmridentities--synopsis": "Returns what the BCMR index knows of the identity of each token, as getbcmridentity does, from the chain alone, a page at a time, " +
+		"in the order of the bytes of their category IDs, the authbases.  Pages can be of different blocks.  Requires --bcmrindex.",
+	"listbcmridentities-after": "The authbase of the last identity of the page before, or empty for the start",
+	"listbcmridentities-limit": "The most identities to return, from 1; more than 1000 counts as 1000",
+
+	// ListBcmrIdentitiesResult help.
+	"listbcmridentitiesresult-identities": "The identities",
+	"listbcmridentitiesresult-more":       "Whether there are more identities after these",
+
 	// ListBannedCmd help.
 	"listbanned--synopsis": "Returns the bans in force, those of setban and those of ban scores, as an array of json objects.",
 
@@ -213,8 +223,8 @@ var helpDescsEnUS = map[string]string{
 		"once the publication's block is connected. Requires --bcmrindex.",
 	"getbcmridentity-authbase":         "The identity's authbase: a token's category ID, or any transaction of an authchain the index tracks",
 	"getbcmridentity-includeauthchain": "Also return the authchain's transactions, from the authbase, or from the link after the one given in after",
-	"getbcmridentity-after":            "The txid of a link of the authchain, which the client knows the authchain up to, to return the links after it, or empty for the start; a link a reorganization took off the authchain is an error",
-	"getbcmridentity-limit":            "The most links to return, from 1 to 1000; an answer also holds no more after the link that takes its transactions to 1 MB",
+	"getbcmridentity-after":            "The txid of a link of the authchain, which the client knows the authchain up to, to return the links after it, or empty for the start, with includeauthchain; a link a reorganization took off the authchain is an error",
+	"getbcmridentity-limit":            "The most links to return, from 1, with includeauthchain; more than 1000 counts as 1000, and an answer also holds no more after the link that takes its transactions to 1 MB",
 
 	// GetBcmrIdentityResult help.
 	"getbcmridentityresult-authbase":             "The identity's authbase",
@@ -292,6 +302,7 @@ var helpDescsEnUS = map[string]string{
 	"getblockchaininforesult-difficulty":            "The current chain difficulty",
 	"getblockchaininforesult-mediantime":            "The median time from the PoV of the best block in the chain",
 	"getblockchaininforesult-verificationprogress":  "An estimate for how much of the best chain we've verified",
+	"getblockchaininforesult-initialblockdownload":  "Whether the node is still in its initial block download: true until the best chain is current for the first time (after the latest checkpoint, with the minimum chain work, and a tip less than 24 hours old), then false",
 	"getblockchaininforesult-syncheight":            "The block height obtained from the best peer",
 	"getblockchaininforesult-pruned":                "A bool that indicates if the node is pruned or not",
 	"getblockchaininforesult-pruneheight":           "The lowest block retained in the current pruned chain",
@@ -970,6 +981,7 @@ var rpcResultTypes = map[string][]interface{}{
 	"addnode":               nil,
 	"clearbanned":           nil,
 	"listbanned":            {(*[]btcjson.ListBannedResult)(nil)},
+	"listbcmridentities":    {(*btcjson.ListBcmrIdentitiesResult)(nil)},
 	"setban":                nil,
 	"createrawtransaction":  {(*string)(nil)},
 	"debuglevel":            {(*string)(nil), (*string)(nil)},

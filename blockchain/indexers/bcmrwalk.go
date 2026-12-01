@@ -9,6 +9,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"math"
 	"time"
 
 	"github.com/gcash/bchd/bcmr"
@@ -149,14 +150,32 @@ func (idx *BcmrIndex) walker() {
 	}
 }
 
+// newWalkCache returns the cache of the blocks a pass of the walker reads,
+// which keeps twice the largest block that the network allows now, as ABLA
+// moves that, or bcmrMinWalkBlocks if that's more.
+func (idx *BcmrIndex) newWalkCache() *bcmrBlockCache {
+	limit := bcmrMinWalkBlocks
+	if idx.chain != nil {
+		size, err := idx.chain.NextBlockSizeLimit(&idx.chain.BestSnapshot().Hash)
+		if err == nil && size <= math.MaxInt/2 && 2*int(size) > limit {
+			limit = 2 * int(size)
+		}
+	}
+	return &bcmrBlockCache{limit: limit}
+}
+
 // walkPending walks behind the segments left for the walker, one at a time,
 // until none are left.
 func (idx *BcmrIndex) walkPending() error {
 	start := time.Now()
 	lastLog := start
 	var walks, found int
+
+	// Walks behind segments near one another read the same blocks, which
+	// stay as they are whatever becomes of the chain, as a hash names each.
+	blocks := idx.newWalkCache()
 	for {
-		walk, err := idx.readBcmrWalk()
+		walk, err := idx.readBcmrWalk(blocks)
 		if err != nil {
 			return err
 		}
@@ -224,8 +243,8 @@ type bcmrWalk struct {
 	total uint32
 	over  bool
 
-	// blocks are the blocks the walk read.
-	blocks bcmrBlockCache
+	// blocks are the blocks the walk read, which the walks of one pass share.
+	blocks *bcmrBlockCache
 }
 
 // bcmrWalkSegment is a segment that a walk read.
@@ -279,8 +298,9 @@ type bcmrWalkNewSegment struct {
 }
 
 // readBcmrWalk reads the walk behind the first segment left for the walker,
-// with the database unlocked, or returns nil if none is left.
-func (idx *BcmrIndex) readBcmrWalk() (*bcmrWalk, error) {
+// with the database unlocked, or returns nil if none is left.  It reads blocks
+// through the passed cache, which keeps them for the next walk.
+func (idx *BcmrIndex) readBcmrWalk(blocks *bcmrBlockCache) (*bcmrWalk, error) {
 	if idx.chain == nil {
 		return nil, AssertError("the BCMR index has no chain to walk")
 	}
@@ -309,6 +329,7 @@ func (idx *BcmrIndex) readBcmrWalk() (*bcmrWalk, error) {
 			tipHeight:  tipHeight,
 			pendingKey: key,
 			segments:   make(map[uint64]*bcmrWalkSegment),
+			blocks:     blocks,
 		}
 		return walk.read(w, binary.BigEndian.Uint64(key[4:]))
 	})
@@ -324,7 +345,7 @@ func (idx *BcmrIndex) readBcmrWalk() (*bcmrWalk, error) {
 		return nil, err
 	}
 	if walk != nil {
-		walk.dbTx, walk.blocks = nil, bcmrBlockCache{}
+		walk.dbTx, walk.blocks = nil, nil
 	}
 	return walk, nil
 }
@@ -511,15 +532,18 @@ func (walk *bcmrWalk) spentOutputs(hash chainhash.Hash, l *bcmrLink, pos, numIns
 			"output of block %v", hash, block.block.Hash()))
 	}
 	if block.stxoStarts == nil {
-		block.stxos, err = walk.idx.chain.FetchSpendJournal(block.block)
+		stxos, err := walk.idx.chain.FetchSpendJournal(block.block)
 		if err != nil {
 			return nil, err
 		}
-		txs := block.block.Transactions()
-		block.stxoStarts = make([]int, len(txs))
-		for k := 2; k < len(txs); k++ {
-			block.stxoStarts[k] = block.stxoStarts[k-1] + len(txs[k-1].MsgTx().TxIn)
+		// A journal that doesn't match its block, as the connector checks
+		// too, would give a transaction another's spent outputs.
+		starts, n := bcmrStxoStarts(block.block.Transactions())
+		if n != len(stxos) {
+			return nil, AssertError(fmt.Sprintf("block %v spends %d outputs, "+
+				"but has %d spent outputs", block.block.Hash(), n, len(stxos)))
 		}
+		block.stxos, block.stxoStarts = stxos, starts
 	}
 	start := block.stxoStarts[pos]
 	if start+numIns > len(block.stxos) {
