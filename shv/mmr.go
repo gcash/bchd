@@ -30,8 +30,10 @@ var (
 	ErrProofLength = errors.New("shv: proof has the wrong number of siblings")
 
 	// ErrDuplicateSubtree is returned when a proof has a sibling on the left
-	// that equals the hash it is merged with, which only a proof for a leaf
-	// made up from a duplicated subtree has (CVE-2012-2459).
+	// that equals the hash it is merged with, or an unpaired node on the
+	// right edge whose right sibling does not equal it, as in a proof that
+	// passes a duplicated subtree off as leaves or truncates the leaf count
+	// (CVE-2012-2459).
 	ErrDuplicateSubtree = errors.New("shv: proof passes a duplicated " +
 		"subtree off as leaves")
 )

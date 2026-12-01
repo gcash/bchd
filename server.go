@@ -2040,13 +2040,16 @@ func (sp *serverPeer) OnGetSHV(_ *peer.Peer, msg *wire.MsgGetSHV) {
 			len(msg.Requests), sp)
 		sp.addBanScore(20, 0, "getshv with more than "+
 			strconv.Itoa(wire.MaxSHVRequestsPerMsg)+" requests")
-		sp.QueueMessage(wire.NewMsgSHV(), nil)
+		if sp.Connected() {
+			sp.QueueMessage(wire.NewMsgSHV(), nil)
+		}
 		return
 	}
 
-	responses := make([]wire.SHVResponse, len(msg.Requests))
-	for i := range msg.Requests {
-		responses[i] = index.response(&msg.Requests[i])
+	responses, ok := index.responses(msg.Requests)
+	if !ok {
+		peerLog.Debugf("Ignoring getshv from %s: SHV index is not in step", sp)
+		return
 	}
 	sp.QueueMessage(wire.NewMsgSHV(responses...), nil)
 }

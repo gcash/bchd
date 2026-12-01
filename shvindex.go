@@ -246,15 +246,23 @@ func (x *shvIndex) tipHeight() (int32, bool) {
 // otherwise to the peak of the block's mountain, with the root or peak it
 // leads to.
 //
-// It returns errSHVBlockNotFound if the main chain has no block at
-// blockHeight, errSHVCommitment if commitmentHeight is above the index's tip,
-// and errSHVNotInStep while the index is not in step with the main chain.
+// It returns errSHVNotInStep while the index is not in step with the main
+// chain, errSHVCommitment if commitmentHeight is above the index's tip, and
+// shv.ErrLeafIndex if blockHeight exceeds commitmentHeight.
 func (x *shvIndex) proof(toRoot bool, blockHeight, commitmentHeight uint64) (*wire.BlockHeader, []chainhash.Hash, chainhash.Hash, error) {
+	x.mtx.RLock()
+	if !x.inStep {
+		x.mtx.RUnlock()
+		return nil, nil, chainhash.Hash{}, errSHVNotInStep
+	}
+	leafCount := x.mmr.LeafCount()
+	x.mtx.RUnlock()
+
+	if commitmentHeight >= leafCount {
+		return nil, nil, chainhash.Hash{}, errSHVCommitment
+	}
 	if blockHeight > commitmentHeight {
 		return nil, nil, chainhash.Hash{}, shv.ErrLeafIndex
-	}
-	if blockHeight > math.MaxInt32 {
-		return nil, nil, chainhash.Hash{}, errSHVBlockNotFound
 	}
 	header, err := x.chain.HeaderByHeight(int32(blockHeight))
 	if err != nil {
@@ -273,14 +281,14 @@ func (x *shvIndex) proof(toRoot bool, blockHeight, commitmentHeight uint64) (*wi
 	}
 
 	leafAt := x.leafFuncLocked(blockHeight, &leaf)
-	leafCount := commitmentHeight + 1
+	targetCount := commitmentHeight + 1
 	var branch []chainhash.Hash
 	var target chainhash.Hash
 	if toRoot {
-		branch, target, err = x.mmr.ProofToRoot(blockHeight, leafCount,
+		branch, target, err = x.mmr.ProofToRoot(blockHeight, targetCount,
 			leafAt)
 	} else {
-		branch, target, err = x.mmr.ProofToPeak(blockHeight, leafCount,
+		branch, target, err = x.mmr.ProofToPeak(blockHeight, targetCount,
 			leafAt)
 	}
 	if err != nil {
@@ -302,6 +310,11 @@ func (x *shvIndex) blockRoot(hash *chainhash.Hash, height int32) (chainhash.Hash
 	if !x.inStep || height < 0 || uint64(height) >= x.mmr.LeafCount() {
 		return chainhash.Hash{}, false
 	}
+	if mainHash, err := x.chain.BlockHashByHeight(height); err != nil ||
+		*mainHash != *hash {
+
+		return chainhash.Hash{}, false
+	}
 	root, err := x.mmr.Root(uint64(height)+1, x.leafFuncLocked(
 		uint64(height), hash))
 	if err != nil || x.checkInStepLocked(hash) != nil {
@@ -310,68 +323,164 @@ func (x *shvIndex) blockRoot(hash *chainhash.Hash, height int32) (chainhash.Hash
 	return root, true
 }
 
-// response returns the shv entry for one getshv request.  The status is
-// SHVStatusFound, with the header and the proof, when the request can be
-// answered.  Otherwise it is the reason there is no proof:
-// SHVStatusReservedType when a reserved type bit is set, SHVStatusNotFound
-// when the main chain has no such block, SHVStatusAboveCommitment when the
-// block is above the commitment, and SHVStatusCommitmentAboveTip when the
-// commitment is above the index's tip.  While the index is not in step with
-// the main chain, proof cannot show the block is on it, and the status is
-// SHVStatusNotFound: proof reports that before it reports a commitment above
-// the tip.
-func (x *shvIndex) response(req *wire.SHVRequest) wire.SHVResponse {
-	if !req.IsValid() {
-		return wire.SHVResponse{Status: wire.SHVStatusReservedType}
+// responsesLocked generates the shv entries for reqs against the index's
+// current active-chain snapshot.  It returns retry=true if the main chain
+// moved away from the index's tip while the batch was read.
+//
+// This function MUST be called with the index lock held (for reads).
+func (x *shvIndex) responsesLocked(reqs []wire.SHVRequest) ([]wire.SHVResponse, bool, bool) {
+	if !x.inStep || x.mmr.LeafCount() == 0 {
+		return nil, false, false
+	}
+	disconnects := x.chain.DisconnectCount()
+	tipHeight := x.mmr.LeafCount() - 1
+	tipHash := x.tip
+	if !x.chain.MainChainHasBlock(&tipHash) {
+		return nil, false, true
 	}
 
-	var height uint64
-	if req.ByHash() {
-		blockHeight, err := x.chain.BlockHeightByHash(
-			&req.BlockHeightOrHash)
+	hashes := make(map[uint64]chainhash.Hash, 8)
+	hashes[tipHeight] = tipHash
+	leafAt := func(index uint64) (chainhash.Hash, error) {
+		if h, ok := hashes[index]; ok {
+			return h, nil
+		}
+		if index > tipHeight {
+			return chainhash.Hash{}, errSHVCommitment
+		}
+		h, err := x.chain.BlockHashByHeight(int32(index))
 		if err != nil {
-			return wire.SHVResponse{Status: wire.SHVStatusNotFound}
+			return chainhash.Hash{}, err
 		}
-		height = uint64(blockHeight)
-	} else {
-		height = req.BlockHeight()
-	}
-	if height > req.CommitmentHeight {
-		return wire.SHVResponse{Status: wire.SHVStatusAboveCommitment}
+		hashes[index] = *h
+		return *h, nil
 	}
 
-	header, branch, target, err := x.proof(req.ProofToRoot(), height,
-		req.CommitmentHeight)
-	if err != nil {
-		// proof returns errSHVBlockNotFound when the main chain has no
-		// block at the height, and errSHVCommitment when the commitment
-		// is above the index's tip.  A block above the commitment was
-		// answered above; proof reports that case as ErrLeafIndex too.
-		status := wire.SHVStatusNotFound
-		switch {
-		case errors.Is(err, errSHVCommitment):
-			status = wire.SHVStatusCommitmentAboveTip
-		case errors.Is(err, shv.ErrLeafIndex):
-			status = wire.SHVStatusAboveCommitment
+	out := make([]wire.SHVResponse, len(reqs))
+	for i := range reqs {
+		req := &reqs[i]
+		resp := wire.SHVResponse{
+			Type:             req.Type,
+			CommitmentHeight: req.CommitmentHeight,
 		}
-		return wire.SHVResponse{Status: status}
+		if !req.IsValid() {
+			resp.Status = wire.SHVStatusReservedType
+			out[i] = resp
+			continue
+		}
+		if req.CommitmentHeight > tipHeight {
+			resp.Status = wire.SHVStatusCommitmentAboveTip
+			out[i] = resp
+			continue
+		}
+
+		commitmentHash, err := leafAt(req.CommitmentHeight)
+		if err != nil {
+			return nil, false, true
+		}
+		if !req.ByHash() && req.BlockHeight() > req.CommitmentHeight {
+			resp.Status = wire.SHVStatusAboveCommitment
+			resp.BlockHeight = req.BlockHeight()
+			resp.CommitmentHash = commitmentHash
+			out[i] = resp
+			continue
+		}
+
+		var blockHeight uint64
+		if req.ByHash() {
+			h, err := x.chain.BlockHeightByHash(&req.BlockHeightOrHash)
+			if err != nil || h < 0 || uint64(h) > tipHeight {
+				resp.Status = wire.SHVStatusNotFound
+				resp.CommitmentHash = commitmentHash
+				out[i] = resp
+				continue
+			}
+			blockHeight = uint64(h)
+			if blockHeight > req.CommitmentHeight {
+				resp.Status = wire.SHVStatusAboveCommitment
+				resp.BlockHeight = blockHeight
+				resp.CommitmentHash = commitmentHash
+				out[i] = resp
+				continue
+			}
+		} else {
+			blockHeight = req.BlockHeight()
+		}
+
+		header, err := x.chain.HeaderByHeight(int32(blockHeight))
+		if err != nil {
+			return nil, false, true
+		}
+		leaf := header.BlockHash()
+		if req.ByHash() && leaf != req.BlockHeightOrHash {
+			return nil, false, true
+		}
+		if prev, exists := hashes[blockHeight]; exists && prev != leaf {
+			return nil, false, true
+		}
+		hashes[blockHeight] = leaf
+		if blockHeight == req.CommitmentHeight && commitmentHash != leaf {
+			return nil, false, true
+		}
+
+		leafCount := req.CommitmentHeight + 1
+		var branch []chainhash.Hash
+		var target chainhash.Hash
+		if req.ProofToRoot() {
+			branch, target, err = x.mmr.ProofToRoot(blockHeight,
+				leafCount, leafAt)
+		} else {
+			branch, target, err = x.mmr.ProofToPeak(blockHeight,
+				leafCount, leafAt)
+		}
+		if err != nil {
+			return nil, false, true
+		}
+		if branch == nil {
+			branch = []chainhash.Hash{}
+		}
+
+		resp.Status = wire.SHVStatusFound
+		resp.BlockHeight = blockHeight
+		resp.CommitmentHash = commitmentHash
+		resp.Header = header
+		resp.Proof = branch
+		resp.Target = target
+		out[i] = resp
 	}
 
-	// A reorganization may have replaced the block with the hash since
-	// its height was looked up.
-	if req.ByHash() && header.BlockHash() != req.BlockHeightOrHash {
-		return wire.SHVResponse{Status: wire.SHVStatusNotFound}
-	}
+	if !x.inStep || x.chain.DisconnectCount() != disconnects ||
+		!x.chain.MainChainHasBlock(&tipHash) {
 
-	return wire.SHVResponse{
-		Status:           wire.SHVStatusFound,
-		Type:             req.Type,
-		CommitmentHeight: req.CommitmentHeight,
-		BlockHeight:      height,
-		Header:           *header,
-		Proof:            branch,
-		Target:           target,
+		return nil, false, true
 	}
+	return out, true, false
+}
+
+// responses returns the shv entries for a batch of getshv requests against a
+// single consistent snapshot of the main chain, following the status
+// precedence of CHIP-2026-02.  It returns false if the index is not in step
+// with the main chain.
+func (x *shvIndex) responses(reqs []wire.SHVRequest) ([]wire.SHVResponse, bool) {
+	for attempt := range 8 {
+		x.mtx.RLock()
+		out, ok, retry := x.responsesLocked(reqs)
+		x.mtx.RUnlock()
+		if ok || !retry {
+			return out, ok
+		}
+		time.Sleep(time.Duration(attempt+1) * time.Millisecond)
+	}
+	return nil, false
+}
+
+// response returns the shv entry for one getshv request.
+func (x *shvIndex) response(req *wire.SHVRequest) (wire.SHVResponse, bool) {
+	out, ok := x.responses([]wire.SHVRequest{*req})
+	if !ok {
+		return wire.SHVResponse{}, false
+	}
+	return out[0], true
 }
 
 // initSHVIndex builds the SHV index over the main chain, unless --noshv is

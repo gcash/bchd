@@ -8,6 +8,7 @@ import (
 	"bytes"
 	"encoding/hex"
 	"encoding/json"
+	"math/bits"
 	"os"
 	"path/filepath"
 	"slices"
@@ -17,11 +18,49 @@ import (
 	"github.com/gcash/bchd/wire"
 )
 
-// testVectors holds the CHIP-2026-02 test vectors, the file that BCHN's
-// src/test/data/mmr_test_vectors.json and the mmr-accumulator libraries
-// share.  Hashes are in display order, as RPCs and Electrum show them.
+type p2pVectorResponse struct {
+	Type             uint8    `json:"type"`
+	Status           uint8    `json:"status"`
+	CommitmentHeight uint64   `json:"commitment_height"`
+	BlockHeight      uint64   `json:"block_height"`
+	CommitmentHash   string   `json:"commitment_hash"`
+	Header           string   `json:"header"`
+	Proof            []string `json:"proof"`
+	Target           string   `json:"target"`
+}
+
+type p2pVectorSection struct {
+	Vectors map[string]struct {
+		GetSHVHex string `json:"getshv_hex"`
+		SHVHex    string `json:"shv_hex"`
+		SHV       struct {
+			Responses []p2pVectorResponse `json:"responses"`
+		} `json:"shv"`
+	} `json:"vectors"`
+}
+
+type rpcResultVectorSection struct {
+	Results map[string]struct {
+		Args   []json.RawMessage `json:"args"`
+		Result struct {
+			Branch         []string `json:"branch"`
+			Header         string   `json:"header"`
+			BlockHeight    uint64   `json:"blockheight"`
+			Root           string   `json:"root"`
+			Peak           string   `json:"peak"`
+			CommitmentHash string   `json:"commitmenthash"`
+		} `json:"result"`
+	} `json:"results"`
+}
+
+// testVectors holds the canonical CHIP-2026-02 v1.1.0 test vectors from the
+// CHIP repository's test_vectors/mmr_test_vectors.json.  Hashes are in display
+// order, as RPCs and Electrum show them, while wire hex fields use internal
+// order.
 type testVectors struct {
-	Blocks map[string]struct {
+	Version       *int `json:"version"`
+	FormatVersion *int `json:"format_version"`
+	Blocks        map[string]struct {
 		MerkleRoot string   `json:"merkleroot"`
 		Tx         []string `json:"tx"`
 	} `json:"blocks"`
@@ -45,7 +84,28 @@ type testVectors struct {
 			RealIndex   uint64 `json:"real_index"`
 			ProofKey    string `json:"proof_key"`
 		} `json:"forged_proof_mappings"`
+		RightEdgeCases struct {
+			TruncatedLeafCount struct {
+				ProofKey         string `json:"proof_key"`
+				ClaimedLeafCount uint64 `json:"claimed_leaf_count"`
+			} `json:"truncated_leaf_count"`
+			CorruptedBootstrapOdd struct {
+				ProofKey            string `json:"proof_key"`
+				CorruptSiblingIndex int    `json:"corrupt_sibling_index"`
+				ReplacementHash     string `json:"replacement_hash"`
+			} `json:"corrupted_bootstrap_odd"`
+			CorruptedBootstrapEven struct {
+				ProofKey            string `json:"proof_key"`
+				CorruptSiblingIndex int    `json:"corrupt_sibling_index"`
+				ReplacementHash     string `json:"replacement_hash"`
+			} `json:"corrupted_bootstrap_even"`
+			PositiveControls []string `json:"positive_controls"`
+		} `json:"right_edge_cases"`
 	} `json:"cve_2012_2459"`
+	P2PMessages      p2pVectorSection       `json:"p2p_messages"`
+	P2PMessagesCP999 p2pVectorSection       `json:"p2p_messages_cp999"`
+	RPCResults       rpcResultVectorSection `json:"rpc_results"`
+	RPCResultsCP999  rpcResultVectorSection `json:"rpc_results_cp999"`
 }
 
 // loadTestVectors reads the CHIP-2026-02 test vectors.
@@ -59,6 +119,13 @@ func loadTestVectors(t *testing.T) *testVectors {
 	var vectors testVectors
 	if err := json.Unmarshal(data, &vectors); err != nil {
 		t.Fatal(err)
+	}
+	if vectors.Version != nil && *vectors.Version != 1 {
+		t.Fatalf("unsupported test vector version %d", *vectors.Version)
+	}
+	if vectors.FormatVersion != nil && *vectors.FormatVersion != 1 {
+		t.Fatalf("unsupported test vector format_version %d",
+			*vectors.FormatVersion)
 	}
 	return &vectors
 }
@@ -162,10 +229,50 @@ func popcount(n uint64) int {
 	return count
 }
 
+// mustHex returns the decoded bytes of a hex string.
+func mustHex(t *testing.T, s string) []byte {
+	t.Helper()
+	b, err := hex.DecodeString(s)
+	if err != nil {
+		t.Fatalf("%q: %v", s, err)
+	}
+	return b
+}
+
+// mustHeader deserializes an 80-byte raw block header from hex.
+func mustHeader(t *testing.T, s string) wire.BlockHeader {
+	t.Helper()
+	var header wire.BlockHeader
+	if err := header.Deserialize(bytes.NewReader(mustHex(t, s))); err != nil {
+		t.Fatalf("%q: %v", s, err)
+	}
+	return header
+}
+
+// bootstrap999 initializes an accumulator of 1000 leaves from proof_999_999.
+func bootstrap999(t *testing.T, vectors *testVectors) *Accumulator {
+	t.Helper()
+	vec, ok := vectors.ElectrumProofs["proof_999_999"]
+	if !ok {
+		t.Fatal("missing proof_999_999 vector")
+	}
+	header := mustHeader(t, vec.Header)
+	leaf := header.BlockHash()
+	acc, err := Bootstrap(vec.CPHeight+1, &leaf, mustHashes(t, vec.Branch))
+	if err != nil {
+		t.Fatalf("bootstrap proof_999_999: %v", err)
+	}
+	wantRoot := mustHash(t, vec.Root)
+	if acc.Root() != wantRoot {
+		t.Fatalf("proof_999_999 root %v, want %v", acc.Root(), wantRoot)
+	}
+	return acc
+}
+
 // TestVectorElectrumProofs ensures an MMR over the first 16 block hashes gives
 // the branches and roots of the vectors' Electrum proofs, that each header
-// hashes to its block hash, and that the accumulator at the commitment
-// verifies each proof.
+// hashes to its block hash, that the accumulator at the commitment verifies
+// each proof, and that the cp_height 999 vectors bootstrap and verify.
 func TestVectorElectrumProofs(t *testing.T) {
 	vectors := loadTestVectors(t)
 	hashes := mustHashes(t,
@@ -175,29 +282,42 @@ func TestVectorElectrumProofs(t *testing.T) {
 	}
 	m := buildMMR(hashes)
 	leafAt := sliceLeaves(hashes)
+	acc999 := bootstrap999(t, vectors)
 
-	if len(vectors.ElectrumProofs) != 9 {
-		t.Fatalf("got %d Electrum proofs, want 9",
+	if len(vectors.ElectrumProofs) != 14 {
+		t.Fatalf("got %d Electrum proofs, want 14",
 			len(vectors.ElectrumProofs))
 	}
 	for name, vector := range vectors.ElectrumProofs {
-		rawHeader, err := hex.DecodeString(vector.Header)
-		if err != nil {
-			t.Fatalf("%s: %v", name, err)
-		}
-		var header wire.BlockHeader
-		if err := header.Deserialize(bytes.NewReader(rawHeader)); err != nil {
-			t.Fatalf("%s: %v", name, err)
-		}
+		header := mustHeader(t, vector.Header)
 		leaf := header.BlockHash()
+		leafCount := vector.CPHeight + 1
+		wantBranch := mustHashes(t, vector.Branch)
+		wantRoot := mustHash(t, vector.Root)
+
+		if vector.CPHeight >= uint64(len(hashes)) {
+			if !acc999.VerifyProofToRoot(vector.Height, &leaf, wantBranch) {
+				t.Errorf("%s: proof to the root not verified", name)
+			}
+			if !VerifyProofToRoot(&wantRoot, leafCount, vector.Height,
+				&leaf, wantBranch) {
+
+				t.Errorf("%s: proof not verified against the root", name)
+			}
+			mountainHeight := bits.Len64(vector.Height^leafCount) - 1
+			if !acc999.VerifyProofToPeak(vector.Height, &leaf,
+				wantBranch[:mountainHeight]) {
+
+				t.Errorf("%s: proof to the peak not verified", name)
+			}
+			continue
+		}
+
 		if leaf != hashes[vector.Height] {
 			t.Errorf("%s: header hashes to %v, want %v", name, leaf,
 				hashes[vector.Height])
 		}
 
-		leafCount := vector.CPHeight + 1
-		wantBranch := mustHashes(t, vector.Branch)
-		wantRoot := mustHash(t, vector.Root)
 		branch, root, err := m.ProofToRoot(vector.Height, leafCount, leafAt)
 		if err != nil {
 			t.Fatalf("%s: %v", name, err)
@@ -327,6 +447,199 @@ func TestVectorDuplicateSubtree(t *testing.T) {
 	acc, err = Bootstrap(16, &hashes[15], proof15)
 	if err != nil || !acc.Equal(buildAccumulator(t, hashes)) {
 		t.Errorf("bootstrap of 16 leaves: %v, %v", acc, err)
+	}
+
+	// Right-edge padding check from the canonical vector cases: truncated
+	// leaf count and corrupted bagging duplicates on odd and even trees.
+	re := cve.RightEdgeCases
+	for _, key := range re.PositiveControls {
+		pv := vectors.ElectrumProofs[key]
+		header := mustHeader(t, pv.Header)
+		leaf := header.BlockHash()
+		branch := mustHashes(t, pv.Branch)
+		wantRoot := mustHash(t, pv.Root)
+		if !VerifyProofToRoot(&wantRoot, pv.CPHeight+1, pv.Height, &leaf,
+			branch) {
+
+			t.Errorf("positive control %s failed VerifyProofToRoot", key)
+		}
+	}
+
+	truncVec := vectors.ElectrumProofs[re.TruncatedLeafCount.ProofKey]
+	truncHeader := mustHeader(t, truncVec.Header)
+	truncLeaf := truncHeader.BlockHash()
+	truncBranch := mustHashes(t, truncVec.Branch)
+	climbed := climb(truncVec.Height, truncLeaf, truncBranch)
+	if VerifyProofToRoot(&climbed, re.TruncatedLeafCount.ClaimedLeafCount,
+		truncVec.Height, &truncLeaf, truncBranch) {
+
+		t.Errorf("%s verified at truncated leafCount = %d",
+			re.TruncatedLeafCount.ProofKey,
+			re.TruncatedLeafCount.ClaimedLeafCount)
+	}
+	if real11.VerifyProofToRoot(truncVec.Height, &truncLeaf, truncBranch) {
+		t.Error("11-leaf accumulator verified 12-leaf proof for leaf 10")
+	}
+
+	for _, boot := range []struct {
+		name  string
+		key   string
+		index int
+		hash  string
+	}{
+		{"corrupted_bootstrap_odd", re.CorruptedBootstrapOdd.ProofKey,
+			re.CorruptedBootstrapOdd.CorruptSiblingIndex,
+			re.CorruptedBootstrapOdd.ReplacementHash},
+		{"corrupted_bootstrap_even", re.CorruptedBootstrapEven.ProofKey,
+			re.CorruptedBootstrapEven.CorruptSiblingIndex,
+			re.CorruptedBootstrapEven.ReplacementHash},
+	} {
+		pv := vectors.ElectrumProofs[boot.key]
+		header := mustHeader(t, pv.Header)
+		lastLeaf := header.BlockHash()
+		branch := mustHashes(t, pv.Branch)
+		acc, err := Bootstrap(pv.CPHeight+1, &lastLeaf, branch)
+		if err != nil || !acc.Equal(buildAccumulator(t, hashes[:pv.CPHeight+1])) {
+			t.Fatalf("%s control: %v, %v", boot.name, acc, err)
+		}
+		branch[boot.index] = mustHash(t, boot.hash)
+		if _, err := Bootstrap(pv.CPHeight+1, &lastLeaf, branch); err != ErrDuplicateSubtree {
+			t.Errorf("%s: got %v, want %v", boot.name, err,
+				ErrDuplicateSubtree)
+		}
+	}
+}
+
+// TestVectorP2PAndRPC ensures the canonical CHIP-2026-02 v1.1.0 P2P wire
+// vectors decode, encode byte-identically, match their structured fields, and
+// verify against the accumulator, and that the RPC result vectors verify.
+func TestVectorP2PAndRPC(t *testing.T) {
+	vectors := loadTestVectors(t)
+	hashes := mustHashes(t,
+		vectors.HeaderSegments["first_16"].HeaderHashes)
+	acc999 := bootstrap999(t, vectors)
+	accFor := func(commitmentHeight uint64) *Accumulator {
+		if commitmentHeight < uint64(len(hashes)) {
+			return buildAccumulator(t, hashes[:commitmentHeight+1])
+		}
+		if commitmentHeight == 999 {
+			return acc999
+		}
+		t.Fatalf("unexpected commitment height %d", commitmentHeight)
+		return nil
+	}
+
+	for _, sec := range []p2pVectorSection{vectors.P2PMessages, vectors.P2PMessagesCP999} {
+		for name, vec := range sec.Vectors {
+			if vec.GetSHVHex != "" {
+				rawGet := mustHex(t, vec.GetSHVHex)
+				var getMsg wire.MsgGetSHV
+				if err := getMsg.BchDecode(bytes.NewReader(rawGet), 0,
+					wire.BaseEncoding); err != nil {
+
+					t.Fatalf("%s getshv decode: %v", name, err)
+				}
+				var reencoded bytes.Buffer
+				if err := getMsg.BchEncode(&reencoded, 0,
+					wire.BaseEncoding); err != nil {
+
+					t.Fatalf("%s getshv encode: %v", name, err)
+				}
+				if !bytes.Equal(reencoded.Bytes(), rawGet) {
+					t.Errorf("%s getshv round-trip mismatch", name)
+				}
+			}
+
+			rawSHV := mustHex(t, vec.SHVHex)
+			var shvMsg wire.MsgSHV
+			if err := shvMsg.BchDecode(bytes.NewReader(rawSHV), 0,
+				wire.BaseEncoding); err != nil {
+
+				t.Fatalf("%s shv decode: %v", name, err)
+			}
+			var reencodedSHV bytes.Buffer
+			if err := shvMsg.BchEncode(&reencodedSHV, 0,
+				wire.BaseEncoding); err != nil {
+
+				t.Fatalf("%s shv encode: %v", name, err)
+			}
+			if !bytes.Equal(reencodedSHV.Bytes(), rawSHV) {
+				t.Errorf("%s shv round-trip mismatch", name)
+			}
+			if len(shvMsg.Responses) != len(vec.SHV.Responses) {
+				t.Fatalf("%s got %d responses, want %d", name,
+					len(shvMsg.Responses), len(vec.SHV.Responses))
+			}
+
+			for i, got := range shvMsg.Responses {
+				want := vec.SHV.Responses[i]
+				if got.Type != want.Type || got.Status != want.Status ||
+					got.CommitmentHeight != want.CommitmentHeight {
+
+					t.Errorf("%s[%d] prefix got (%d,%d,%d), want (%d,%d,%d)",
+						name, i, got.Type, got.Status, got.CommitmentHeight,
+						want.Type, want.Status, want.CommitmentHeight)
+				}
+				if want.Status == wire.SHVStatusFound ||
+					want.Status == wire.SHVStatusAboveCommitment {
+
+					if got.BlockHeight != want.BlockHeight {
+						t.Errorf("%s[%d] blockHeight got %d, want %d",
+							name, i, got.BlockHeight, want.BlockHeight)
+					}
+				}
+				if want.Status <= wire.SHVStatusAboveCommitment {
+					if got.CommitmentHash != mustHash(t, want.CommitmentHash) {
+						t.Errorf("%s[%d] commitmentHash mismatch", name, i)
+					}
+				}
+				if want.Status == wire.SHVStatusFound {
+					if got.Target != mustHash(t, want.Target) ||
+						!slices.Equal(got.Proof, mustHashes(t, want.Proof)) {
+
+						t.Errorf("%s[%d] proof/target mismatch", name, i)
+					}
+					leaf := got.Header.BlockHash()
+					acc := accFor(got.CommitmentHeight)
+					if got.Type&wire.SHVProofToRoot != 0 {
+						if got.Target != acc.Root() ||
+							!acc.VerifyProofToRoot(got.BlockHeight, &leaf, got.Proof) {
+
+							t.Errorf("%s[%d] root proof failed", name, i)
+						}
+					} else if !acc.VerifyProofToPeak(got.BlockHeight, &leaf,
+						got.Proof) {
+
+						t.Errorf("%s[%d] peak proof failed", name, i)
+					}
+				}
+			}
+		}
+	}
+
+	for _, sec := range []rpcResultVectorSection{vectors.RPCResults, vectors.RPCResultsCP999} {
+		for name, vec := range sec.Results {
+			var commitmentHeight uint64
+			if err := json.Unmarshal(vec.Args[1], &commitmentHeight); err != nil {
+				t.Fatalf("%s commitment arg: %v", name, err)
+			}
+			header := mustHeader(t, vec.Result.Header)
+			leaf := header.BlockHash()
+			branch := mustHashes(t, vec.Result.Branch)
+			acc := accFor(commitmentHeight)
+			if vec.Result.Root != "" {
+				wantRoot := mustHash(t, vec.Result.Root)
+				if wantRoot != acc.Root() ||
+					!acc.VerifyProofToRoot(vec.Result.BlockHeight, &leaf, branch) {
+
+					t.Errorf("rpc %s root proof failed", name)
+				}
+			} else {
+				if !acc.VerifyProofToPeak(vec.Result.BlockHeight, &leaf, branch) {
+					t.Errorf("rpc %s peak proof failed", name)
+				}
+			}
+		}
 	}
 }
 

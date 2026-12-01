@@ -16,79 +16,104 @@ const (
 	// to the root of a commitment of 2^64 - 1 blocks has 64.
 	MaxSHVProofLength = 64
 
-	// SHVStatusFound is an shv entry that carries the header and the proof.
-	// Every other status is that one byte alone.
+	// SHVStatusFound is an shv entry that carries the block height, the
+	// commitment hash, the header, the proof and the target.
 	SHVStatusFound uint8 = 0
 
-	// SHVStatusNotFound is an shv entry whose block is not on the main
-	// chain.
+	// SHVStatusNotFound is an shv entry whose requested block hash is not
+	// on the main chain.  It carries the commitment hash.
 	SHVStatusNotFound uint8 = 1
 
 	// SHVStatusAboveCommitment is an shv entry whose block is above the
-	// commitment height.
+	// commitment height.  It carries the block height and the commitment
+	// hash.
 	SHVStatusAboveCommitment uint8 = 2
 
 	// SHVStatusCommitmentAboveTip is an shv entry whose commitment height
-	// is above the index's tip.
+	// is above the index's tip.  It carries only the common prefix.
 	SHVStatusCommitmentAboveTip uint8 = 3
 
 	// SHVStatusReservedType is an shv entry whose request set a reserved
-	// type bit, bits 2 to 7.
+	// type bit, bits 2 to 7.  It carries only the common prefix.
 	SHVStatusReservedType uint8 = 4
 
-	// minSHVResponsePayload is the size of the smallest SHV response, a
-	// status other than found, which is that byte alone.  A found response
-	// also carries the type, the heights, the header, the proof and the
-	// target.
-	minSHVResponsePayload = 1
+	// minSHVResponsePayload is the size of the smallest SHV response, an
+	// entry carrying only the common prefix: the type byte, the status
+	// byte and a one-byte commitment height.
+	minSHVResponsePayload = 1 + 1 + 1
 )
 
-// SHVResponse is one entry of an shv message.  Status says whether the entry
-// carries the header of a block and the proof that its hash is the leaf at
-// its height of the commitment at CommitmentHeight.  Any other status is the
-// status byte alone.
+// SHVResponse is one entry of an shv message.  Every entry begins with a
+// common prefix: Type, Status and CommitmentHeight, echoed from the request.
+// Status says which fields follow:
+//   - SHVStatusFound (0): BlockHeight, CommitmentHash, Header, Proof, Target
+//   - SHVStatusNotFound (1): CommitmentHash
+//   - SHVStatusAboveCommitment (2): BlockHeight, CommitmentHash
+//   - SHVStatusCommitmentAboveTip (3): none
+//   - SHVStatusReservedType (4): none
 type SHVResponse struct {
+	// Type is the type byte echoed from the request answered.
+	Type uint8
+
 	// Status is the outcome of the request this entry answers.
 	Status uint8
 
-	// Type is the type of the request answered.  It is written only when
-	// Status is SHVStatusFound.
-	Type uint8
-
-	// CommitmentHeight is the commitment height of the request answered.
+	// CommitmentHeight is the commitment height echoed from the request
+	// answered.
 	CommitmentHeight uint64
 
-	// BlockHeight is the height of the block, also when the request
-	// selected it by its hash.
+	// BlockHeight is the height of the block, echoed from a by-height
+	// request or resolved on the main chain for a by-hash request.  It is
+	// present when Status is SHVStatusFound or SHVStatusAboveCommitment.
 	BlockHeight uint64
 
-	// Header is the block's header, whose hash is the leaf proven.
+	// CommitmentHash is the hash of the main chain's block at
+	// CommitmentHeight.  It is present when Status is SHVStatusFound,
+	// SHVStatusNotFound or SHVStatusAboveCommitment.
+	CommitmentHash chainhash.Hash
+
+	// Header is the block's header, whose hash is the leaf proven.  It is
+	// present when Status is SHVStatusFound.
 	Header BlockHeader
 
 	// Proof holds the siblings on the path from the leaf up to the target,
 	// from the bottom up.  The bits of BlockHeight say which side each is
-	// on: a 1 bit puts the sibling on the left.
+	// on: a 1 bit puts the sibling on the left.  It is present when Status
+	// is SHVStatusFound.
 	Proof []chainhash.Hash
 
 	// Target is the peak of the block's mountain, or the root of the
-	// commitment if the request's type has SHVProofToRoot set.
+	// commitment if the request's type has SHVProofToRoot set.  It is
+	// present when Status is SHVStatusFound.
 	Target chainhash.Hash
 }
 
 // SerializeSize returns the number of bytes the response takes in an shv
 // message.
 func (resp *SHVResponse) SerializeSize() int {
-	if resp.Status != SHVStatusFound {
-		return 1
+	size := 1 + 1 + VarIntSerializeSize(resp.CommitmentHeight)
+	switch resp.Status {
+	case SHVStatusFound:
+		return size + VarIntSerializeSize(resp.BlockHeight) +
+			chainhash.HashSize + blockHeaderLen +
+			VarIntSerializeSize(uint64(len(resp.Proof))) +
+			len(resp.Proof)*chainhash.HashSize + chainhash.HashSize
+	case SHVStatusNotFound:
+		return size + chainhash.HashSize
+	case SHVStatusAboveCommitment:
+		return size + VarIntSerializeSize(resp.BlockHeight) +
+			chainhash.HashSize
+	default:
+		return size
 	}
-	return 1 + 1 + VarIntSerializeSize(resp.CommitmentHeight) +
-		VarIntSerializeSize(resp.BlockHeight) + blockHeaderLen +
-		VarIntSerializeSize(uint64(len(resp.Proof))) +
-		len(resp.Proof)*chainhash.HashSize + chainhash.HashSize
 }
 
 // readSHVResponse reads an SHV response from r.
 func readSHVResponse(r io.Reader, pver uint32, resp *SHVResponse) error {
+	typ, err := binarySerializer.Uint8(r)
+	if err != nil {
+		return err
+	}
 	status, err := binarySerializer.Uint8(r)
 	if err != nil {
 		return err
@@ -97,21 +122,34 @@ func readSHVResponse(r io.Reader, pver uint32, resp *SHVResponse) error {
 		str := fmt.Sprintf("unknown SHV status [status %d]", status)
 		return messageError("MsgSHV.BchDecode", str)
 	}
+	commitmentHeight, err := ReadVarInt(r, pver)
+	if err != nil {
+		return err
+	}
+	resp.Type = typ
 	resp.Status = status
-	if status != SHVStatusFound {
+	resp.CommitmentHeight = commitmentHeight
+
+	switch status {
+	case SHVStatusCommitmentAboveTip, SHVStatusReservedType:
 		return nil
+
+	case SHVStatusNotFound:
+		return readElement(r, &resp.CommitmentHash)
+
+	case SHVStatusAboveCommitment:
+		resp.BlockHeight, err = ReadVarInt(r, pver)
+		if err != nil {
+			return err
+		}
+		return readElement(r, &resp.CommitmentHash)
 	}
 
-	resp.Type, err = binarySerializer.Uint8(r)
-	if err != nil {
-		return err
-	}
-	resp.CommitmentHeight, err = ReadVarInt(r, pver)
-	if err != nil {
-		return err
-	}
 	resp.BlockHeight, err = ReadVarInt(r, pver)
 	if err != nil {
+		return err
+	}
+	if err := readElement(r, &resp.CommitmentHash); err != nil {
 		return err
 	}
 	if err := readBlockHeader(r, pver, &resp.Header); err != nil {
@@ -146,20 +184,34 @@ func writeSHVResponse(w io.Writer, pver uint32, resp *SHVResponse) error {
 		str := fmt.Sprintf("unknown SHV status [status %d]", resp.Status)
 		return messageError("MsgSHV.BchEncode", str)
 	}
-	if err := binarySerializer.PutUint8(w, resp.Status); err != nil {
+	if err := binarySerializer.PutUint8(w, resp.Type); err != nil {
 		return err
 	}
-	if resp.Status != SHVStatusFound {
-		return nil
-	}
-
-	if err := binarySerializer.PutUint8(w, resp.Type); err != nil {
+	if err := binarySerializer.PutUint8(w, resp.Status); err != nil {
 		return err
 	}
 	if err := WriteVarInt(w, pver, resp.CommitmentHeight); err != nil {
 		return err
 	}
+
+	switch resp.Status {
+	case SHVStatusCommitmentAboveTip, SHVStatusReservedType:
+		return nil
+
+	case SHVStatusNotFound:
+		return writeElement(w, &resp.CommitmentHash)
+
+	case SHVStatusAboveCommitment:
+		if err := WriteVarInt(w, pver, resp.BlockHeight); err != nil {
+			return err
+		}
+		return writeElement(w, &resp.CommitmentHash)
+	}
+
 	if err := WriteVarInt(w, pver, resp.BlockHeight); err != nil {
+		return err
+	}
+	if err := writeElement(w, &resp.CommitmentHash); err != nil {
 		return err
 	}
 	if err := writeBlockHeader(w, pver, &resp.Header); err != nil {
@@ -186,8 +238,7 @@ func writeSHVResponse(w io.Writer, pver uint32, resp *SHVResponse) error {
 
 // MsgSHV implements the Message interface and represents an shv message, from
 // CHIP-2026-02, Simplified Header Verification.  It answers one getshv message
-// with one entry per request, in the same order.  An entry other than
-// SHVStatusFound is a status byte alone.
+// with one entry per request, in the same order.
 type MsgSHV struct {
 	Responses []SHVResponse
 }
@@ -257,7 +308,8 @@ func (msg *MsgSHV) MaxPayloadLength(pver uint32) uint32 {
 	// The limit is the larger of that size and maxProtocolMessageLength,
 	// which BCHN applies to every message but block, cmpctblock and
 	// blocktxn, so the whole answer fits in one message.
-	entry := 1 + 1 + 2*VarIntSerializeSize(^uint64(0)) + blockHeaderLen +
+	entry := 1 + 1 + 2*VarIntSerializeSize(^uint64(0)) +
+		chainhash.HashSize + blockHeaderLen +
 		VarIntSerializeSize(MaxSHVProofLength) +
 		MaxSHVProofLength*chainhash.HashSize + chainhash.HashSize
 	full := VarIntSerializeSize(MaxSHVRequestsPerMsg) +

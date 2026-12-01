@@ -40,32 +40,39 @@ height, as a compact size.  Bits 2 to 7 are reserved.  The commitment
 height is a compact size either way.  Hashes are in internal byte order.
 
 One `shv` message answers one `getshv` message, with one entry per
-request, in the same order.  The answer is not split across messages.  A
-`getshv` message with no requests gets an `shv` message with no entries.
-Each entry starts with a status byte:
+request, in the same order, generated against a single snapshot of the
+main chain.  The answer is not split across messages.  A `getshv` message
+with no requests gets an `shv` message with no entries.  Each entry
+starts with a common prefix—the echoed type byte, a status byte and the
+echoed commitment height as a compact size—followed by the fields for its
+status:
 
-* 0, found.  The entry continues with the type, the commitment height, the
-  block height, the 80-byte header, the proof's sibling hashes from the bottom
-  up, and the target peak or root, in that order.  The heights are compact
-  sizes.
-* 1, not found.  The main chain has no such block.
-* 2, above the commitment.  The block is above the commitment height.
-* 3, commitment above the tip.  The commitment height is above the index's tip.
-* 4, reserved type.  A reserved type bit is set.
+* 0, found.  Continues with the block height (compact size, echoed or
+  resolved), the 32-byte commitment hash (the main chain's block hash at the
+  commitment height), the 80-byte header, the proof's sibling hashes from the
+  bottom up, and the target peak or root, in that order.
+* 1, not found (by-hash requests only).  Continues with the 32-byte commitment
+  hash.
+* 2, above the commitment.  Continues with the block height (compact size) and
+  the 32-byte commitment hash.
+* 3, commitment above the tip.  No additional fields.
+* 4, reserved type.  No additional fields.
 
-Any status but found is that single byte.  A status above 4 is not a valid
-entry.  A height the main chain does not have is not found, including when the
-commitment is also above the tip.  A `getshv` message of more than 100
+Statuses are assigned in precedence order: reserved type bits (4), commitment
+above the tip (3), by-height block above the commitment (2), by-hash block not
+on the main chain (1), by-hash block above the commitment (2), and found (0).
+A status above 4 is not a valid entry.  A `getshv` message of more than 100
 requests gets one `shv` message with no entries and, as in Bitcoin Cash Node,
 adds 20 to the peer's ban score.  A node without SHV ignores `getshv`.
 
 ## RPC
 
-`getshv "root"|"peak" commitment_height block_height` returns the header and
-the proof as `branch`, `header` and `root` or `peak`; see the
+`getshv "root"|"peak" commitment_height block_height_or_hash` accepts either a
+block height or a 64-character hex block hash and returns `branch`, `header`,
+`blockheight`, `root` or `peak`, and `commitmenthash`; see the
 [JSON-RPC reference](json_rpc_api.md#getshv) for its errors.  Verbose `getblock`
 and `getblockheader` give `shvroot`, the root of the commitment at the block's
-height, when SHV is on.
+height, for main-chain blocks when SHV is on.
 
 ## Verifying proofs in Go
 
@@ -75,5 +82,6 @@ gives its root, verifies proofs to a peak or to the root, and can be
 bootstrapped from the proof to the root of the commitment's last block, which
 passes every peak; its root must then be checked against a root the wallet
 trusts.  Proofs to a root, and bootstrapping, refuse a left sibling equal to
-the hash it is merged with, as only a proof that passes a duplicated subtree
-off as blocks past the end has one (CVE-2012-2459).
+the hash it is merged with and require an unpaired right-edge node's right
+sibling to equal it, preventing duplicated-subtree and truncated-count
+forgery (CVE-2012-2459).

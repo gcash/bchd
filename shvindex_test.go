@@ -120,8 +120,11 @@ func checkSHVIndex(t *testing.T, x *shvIndex, chain *blockchain.BlockChain) {
 	if _, _, _, err := x.proof(true, 0, above); err != errSHVCommitment {
 		t.Errorf("commitment above the tip: %v", err)
 	}
-	if _, _, _, err := x.proof(false, above, above); err != errSHVBlockNotFound {
-		t.Errorf("block above the tip: %v", err)
+	if _, _, _, err := x.proof(false, above, above); err != errSHVCommitment {
+		t.Errorf("block and commitment above the tip: %v", err)
+	}
+	if _, _, _, err := x.proof(false, above, 0); err != shv.ErrLeafIndex {
+		t.Errorf("block above the commitment: %v", err)
 	}
 	if _, ok := x.blockRoot(&hashes[0], int32(above)); ok {
 		t.Error("root above the tip")
@@ -434,6 +437,36 @@ func TestSHVIndexConcurrentProofs(t *testing.T) {
 						"verified", height, commitment)
 					return
 				}
+
+				batch := []wire.SHVRequest{
+					wire.NewSHVRequestByHeight(true, commitment, height),
+					wire.NewSHVRequestByHeight(false, commitment, commitment),
+					wire.NewSHVRequestByHeight(true, commitment+3, 0),
+				}
+				resps, ok := x.responses(batch)
+				if ok {
+					if resps[0].Status != resps[1].Status {
+						t.Errorf("inconsistent status at equal commitment: "+
+							"%d vs %d", resps[0].Status, resps[1].Status)
+						return
+					}
+					if resps[0].Status == wire.SHVStatusFound &&
+						(resps[0].CommitmentHash != resps[1].CommitmentHash ||
+							resps[1].CommitmentHash != resps[1].Header.BlockHash()) {
+
+						t.Errorf("inconsistent commitment hash in batch: "+
+							"%v vs %v", resps[0].CommitmentHash,
+							resps[1].CommitmentHash)
+						return
+					}
+					if resps[0].Status == wire.SHVStatusCommitmentAboveTip &&
+						resps[2].Status != wire.SHVStatusCommitmentAboveTip {
+
+						t.Errorf("status 3 at %d alongside status %d at %d",
+							commitment, resps[2].Status, commitment+3)
+						return
+					}
+				}
 				served.Add(1)
 			}
 		}()
@@ -463,10 +496,9 @@ func TestSHVIndexConcurrentProofs(t *testing.T) {
 	checkSHVIndex(t, x, chain)
 }
 
-// TestSHVResponseStatus ensures each request is answered with the status for
-// its outcome: found, with the header, when the block is in the commitment,
-// and otherwise not found, above the commitment, above the index's tip, or a
-// reserved type bit.
+// TestSHVResponseStatus ensures each request is answered with the status,
+// echoed fields and commitment hash for its outcome, following CHIP-2026-02
+// status precedence when multiple conditions fail at once.
 func TestSHVResponseStatus(t *testing.T) {
 	chain, _, x := newSHVTestChain(t)
 	for range 4 {
@@ -477,48 +509,69 @@ func TestSHVResponseStatus(t *testing.T) {
 	unknown := chainhash.Hash{0x01}
 	reserved := wire.NewSHVRequestByHeight(false, tip, 1)
 	reserved.Type |= 0x04
+	reservedMulti := wire.NewSHVRequestByHash(true, tip+10, &unknown)
+	reservedMulti.Type |= 0x80
 
 	tests := []struct {
-		name   string
-		req    wire.SHVRequest
-		status uint8
+		name           string
+		req            wire.SHVRequest
+		status         uint8
+		wantHeight     uint64
+		wantCommitHash chainhash.Hash
 	}{
 		{"by height", wire.NewSHVRequestByHeight(true, tip, 1),
-			wire.SHVStatusFound},
+			wire.SHVStatusFound, 1, hashes[tip]},
 		{"by hash", wire.NewSHVRequestByHash(false, tip, &hashes[2]),
-			wire.SHVStatusFound},
-		{"reserved type", reserved, wire.SHVStatusReservedType},
-		{"no such block", wire.NewSHVRequestByHeight(false, tip + 5, tip + 2),
-			wire.SHVStatusNotFound},
+			wire.SHVStatusFound, 2, hashes[tip]},
+		{"reserved type", reserved, wire.SHVStatusReservedType, 0,
+			chainhash.Hash{}},
+		{"reserved beats above tip and unknown hash", reservedMulti,
+			wire.SHVStatusReservedType, 0, chainhash.Hash{}},
+		{"above tip beats by-height above commitment",
+			wire.NewSHVRequestByHeight(false, tip+2, tip+5),
+			wire.SHVStatusCommitmentAboveTip, 0, chainhash.Hash{}},
+		{"above tip beats unknown hash",
+			wire.NewSHVRequestByHash(true, tip+1, &unknown),
+			wire.SHVStatusCommitmentAboveTip, 0, chainhash.Hash{}},
+		{"by-height above tip but commitment valid",
+			wire.NewSHVRequestByHeight(false, 2, tip+5),
+			wire.SHVStatusAboveCommitment, tip + 5, hashes[2]},
 		{"unknown hash", wire.NewSHVRequestByHash(true, tip, &unknown),
-			wire.SHVStatusNotFound},
+			wire.SHVStatusNotFound, 0, hashes[tip]},
 		{"above the commitment", wire.NewSHVRequestByHeight(false, 1, 3),
-			wire.SHVStatusAboveCommitment},
+			wire.SHVStatusAboveCommitment, 3, hashes[1]},
 		{"hash above the commitment", wire.NewSHVRequestByHash(false, 0,
-			&hashes[len(hashes) - 1]), wire.SHVStatusAboveCommitment},
+			&hashes[len(hashes)-1]), wire.SHVStatusAboveCommitment, tip,
+			hashes[0]},
 		{"commitment above the tip", wire.NewSHVRequestByHeight(true,
-			tip + 5, 1), wire.SHVStatusCommitmentAboveTip},
+			tip+5, 1), wire.SHVStatusCommitmentAboveTip, 0, chainhash.Hash{}},
 	}
 	for _, test := range tests {
-		resp := x.response(&test.req)
-		if resp.Status != test.status {
-			t.Errorf("%s: status %d, want %d", test.name, resp.Status,
-				test.status)
+		resp, ok := x.response(&test.req)
+		if !ok {
+			t.Fatalf("%s: index not in step", test.name)
+		}
+		if resp.Status != test.status || resp.Type != test.req.Type ||
+			resp.CommitmentHeight != test.req.CommitmentHeight {
+
+			t.Errorf("%s: got type %#x status %d commitment %d, want %#x %d %d",
+				test.name, resp.Type, resp.Status, resp.CommitmentHeight,
+				test.req.Type, test.status, test.req.CommitmentHeight)
 			continue
 		}
-		if test.status != wire.SHVStatusFound {
-			if resp.SerializeSize() != 1 {
-				t.Errorf("%s: size %d, want 1", test.name,
-					resp.SerializeSize())
-			}
+		if resp.BlockHeight != test.wantHeight ||
+			resp.CommitmentHash != test.wantCommitHash {
+
+			t.Errorf("%s: height %d commitHash %v, want %d %v", test.name,
+				resp.BlockHeight, resp.CommitmentHash, test.wantHeight,
+				test.wantCommitHash)
 			continue
 		}
-		if resp.Type != test.req.Type ||
-			resp.CommitmentHeight != test.req.CommitmentHeight ||
-			resp.BlockHeight >= uint64(len(hashes)) ||
+		if test.status == wire.SHVStatusFound &&
 			resp.Header.BlockHash() != hashes[int(resp.BlockHeight)] {
 
-			t.Errorf("%s: %+v", test.name, resp)
+			t.Errorf("%s: header hash %v, want %v", test.name,
+				resp.Header.BlockHash(), hashes[int(resp.BlockHeight)])
 		}
 	}
 }

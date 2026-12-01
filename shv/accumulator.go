@@ -155,7 +155,8 @@ func (a *Accumulator) VerifyProofToRoot(index uint64, leaf *chainhash.Hash, proo
 //
 // A sibling on the left that equals the hash it is merged with fails the
 // proof, as only a proof that passes a duplicated subtree off as leaves past
-// the end has one (CVE-2012-2459).
+// the end has one (CVE-2012-2459), and an unpaired node at the right edge of a
+// level must be merged with itself, so a truncated leaf count cannot pass.
 func VerifyProofToRoot(root *chainhash.Hash, leafCount, index uint64, leaf *chainhash.Hash, proof []chainhash.Hash) bool {
 	if index >= leafCount {
 		return false
@@ -168,6 +169,7 @@ func VerifyProofToRoot(root *chainhash.Hash, leafCount, index uint64, leaf *chai
 	}
 
 	current := *leaf
+	width := leafCount
 	for i := range proof {
 		if index&1 == 1 {
 			if proof[i] == current {
@@ -175,9 +177,13 @@ func VerifyProofToRoot(root *chainhash.Hash, leafCount, index uint64, leaf *chai
 			}
 			current = nodeHash(&proof[i], &current)
 		} else {
+			if index == width-1 && proof[i] != current {
+				return false
+			}
 			current = nodeHash(&current, &proof[i])
 		}
 		index >>= 1
+		width = (width >> 1) + (width & 1)
 	}
 	return current == *root
 }
@@ -191,9 +197,10 @@ func VerifyProofToRoot(root *chainhash.Hash, leafCount, index uint64, leaf *chai
 // Bootstrap only checks the proof's shape.  The caller must check that the
 // accumulator's root is a root it trusts before trusting the accumulator.  As
 // the leaf count it is given can't be trusted either, a sibling on the left
-// that equals the hash it is merged with fails the proof anywhere on the path,
-// which stops a server from claiming more leaves than there are by passing a
-// duplicated subtree off as leaves (CVE-2012-2459).
+// that equals the hash it is merged with, or a sibling on the right that does
+// not equal the hash it duplicates while bagging, fails the proof anywhere on
+// the path, which stops a server from claiming more or fewer leaves than there
+// are (CVE-2012-2459).
 //
 // It returns ErrProofLength if the proof does not have bit_width(leafCount -
 // 1) siblings, and ErrDuplicateSubtree if it fails that check.
@@ -228,6 +235,9 @@ func Bootstrap(leafCount uint64, lastLeaf *chainhash.Hash, proof []chainhash.Has
 			}
 			computed = nodeHash(sibling, &computed)
 		} else {
+			if *sibling != computed {
+				return ErrDuplicateSubtree
+			}
 			computed = nodeHash(&computed, sibling)
 		}
 		index >>= 1

@@ -174,6 +174,35 @@ func isNumeric(kind reflect.Kind) bool {
 	return false
 }
 
+var shvBlockSelectorType = reflect.TypeOf(SHVBlockSelector(""))
+
+// isIntegerKind returns whether kind is a signed or unsigned integer.
+func isIntegerKind(kind reflect.Kind) bool {
+	switch kind {
+	case reflect.Int, reflect.Int8, reflect.Int16, reflect.Int32, reflect.Int64,
+		reflect.Uint, reflect.Uint8, reflect.Uint16, reflect.Uint32,
+		reflect.Uint64:
+		return true
+	}
+	return false
+}
+
+// formatSHVSelectorString converts a CLI or caller string to raw JSON for an
+// SHVBlockSelector: canonical decimal integers stay numeric, and everything
+// else is marshalled as a JSON string.
+func formatSHVSelectorString(s string) string {
+	if s == "0" || (len(s) > 0 && s[0] != '0' && s[0] != '+') {
+		if _, err := strconv.ParseInt(s, 10, 64); err == nil {
+			return s
+		}
+		if _, err := strconv.ParseUint(s, 10, 64); err == nil {
+			return s
+		}
+	}
+	raw, _ := json.Marshal(s)
+	return string(raw)
+}
+
 // typesMaybeCompatible returns whether the source type can possibly be
 // assigned to the destination type.  This is intended as a relatively quick
 // check to weed out obviously invalid conversions.
@@ -186,6 +215,9 @@ func typesMaybeCompatible(dest reflect.Type, src reflect.Type) bool {
 	// When both types are numeric, they are potentially compatible.
 	srcKind := src.Kind()
 	destKind := dest.Kind()
+	if dest == shvBlockSelectorType && isIntegerKind(srcKind) {
+		return true
+	}
 	if isNumeric(destKind) && isNumeric(srcKind) {
 		return true
 	}
@@ -361,6 +393,10 @@ func assignField(paramNum int, fieldName string, dest reflect.Value, src reflect
 			dest.SetUint(uint64(srcInt))
 
 		default:
+			if dest.Type() == shvBlockSelectorType {
+				dest.SetString(strconv.FormatInt(src.Int(), 10))
+				return nil
+			}
 			str := fmt.Sprintf("parameter #%d '%s' must be type "+
 				"%v (got %v)", paramNum, fieldName, destBaseType,
 				srcBaseType)
@@ -405,6 +441,10 @@ func assignField(paramNum int, fieldName string, dest reflect.Value, src reflect
 			dest.SetUint(srcUint)
 
 		default:
+			if dest.Type() == shvBlockSelectorType {
+				dest.SetString(strconv.FormatUint(src.Uint(), 10))
+				return nil
+			}
 			str := fmt.Sprintf("parameter #%d '%s' must be type "+
 				"%v (got %v)", paramNum, fieldName, destBaseType,
 				srcBaseType)
@@ -511,7 +551,11 @@ func assignField(paramNum int, fieldName string, dest reflect.Value, src reflect
 
 		// String -> string (typecast).
 		case reflect.String:
-			dest.SetString(src.String())
+			if dest.Type() == shvBlockSelectorType {
+				dest.SetString(formatSHVSelectorString(src.String()))
+			} else {
+				dest.SetString(src.String())
+			}
 
 		// String -> arrays, slices, structs, and maps via
 		// json.Unmarshal.

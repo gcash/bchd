@@ -35,9 +35,11 @@ side each sibling is on: a 1 bit puts the sibling on the left.
 As Bitcoin's Merkle trees duplicate unpaired nodes, MMRs of different sizes can
 have the same root (CVE-2012-2459).  A subtree duplicated when the peaks were
 bagged could then be passed off as real leaves past the end.  Duplicates only
-ever stand on the right, so proofs to a root, and bootstrapping from one, refuse
-a sibling on the left that equals the hash it is merged with.  A proof to a peak
-needs no such check, as the trusted peaks fix the MMR's shape.
+ever stand on the right, at the right edge of a level, so proofs to a root, and
+bootstrapping from one, refuse a sibling on the left that equals the hash it is
+merged with and require an unpaired right-edge node's right sibling to equal
+it.  A proof to a peak needs no such check, as the trusted peaks fix the MMR's
+shape.
 
 # Server and client
 

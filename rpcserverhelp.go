@@ -722,18 +722,20 @@ var helpDescsEnUS = map[string]string{
 	"getrawtransaction--result0":    "Hex-encoded bytes of the serialized transaction",
 
 	// GetSHVCmd help.
-	"getshv--synopsis": "Returns the proof of Simplified Header Verification (CHIP-2026-02) that the main chain's block at block_height is in the commitment at commitment_height, the Merkle Mountain Range of the block hashes up to that height.\n" +
+	"getshv--synopsis": "Returns the proof of Simplified Header Verification (CHIP-2026-02) that the main chain's block selected by blockheightorhash is in the commitment at commitmentheight, the Merkle Mountain Range of the block hashes up to that height.\n" +
 		"Fails with code -1 when the node runs with --noshv.",
-	"getshv-type":             `The proof's target: "root" for the root of the commitment, which is Bitcoin's Merkle root over the block hashes, or "peak" for the peak of the block's mountain`,
-	"getshv-commitmentheight": "The height of the commitment's last block",
-	"getshv-blockheight":      "The height of the block to prove, at most commitment_height",
-	"getshv--result0":         "The block's header, the proof and its target",
+	"getshv-type":              `The proof's target: "root" for the root of the commitment, which is Bitcoin's Merkle root over the block hashes, or "peak" for the peak of the block's mountain`,
+	"getshv-commitmentheight":  "The height of the commitment's last block",
+	"getshv-blockheightorhash": "The height (numeric) or 64-character hex hash (string) of the main-chain block to prove, at most commitment_height",
+	"getshv--result0":          "The block's header, height, proof, target and commitment hash",
 
 	// GetSHVResult help.
-	"getshvresult-branch": "The siblings on the path from the block's hash up to the target, from the bottom up",
-	"getshvresult-header": "The hex-encoded block header, which hashes to the leaf proven",
-	"getshvresult-root":   "The root of the commitment (only for type root)",
-	"getshvresult-peak":   "The peak of the block's mountain (only for type peak)",
+	"getshvresult-branch":         "The siblings on the path from the block's hash up to the target, from the bottom up",
+	"getshvresult-header":         "The hex-encoded block header, which hashes to the leaf proven",
+	"getshvresult-blockheight":    "The height of the proven block on the main chain",
+	"getshvresult-root":           "The root of the commitment (only for type root)",
+	"getshvresult-peak":           "The peak of the block's mountain (only for type peak)",
+	"getshvresult-commitmenthash": "The hash of the main chain's block at commitment_height",
 
 	// GetTxOutResult help.
 	"gettxoutresult-bestblock":     "The hash of the best block",

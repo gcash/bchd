@@ -158,17 +158,22 @@ func checkSHVResponse(t *testing.T, hashes []chainhash.Hash, resp *wire.SHVRespo
 
 	t.Helper()
 	if resp.Status != wire.SHVStatusFound || resp.Type != typ ||
-		resp.CommitmentHeight != commitment || resp.BlockHeight != height {
+		resp.CommitmentHeight != commitment || resp.BlockHeight != height ||
+		resp.CommitmentHash != hashes[commitment] {
 
-		t.Fatalf("response status %d, type %d, commitment %d, height %d, "+
-			"want %d %d %d %d", resp.Status, resp.Type,
-			resp.CommitmentHeight, resp.BlockHeight, wire.SHVStatusFound,
-			typ, commitment, height)
+		t.Fatalf("response status %d, type %d, commitment %d (%v), height %d, "+
+			"want %d %d %d (%v) %d", resp.Status, resp.Type,
+			resp.CommitmentHeight, resp.CommitmentHash, resp.BlockHeight,
+			wire.SHVStatusFound, typ, commitment, hashes[commitment], height)
 	}
 	leaf := resp.Header.BlockHash()
 	if leaf != hashes[height] {
 		t.Fatalf("block %d: header of %v, want %v", height, leaf,
 			hashes[height])
+	}
+	if height == commitment && resp.CommitmentHash != leaf {
+		t.Fatalf("commitment hash %v != leaf %v at equal height",
+			resp.CommitmentHash, leaf)
 	}
 	acc, err := shv.NewAccumulator(0, nil)
 	if err != nil {
@@ -196,12 +201,21 @@ func checkSHVResponse(t *testing.T, hashes []chainhash.Hash, resp *wire.SHVRespo
 	}
 }
 
-// checkSHVStatus ensures resp is the passed status and nothing after it.
-func checkSHVStatus(t *testing.T, resp *wire.SHVResponse, status uint8) {
+// checkSHVStatus ensures resp carries the echoed prefix and the exact
+// status-dependent fields for a non-found status.
+func checkSHVStatus(t *testing.T, resp *wire.SHVResponse, req *wire.SHVRequest,
+	status uint8, wantHeight uint64, wantCommitHash chainhash.Hash) {
+
 	t.Helper()
-	if resp.Status != status || resp.SerializeSize() != 1 {
-		t.Fatalf("status %d, size %d, want status %d", resp.Status,
-			resp.SerializeSize(), status)
+	if resp.Type != req.Type || resp.Status != status ||
+		resp.CommitmentHeight != req.CommitmentHeight ||
+		resp.BlockHeight != wantHeight ||
+		resp.CommitmentHash != wantCommitHash {
+
+		t.Fatalf("got type %#x status %d commitment %d height %d hash %v, "+
+			"want %#x %d %d %d %v", resp.Type, resp.Status,
+			resp.CommitmentHeight, resp.BlockHeight, resp.CommitmentHash,
+			req.Type, status, req.CommitmentHeight, wantHeight, wantCommitHash)
 	}
 }
 
@@ -240,16 +254,30 @@ func TestSHVServerAnswers(t *testing.T) {
 	}
 	resps := replies[0].Responses
 	checkSHVResponse(t, hashes, &resps[0], 0, 10, 3)
-	checkSHVStatus(t, &resps[1], wire.SHVStatusReservedType)
+	checkSHVStatus(t, &resps[1], &requests[1], wire.SHVStatusReservedType, 0,
+		chainhash.Hash{})
 	checkSHVResponse(t, hashes, &resps[2], wire.SHVByHash|wire.SHVProofToRoot,
 		12, 7)
-	checkSHVStatus(t, &resps[3], wire.SHVStatusAboveCommitment)
-	checkSHVStatus(t, &resps[4], wire.SHVStatusCommitmentAboveTip)
-	checkSHVStatus(t, &resps[5], wire.SHVStatusNotFound)
+	checkSHVStatus(t, &resps[3], &requests[3], wire.SHVStatusAboveCommitment,
+		11, hashes[10])
+	checkSHVStatus(t, &resps[4], &requests[4], wire.SHVStatusCommitmentAboveTip,
+		0, chainhash.Hash{})
+	checkSHVStatus(t, &resps[5], &requests[5], wire.SHVStatusNotFound, 0,
+		hashes[12])
 	checkSHVResponse(t, hashes, &resps[6], wire.SHVProofToRoot, 0, 0)
 	checkSHVResponse(t, hashes, &resps[7], 0, 12, 12)
-	checkSHVStatus(t, &resps[8], wire.SHVStatusAboveCommitment)
+	checkSHVStatus(t, &resps[8], &requests[8], wire.SHVStatusAboveCommitment, 9,
+		hashes[5])
 	checkSHVResponse(t, hashes, &resps[9], wire.SHVByHash, 12, 9)
+	if resps[0].CommitmentHash != resps[3].CommitmentHash {
+		t.Error("entries sharing commitment 10 have differing commitment hashes")
+	}
+	if resps[2].CommitmentHash != resps[5].CommitmentHash ||
+		resps[2].CommitmentHash != resps[7].CommitmentHash ||
+		resps[2].CommitmentHash != resps[9].CommitmentHash {
+
+		t.Error("entries sharing commitment 12 have differing commitment hashes")
+	}
 
 	// The genesis block proven in a commitment of itself, and the last
 	// block of an odd commitment proven to its peak, have empty proofs.
@@ -265,7 +293,8 @@ func TestSHVServerAnswers(t *testing.T) {
 	if len(replies) != 1 || len(replies[0].Responses) != 1 {
 		t.Fatalf("got %d replies to a reserved request", len(replies))
 	}
-	checkSHVStatus(t, &replies[0].Responses[0], wire.SHVStatusReservedType)
+	checkSHVStatus(t, &replies[0].Responses[0], &reserved,
+		wire.SHVStatusReservedType, 0, chainhash.Hash{})
 	replies = h.ask(t, 3)
 	if len(replies) != 1 || len(replies[0].Responses) != 0 {
 		t.Fatalf("got %d replies, want one empty one", len(replies))
@@ -278,12 +307,14 @@ func TestSHVServerAnswers(t *testing.T) {
 	}
 	mineSHVBlock(t, h.chain, 1)
 	newHashes := mainChainHashes(t, h.chain)
-	replies = h.ask(t, 4, wire.NewSHVRequestByHash(true, 12, &hashes[12]),
+	staleReq := wire.NewSHVRequestByHash(true, 12, &hashes[12])
+	replies = h.ask(t, 4, staleReq,
 		wire.NewSHVRequestByHash(true, 12, &newHashes[12]))
 	if len(replies) != 1 || len(replies[0].Responses) != 2 {
 		t.Fatalf("got %d replies, want one of two responses", len(replies))
 	}
-	checkSHVStatus(t, &replies[0].Responses[0], wire.SHVStatusNotFound)
+	checkSHVStatus(t, &replies[0].Responses[0], &staleReq,
+		wire.SHVStatusNotFound, 0, newHashes[12])
 	checkSHVResponse(t, newHashes, &replies[0].Responses[1],
 		wire.SHVByHash|wire.SHVProofToRoot, 12, 12)
 

@@ -1,4 +1,7 @@
 {
+  "version": 1,
+  "description": "Shared test vectors for CHIP-2026-02 Simplified Header Verification. Implementations MUST reject files with an unknown version.",
+  "conventions": "All 32-byte hash strings (tx, header_hashes, branch, root, merkleroot, replacement_hash, block_hash, commitment_hash, target, peak, commitmenthash, and the values of commitment_hashes maps) are in display order (byte-reversed hex), as in Electrum and Bitcoin RPC. Implementations MUST byte-reverse them to internal order before hashing or comparing against sha256d outputs. header and headers fields are raw 80-byte header hex (wire order). Leaf hash = sha256d(raw header bytes); its display-order hex equals the block hash. Proof branch order is leaf-to-target (lowest level first). In the p2p_messages sections, structured request/response fields follow these display-order conventions, while getshv_hex and shv_hex are wire serializations (32-byte hashes in internal byte order, heights as compactSize); implementations MUST verify encode(structured) == hex and decode(hex) == structured. The rpc_results sections use display order throughout.",
   "blocks": {
     "53066": {
       "description": "Block with 8 transactions: b1000.",
@@ -50,7 +53,7 @@
   },
   "header_segments": {
     "first_16": {
-      "description": "First 16 block headers.",
+      "description": "First 16 block headers. Raw headers fetched via blockchain.block.headers(0, 16, 15); sha256d of each header (display order) equals the corresponding header_hashes entry.",
       "start_height": 0,
       "header_hashes": [
         "000000000019d6689c085ae165831e934ff763ae46a2a6c172b3f1b60a8ce26f",
@@ -69,6 +72,24 @@
         "000000005c51de2031a895adc145ee2242e919a01c6d61fb222a54a54b4d3089",
         "0000000080f17a0c5a67f663a9bc9969eb37e81666d9321125f0e293656f8a37",
         "00000000b3322c8c3ef7d2cf6da009a776e6a99ee65ec5a32f3f345712238473"
+      ],
+      "headers": [
+        "0100000000000000000000000000000000000000000000000000000000000000000000003ba3edfd7a7b12b27ac72c3e67768f617fc81bc3888a51323a9fb8aa4b1e5e4a29ab5f49ffff001d1dac2b7c",
+        "010000006fe28c0ab6f1b372c1a6a246ae63f74f931e8365e15a089c68d6190000000000982051fd1e4ba744bbbe680e1fee14677ba1a3c3540bf7b1cdb606e857233e0e61bc6649ffff001d01e36299",
+        "010000004860eb18bf1b1620e37e9490fc8a427514416fd75159ab86688e9a8300000000d5fdcc541e25de1c7a5addedf24858b8bb665c9f36ef744ee42c316022c90f9bb0bc6649ffff001d08d2bd61",
+        "01000000bddd99ccfda39da1b108ce1a5d70038d0a967bacb68b6b63065f626a0000000044f672226090d85db9a9f2fbfe5f0f9609b387af7be5b7fbb7a1767c831c9e995dbe6649ffff001d05e0ed6d",
+        "010000004944469562ae1c2c74d9a535e00b6f3e40ffbad4f2fda3895501b582000000007a06ea98cd40ba2e3288262b28638cec5337c1456aaf5eedc8e9e5a20f062bdf8cc16649ffff001d2bfee0a9",
+        "0100000085144a84488ea88d221c8bd6c059da090e88f8a2c99690ee55dbba4e00000000e11c48fecdd9e72510ca84f023370c9a38bf91ac5cae88019bee94d24528526344c36649ffff001d1d03e477",
+        "01000000fc33f596f822a0a1951ffdbf2a897b095636ad871707bf5d3162729b00000000379dfb96a5ea8c81700ea4ac6b97ae9a9312b2d4301a29580e924ee6761a2520adc46649ffff001d189c4c97",
+        "010000008d778fdc15a2d3fb76b7122a3b5582bea4f21f5a0c693537e7a03130000000003f674005103b42f984169c7d008370967e91920a6a5d64fd51282f75bc73a68af1c66649ffff001d39a59c86",
+        "010000004494c8cf4154bdcc0720cd4a59d9c9b285e4b146d45f061d2b6c967100000000e3855ed886605b6d4a99d5fa2ef2e9b0b164e63df3c4136bebf2d0dac0f1f7a667c86649ffff001d1c4b5666",
+        "01000000c60ddef1b7618ca2348a46e868afc26e3efc68226c78aa47f8488c4000000000c997a5e56e104102fa209c6a852dd90660a20b2d9c352423edce25857fcd37047fca6649ffff001d28404f53",
+        "010000000508085c47cc849eb80ea905cc7800a3be674ffc57263cf210c59d8d00000000112ba175a1e04b14ba9e7ea5f76ab640affeef5ec98173ac9799a852fa39add320cd6649ffff001d1e2de565",
+        "01000000e915d9a478e3adf3186c07c61a22228b10fd87df343c92782ecc052c000000006e06373c80de397406dc3d19c90d71d230058d28293614ea58d6a57f8f5d32f8b8ce6649ffff001d173807f8",
+        "010000007330d7adf261c69891e6ab08367d957e74d4044bc5d9cd06d656be9700000000b8c8754fabb0ffeb04ca263a1368c39c059ca0d4af3151b876f27e197ebb963bc8d06649ffff001d3f596a0c",
+        "010000005e2b8043bd9f8db558c284e00ea24f78879736f4acd110258e48c2270000000071b22998921efddf90c75ac3151cacee8f8084d3e9cb64332427ec04c7d562994cd16649ffff001d37d1ae86",
+        "0100000089304d4ba5542a22fb616d1ca019e94222ee45c1ad95a83120de515c00000000560164b8bad7675061aa0f43ced718884bdd8528cae07f24c58bb69592d8afe185d36649ffff001d29cbad24",
+        "01000000378a6f6593e2f0251132d96616e837eb6999bca963f6675a0c7af180000000000d080260d107d269ccba9247cfc64c952f1d13514b49e9f1230b3a197a8b7450fa276849ffff001d38d8fb98"
       ]
     },
     "first_16_forged": {
@@ -95,6 +116,24 @@
     }
   },
   "electrum_proofs": {
+    "proof_0_0": {
+      "height": 0,
+      "cp_height": 0,
+      "branch": [],
+      "header": "0100000000000000000000000000000000000000000000000000000000000000000000003ba3edfd7a7b12b27ac72c3e67768f617fc81bc3888a51323a9fb8aa4b1e5e4a29ab5f49ffff001d1dac2b7c",
+      "root": "000000000019d6689c085ae165831e934ff763ae46a2a6c172b3f1b60a8ce26f"
+    },
+    "proof_7_7": {
+      "height": 7,
+      "cp_height": 7,
+      "branch": [
+        "000000003031a0e73735690c5a1ff2a4be82553b2a12b776fbd3a215dc8f778d",
+        "f9f17a3c6d02b0920eccb11156df370bf4117fae2233dfee40817586ba981ca5",
+        "965ac94082cebbcffe458075651e9cc33ce703ab0115c72d9e8b1a9906b2b636"
+      ],
+      "header": "010000008d778fdc15a2d3fb76b7122a3b5582bea4f21f5a0c693537e7a03130000000003f674005103b42f984169c7d008370967e91920a6a5d64fd51282f75bc73a68af1c66649ffff001d39a59c86",
+      "root": "c809e7a698a4b4c474ff6f5f05e88af6d7cb80ddbbe302660dfe6bd1969224a2"
+    },
     "proof_10_0": {
       "height": 0,
       "cp_height": 10,
@@ -167,6 +206,18 @@
       "header": "010000000508085c47cc849eb80ea905cc7800a3be674ffc57263cf210c59d8d00000000112ba175a1e04b14ba9e7ea5f76ab640affeef5ec98173ac9799a852fa39add320cd6649ffff001d1e2de565",
       "root": "8b8f513a34feeb1f2cdac70fcd97042be23ccd64de9d66d36f9407bbc1809f5f"
     },
+    "proof_10_11": {
+      "height": 10,
+      "cp_height": 11,
+      "branch": [
+        "0000000097be56d606cdd9c54b04d4747e957d3608abe69198c661f2add73073",
+        "cd5d21a5bc8ad65c8dc862bd9e6ec38f914ee6499d7e0ad23d7ca9582770b6c2",
+        "e9106987dc15c9ea710feeed3c2b3252cbfe21925803696ea52aa7b50a0f1085",
+        "c809e7a698a4b4c474ff6f5f05e88af6d7cb80ddbbe302660dfe6bd1969224a2"
+      ],
+      "header": "010000000508085c47cc849eb80ea905cc7800a3be674ffc57263cf210c59d8d00000000112ba175a1e04b14ba9e7ea5f76ab640affeef5ec98173ac9799a852fa39add320cd6649ffff001d1e2de565",
+      "root": "b05152646ed9384d234ae37e034db54e1ff65314200edd9617c53cd72a2e706d"
+    },
     "proof_11_11": {
       "height": 11,
       "cp_height": 11,
@@ -202,6 +253,42 @@
       ],
       "header": "01000000378a6f6593e2f0251132d96616e837eb6999bca963f6675a0c7af180000000000d080260d107d269ccba9247cfc64c952f1d13514b49e9f1230b3a197a8b7450fa276849ffff001d38d8fb98",
       "root": "3cdcb64f35c3fc45a2737c2c22c5b61ccb8b93d36af10d21ae953b7d91e094d7"
+    },
+    "proof_999_252": {
+      "height": 252,
+      "cp_height": 999,
+      "branch": [
+        "00000000d1c33e314501b8e8ad742afe030dd2eb8ac41affa0149ccc702f440b",
+        "3bba18f28da30cd32f118e6cc3b8a4d7aa11631df47b4eb3cb8ccecfb37521a1",
+        "39bb474d639b44add6a2ed0fef9f26bd89ec7ea5b20aaafb425c68d6b5b7a74e",
+        "3f17d7b6de14921610a5ad3a1b02846c0ba58cd7e5ebb05747734966d0fd3a3e",
+        "b9c412ba98a2ef3f9004e6af802fcdf9c81995c916a9ffc99feb925a1899d67b",
+        "565411eb4c630437ce27bffef56f7486b448e47f77209bf4964ac6b6e59404b6",
+        "50c494628bbb1f52963ebf696038a57048bcec51173137fd525bfc65d3fb2f17",
+        "59809cb9d049df9a36a67524e294ec47759808b5f6ec7112f855b7f6298132b9",
+        "7165843ae16ed28732645ed6c9589a0c71c57e98a326a66caf3c742010e4da78",
+        "dcff629d9490617836587ee279a638d2525f809e234f7dac64ae319ab35392b9"
+      ],
+      "header": "01000000ff8d980bedc154d5692a95ff6682a229464b5bf4fa7462b3d909dfed000000008a83b414d75b3cac1f414ad97815fe8d6cc48c7485b7d652c8c88a00a6ae2a24aab36b49ffff001d205ca29d",
+      "root": "03350a368262bc5cc8cda00cdb24dc93061519abe68e1da0b9d00911307a0b64"
+    },
+    "proof_999_999": {
+      "height": 999,
+      "cp_height": 999,
+      "branch": [
+        "000000003b2cfccabec62b1f874ee8e8e3c481a7e78d5188d7777fbbb948f1a0",
+        "ebfc13056c20482417cf1130a81486a2fe360ebb44f2b3ef37f60aa18f8462db",
+        "70c1063b1792f6ddcf1b0430ef5227f4534091363573f914e9c7599b3b28bc21",
+        "a56bad7a932bf1fcad101c2c40aded8d3b0263e1b53329caef19b5e10045ec32",
+        "47ef174c826dba1678462041c54de55be137d9db88d7f649fc226fa7875a1d90",
+        "a77aeabffa2b817a8a8674915f2aeff9b80ef527be196005e45a53888afaf660",
+        "811dd86c33ff1d4ca968a1292723f692046d2463b2cad84b97e163184506c10a",
+        "cc8fe3159a3357cf84040795bd12af19769a628d873bf1cef5f3ae06d433ce81",
+        "3fb9525810bc44eca90de6861d2f13959b14a9c99a47cb535f6b9f11c330ed35",
+        "acee8d2689744f81690d86349da9d85f461d18accb4df8b31b68c21dee2bcbd1"
+      ],
+      "header": "01000000a0f148b9bb7f77d788518de7a781c4e3e8e84e871f2bc6becafc2c3b00000000cb91588c55e281c32f01fee8948999acd618fe33a04999e1bafe53c7459c87034b1d7449ffff001df2c7c506",
+      "root": "03350a368262bc5cc8cda00cdb24dc93061519abe68e1da0b9d00911307a0b64"
     }
   },
   "cve_2012_2459": {
@@ -235,6 +322,992 @@
         "real_index": 10,
         "proof_key": "proof_10_10"
       }
+    ],
+    "right_edge_cases": {
+      "description": "Right-edge padding duplicate checks (spec v1.1.0). Each negative case MUST be rejected before any root comparison; each positive control (the unmodified proof) MUST verify.",
+      "truncated_leaf_count": {
+        "description": "Genuine proof for leaf 10 in the 12-leaf tree presented with leaf_count = 11. At level 0 the path node is the right edge of an 11-wide level, so the right sibling must equal it; real leaf 11 differs. verify_to_root MUST reject.",
+        "proof_key": "proof_10_11",
+        "claimed_leaf_count": 11,
+        "reject_at_level": 0
+      },
+      "corrupted_bootstrap_odd": {
+        "description": "proof_11_11 (12 leaves, last-leaf path 11->5->2->1) with the height-2 bagging duplicate at siblings[2] replaced. bootstrap MUST reject at that step.",
+        "proof_key": "proof_11_11",
+        "corrupt_sibling_index": 2,
+        "replacement_hash": "000000000019d6689c085ae165831e934ff763ae46a2a6c172b3f1b60a8ce26f"
+      },
+      "corrupted_bootstrap_even": {
+        "description": "proof_12_12 (13 leaves, last-leaf path 12->6->3->1) with the height-1 padding duplicate at siblings[1] replaced (siblings[0] is also a duplicate). bootstrap MUST reject at that step.",
+        "proof_key": "proof_12_12",
+        "corrupt_sibling_index": 1,
+        "replacement_hash": "000000000019d6689c085ae165831e934ff763ae46a2a6c172b3f1b60a8ce26f"
+      },
+      "positive_controls": [
+        "proof_10_11",
+        "proof_11_11",
+        "proof_12_12"
+      ]
+    }
+  },
+  "p2p_messages": {
+    "description": "Serialized getshv/shv pairs per CHIP v1.1.0 wire rules, built against header_segments.first_16 (chain tip height 15). Structured fields are display order; *_hex fields are wire order (internal hashes, compactSize heights). Implementations MUST produce byte-identical shv for the given requests and MUST round-trip structured <-> hex. Status-0 entries verify against the segment accumulator. The oversized batch is a repeat descriptor: request_count 101 encodes as single byte 0x65, each entry is 010a00, total getshv length 304 bytes; the reply is exactly one empty shv.",
+    "chain": {
+      "segment": "first_16",
+      "tip_height": 15
+    },
+    "vectors": {
+      "genesis_root_by_height": {
+        "description": "Genesis: commitment_height 0, empty proof to root, commitment_hash equals the leaf hash.",
+        "getshv": {
+          "requests": [
+            {
+              "type": 1,
+              "commitment_height": 0,
+              "block_height": 0
+            }
+          ]
+        },
+        "getshv_hex": "01010000",
+        "shv": {
+          "responses": [
+            {
+              "type": 1,
+              "status": 0,
+              "commitment_height": 0,
+              "block_height": 0,
+              "commitment_hash": "000000000019d6689c085ae165831e934ff763ae46a2a6c172b3f1b60a8ce26f",
+              "header": "0100000000000000000000000000000000000000000000000000000000000000000000003ba3edfd7a7b12b27ac72c3e67768f617fc81bc3888a51323a9fb8aa4b1e5e4a29ab5f49ffff001d1dac2b7c",
+              "proof": [],
+              "target": "000000000019d6689c085ae165831e934ff763ae46a2a6c172b3f1b60a8ce26f"
+            }
+          ]
+        },
+        "shv_hex": "01010000006fe28c0ab6f1b372c1a6a246ae63f74f931e8365e15a089c68d61900000000000100000000000000000000000000000000000000000000000000000000000000000000003ba3edfd7a7b12b27ac72c3e67768f617fc81bc3888a51323a9fb8aa4b1e5e4a29ab5f49ffff001d1dac2b7c006fe28c0ab6f1b372c1a6a246ae63f74f931e8365e15a089c68d6190000000000"
+      },
+      "root_by_height": {
+        "description": "PROOF_TO_ROOT by height: leaf 6 at commitment_height 10 (11 leaves), 4-hash branch (bit_width(10)).",
+        "getshv": {
+          "requests": [
+            {
+              "type": 1,
+              "commitment_height": 10,
+              "block_height": 6
+            }
+          ]
+        },
+        "getshv_hex": "01010a06",
+        "shv": {
+          "responses": [
+            {
+              "type": 1,
+              "status": 0,
+              "commitment_height": 10,
+              "block_height": 6,
+              "commitment_hash": "000000002c05cc2e78923c34df87fd108b22221ac6076c18f3ade378a4d915e9",
+              "header": "01000000fc33f596f822a0a1951ffdbf2a897b095636ad871707bf5d3162729b00000000379dfb96a5ea8c81700ea4ac6b97ae9a9312b2d4301a29580e924ee6761a2520adc46649ffff001d189c4c97",
+              "proof": [
+                "0000000071966c2b1d065fd446b1e485b2c9d9594acd2007ccbd5441cfc89444",
+                "f9f17a3c6d02b0920eccb11156df370bf4117fae2233dfee40817586ba981ca5",
+                "965ac94082cebbcffe458075651e9cc33ce703ab0115c72d9e8b1a9906b2b636",
+                "6f5faa6cae5ecd9824ff04c4d480fdef63fc7e60ec9e0b3a7fad844187cbbd07"
+              ],
+              "target": "8b8f513a34feeb1f2cdac70fcd97042be23ccd64de9d66d36f9407bbc1809f5f"
+            }
+          ]
+        },
+        "shv_hex": "0101000a06e915d9a478e3adf3186c07c61a22228b10fd87df343c92782ecc052c0000000001000000fc33f596f822a0a1951ffdbf2a897b095636ad871707bf5d3162729b00000000379dfb96a5ea8c81700ea4ac6b97ae9a9312b2d4301a29580e924ee6761a2520adc46649ffff001d189c4c97044494c8cf4154bdcc0720cd4a59d9c9b285e4b146d45f061d2b6c967100000000a51c98ba86758140eedf3322ae7f11f40b37df5611b1cc0e92b0026d3c7af1f936b6b206991a8b9e2dc71501ab03e73cc39c1e65758045fecfbbce8240c95a9607bdcb874184ad7f3a0b9eec607efc63effd80d4c404ff2498cd5eae6caa5f6f5f9f80c1bb07946fd3669dde64cd3ce22b0497cd0fc7da2c1febfe343a518f8b"
+      },
+      "peak_by_height": {
+        "description": "PROOF_TO_PEAK by height: leaf 6 at commitment_height 10, 3-hash prefix of the root proof, target is the 8-leaf peak.",
+        "getshv": {
+          "requests": [
+            {
+              "type": 0,
+              "commitment_height": 10,
+              "block_height": 6
+            }
+          ]
+        },
+        "getshv_hex": "01000a06",
+        "shv": {
+          "responses": [
+            {
+              "type": 0,
+              "status": 0,
+              "commitment_height": 10,
+              "block_height": 6,
+              "commitment_hash": "000000002c05cc2e78923c34df87fd108b22221ac6076c18f3ade378a4d915e9",
+              "header": "01000000fc33f596f822a0a1951ffdbf2a897b095636ad871707bf5d3162729b00000000379dfb96a5ea8c81700ea4ac6b97ae9a9312b2d4301a29580e924ee6761a2520adc46649ffff001d189c4c97",
+              "proof": [
+                "0000000071966c2b1d065fd446b1e485b2c9d9594acd2007ccbd5441cfc89444",
+                "f9f17a3c6d02b0920eccb11156df370bf4117fae2233dfee40817586ba981ca5",
+                "965ac94082cebbcffe458075651e9cc33ce703ab0115c72d9e8b1a9906b2b636"
+              ],
+              "target": "c809e7a698a4b4c474ff6f5f05e88af6d7cb80ddbbe302660dfe6bd1969224a2"
+            }
+          ]
+        },
+        "shv_hex": "0100000a06e915d9a478e3adf3186c07c61a22228b10fd87df343c92782ecc052c0000000001000000fc33f596f822a0a1951ffdbf2a897b095636ad871707bf5d3162729b00000000379dfb96a5ea8c81700ea4ac6b97ae9a9312b2d4301a29580e924ee6761a2520adc46649ffff001d189c4c97034494c8cf4154bdcc0720cd4a59d9c9b285e4b146d45f061d2b6c967100000000a51c98ba86758140eedf3322ae7f11f40b37df5611b1cc0e92b0026d3c7af1f936b6b206991a8b9e2dc71501ab03e73cc39c1e65758045fecfbbce8240c95a96a2249296d16bfe0d6602e3bbdd80cbd7f68ae8055f6fff74c4b4a498a6e709c8"
+      },
+      "lone_peak_by_height": {
+        "description": "Lone peak: leaf 10 is the height-0 peak at commitment_height 10 (odd count 11); empty proof to peak, target equals the leaf hash and commitment_hash.",
+        "getshv": {
+          "requests": [
+            {
+              "type": 0,
+              "commitment_height": 10,
+              "block_height": 10
+            }
+          ]
+        },
+        "getshv_hex": "01000a0a",
+        "shv": {
+          "responses": [
+            {
+              "type": 0,
+              "status": 0,
+              "commitment_height": 10,
+              "block_height": 10,
+              "commitment_hash": "000000002c05cc2e78923c34df87fd108b22221ac6076c18f3ade378a4d915e9",
+              "header": "010000000508085c47cc849eb80ea905cc7800a3be674ffc57263cf210c59d8d00000000112ba175a1e04b14ba9e7ea5f76ab640affeef5ec98173ac9799a852fa39add320cd6649ffff001d1e2de565",
+              "proof": [],
+              "target": "000000002c05cc2e78923c34df87fd108b22221ac6076c18f3ade378a4d915e9"
+            }
+          ]
+        },
+        "shv_hex": "0100000a0ae915d9a478e3adf3186c07c61a22228b10fd87df343c92782ecc052c00000000010000000508085c47cc849eb80ea905cc7800a3be674ffc57263cf210c59d8d00000000112ba175a1e04b14ba9e7ea5f76ab640affeef5ec98173ac9799a852fa39add320cd6649ffff001d1e2de56500e915d9a478e3adf3186c07c61a22228b10fd87df343c92782ecc052c00000000"
+      },
+      "root_by_hash": {
+        "description": "PROOF_TO_ROOT by hash: block 6 hash selector (internal order on the wire), block_height resolved to 6, same proof as root_by_height.",
+        "getshv": {
+          "requests": [
+            {
+              "type": 3,
+              "commitment_height": 10,
+              "block_hash": "000000003031a0e73735690c5a1ff2a4be82553b2a12b776fbd3a215dc8f778d"
+            }
+          ]
+        },
+        "getshv_hex": "01030a8d778fdc15a2d3fb76b7122a3b5582bea4f21f5a0c693537e7a0313000000000",
+        "shv": {
+          "responses": [
+            {
+              "type": 3,
+              "status": 0,
+              "commitment_height": 10,
+              "block_height": 6,
+              "commitment_hash": "000000002c05cc2e78923c34df87fd108b22221ac6076c18f3ade378a4d915e9",
+              "header": "01000000fc33f596f822a0a1951ffdbf2a897b095636ad871707bf5d3162729b00000000379dfb96a5ea8c81700ea4ac6b97ae9a9312b2d4301a29580e924ee6761a2520adc46649ffff001d189c4c97",
+              "proof": [
+                "0000000071966c2b1d065fd446b1e485b2c9d9594acd2007ccbd5441cfc89444",
+                "f9f17a3c6d02b0920eccb11156df370bf4117fae2233dfee40817586ba981ca5",
+                "965ac94082cebbcffe458075651e9cc33ce703ab0115c72d9e8b1a9906b2b636",
+                "6f5faa6cae5ecd9824ff04c4d480fdef63fc7e60ec9e0b3a7fad844187cbbd07"
+              ],
+              "target": "8b8f513a34feeb1f2cdac70fcd97042be23ccd64de9d66d36f9407bbc1809f5f"
+            }
+          ]
+        },
+        "shv_hex": "0103000a06e915d9a478e3adf3186c07c61a22228b10fd87df343c92782ecc052c0000000001000000fc33f596f822a0a1951ffdbf2a897b095636ad871707bf5d3162729b00000000379dfb96a5ea8c81700ea4ac6b97ae9a9312b2d4301a29580e924ee6761a2520adc46649ffff001d189c4c97044494c8cf4154bdcc0720cd4a59d9c9b285e4b146d45f061d2b6c967100000000a51c98ba86758140eedf3322ae7f11f40b37df5611b1cc0e92b0026d3c7af1f936b6b206991a8b9e2dc71501ab03e73cc39c1e65758045fecfbbce8240c95a9607bdcb874184ad7f3a0b9eec607efc63effd80d4c404ff2498cd5eae6caa5f6f5f9f80c1bb07946fd3669dde64cd3ce22b0497cd0fc7da2c1febfe343a518f8b"
+      },
+      "peak_by_hash": {
+        "description": "PROOF_TO_PEAK by hash: genesis hash selector, block_height resolved to 0, 3-hash prefix of proof_10_0, target is the 8-leaf peak.",
+        "getshv": {
+          "requests": [
+            {
+              "type": 2,
+              "commitment_height": 10,
+              "block_hash": "000000000019d6689c085ae165831e934ff763ae46a2a6c172b3f1b60a8ce26f"
+            }
+          ]
+        },
+        "getshv_hex": "01020a6fe28c0ab6f1b372c1a6a246ae63f74f931e8365e15a089c68d6190000000000",
+        "shv": {
+          "responses": [
+            {
+              "type": 2,
+              "status": 0,
+              "commitment_height": 10,
+              "block_height": 0,
+              "commitment_hash": "000000002c05cc2e78923c34df87fd108b22221ac6076c18f3ade378a4d915e9",
+              "header": "0100000000000000000000000000000000000000000000000000000000000000000000003ba3edfd7a7b12b27ac72c3e67768f617fc81bc3888a51323a9fb8aa4b1e5e4a29ab5f49ffff001d1dac2b7c",
+              "proof": [
+                "00000000839a8e6886ab5951d76f411475428afc90947ee320161bbf18eb6048",
+                "f2a2a2907abb326726a2d6500fe494f63772a941b414236c302e920bc1aa9caf",
+                "0e85585b6afb71116ec439b72a25edb8003ef34bc42fb2c88a05249da335774d"
+              ],
+              "target": "c809e7a698a4b4c474ff6f5f05e88af6d7cb80ddbbe302660dfe6bd1969224a2"
+            }
+          ]
+        },
+        "shv_hex": "0102000a00e915d9a478e3adf3186c07c61a22228b10fd87df343c92782ecc052c000000000100000000000000000000000000000000000000000000000000000000000000000000003ba3edfd7a7b12b27ac72c3e67768f617fc81bc3888a51323a9fb8aa4b1e5e4a29ab5f49ffff001d1dac2b7c034860eb18bf1b1620e37e9490fc8a427514416fd75159ab86688e9a8300000000af9caac10b922e306c2314b441a97237f694e40f50d6a2266732bb7a90a2a2f24d7735a39d24058ac8b22fc44bf33e00b8ed252ab739c46e1171fb6a5b58850ea2249296d16bfe0d6602e3bbdd80cbd7f68ae8055f6fff74c4b4a498a6e709c8"
+      },
+      "mixed_status_batch": {
+        "description": "Nine requests exercising statuses 2, 1, 2 (by resolved hash), 3, 4 (by-height and by-hash reserved framing), 4-over-3-over-2 precedence, 3-over-2 precedence, and multi-byte compactSize echoes (850000 = fe50f80c00, 2^32 = ff0000000001000000). Entries 0, 1, 4, 5 share commitment_height 10 and MUST carry identical commitment_hash (single snapshot).",
+        "getshv": {
+          "requests": [
+            {
+              "type": 1,
+              "commitment_height": 10,
+              "block_height": 12
+            },
+            {
+              "type": 3,
+              "commitment_height": 10,
+              "block_hash": "0000000000000000000000000000000000000000000000000000000000000000"
+            },
+            {
+              "type": 3,
+              "commitment_height": 5,
+              "block_hash": "000000003031a0e73735690c5a1ff2a4be82553b2a12b776fbd3a215dc8f778d"
+            },
+            {
+              "type": 1,
+              "commitment_height": 16,
+              "block_height": 0
+            },
+            {
+              "type": 5,
+              "commitment_height": 10,
+              "block_height": 0
+            },
+            {
+              "type": 6,
+              "commitment_height": 10,
+              "block_hash": "000000000019d6689c085ae165831e934ff763ae46a2a6c172b3f1b60a8ce26f"
+            },
+            {
+              "type": 129,
+              "commitment_height": 850000,
+              "block_height": 100
+            },
+            {
+              "type": 1,
+              "commitment_height": 16,
+              "block_height": 20
+            },
+            {
+              "type": 1,
+              "commitment_height": 4294967296,
+              "block_height": 0
+            }
+          ]
+        },
+        "getshv_hex": "09010a0c030a000000000000000000000000000000000000000000000000000000000000000003058d778fdc15a2d3fb76b7122a3b5582bea4f21f5a0c693537e7a0313000000000011000050a00060a6fe28c0ab6f1b372c1a6a246ae63f74f931e8365e15a089c68d619000000000081fe50f80c006401101401ff000000000100000000",
+        "shv": {
+          "responses": [
+            {
+              "type": 1,
+              "status": 2,
+              "commitment_height": 10,
+              "block_height": 12,
+              "commitment_hash": "000000002c05cc2e78923c34df87fd108b22221ac6076c18f3ade378a4d915e9"
+            },
+            {
+              "type": 3,
+              "status": 1,
+              "commitment_height": 10,
+              "commitment_hash": "000000002c05cc2e78923c34df87fd108b22221ac6076c18f3ade378a4d915e9"
+            },
+            {
+              "type": 3,
+              "status": 2,
+              "commitment_height": 5,
+              "block_height": 6,
+              "commitment_hash": "000000009b7262315dbf071787ad3656097b892abffd1f95a1a022f896f533fc"
+            },
+            {
+              "type": 1,
+              "status": 3,
+              "commitment_height": 16
+            },
+            {
+              "type": 5,
+              "status": 4,
+              "commitment_height": 10
+            },
+            {
+              "type": 6,
+              "status": 4,
+              "commitment_height": 10
+            },
+            {
+              "type": 129,
+              "status": 4,
+              "commitment_height": 850000
+            },
+            {
+              "type": 1,
+              "status": 3,
+              "commitment_height": 16
+            },
+            {
+              "type": 1,
+              "status": 3,
+              "commitment_height": 4294967296
+            }
+          ]
+        },
+        "shv_hex": "0901020a0ce915d9a478e3adf3186c07c61a22228b10fd87df343c92782ecc052c0000000003010ae915d9a478e3adf3186c07c61a22228b10fd87df343c92782ecc052c0000000003020506fc33f596f822a0a1951ffdbf2a897b095636ad871707bf5d3162729b0000000001031005040a06040a8104fe50f80c000103100103ff0000000001000000"
+      },
+      "oversized_batch": {
+        "description": "101 identical requests (repeat descriptor; implementations expand before encoding). Server MUST penalize (ban score +20) and answer with exactly one shv containing zero entries, unless the penalty disconnects.",
+        "getshv": {
+          "repeat": {
+            "request": {
+              "type": 1,
+              "commitment_height": 10,
+              "block_height": 0
+            },
+            "count": 101
+          }
+        },
+        "ban_score_delta": 20,
+        "shv": {
+          "responses": []
+        },
+        "shv_hex": "00"
+      }
+    }
+  },
+  "p2p_messages_cp999": {
+    "description": "getshv/shv pairs at commitment_height 999 (1000 leaves, 6 peaks), pinning 2-byte compactSize heights (999 = fde703, 1000 = fde803) and mixed-width framing (block_height 252 = fc alongside fde703). Reference state: accumulator bootstrapped from proof_999_999; commitment_hashes pins the block hash at each commitment height used. Same structured/wire duality rules as p2p_messages.",
+    "chain": {
+      "tip_height": 999,
+      "bootstrap_proof": "proof_999_999",
+      "commitment_hashes": {
+        "999": "0000000008e647742775a230787d66fdf92c46a48c896bfbc85cdc8acc67e87d"
+      }
+    },
+    "vectors": {
+      "root_by_height_252": {
+        "description": "PROOF_TO_ROOT: leaf 252 (single-byte fc) at commitment_height 999 (2-byte fde703); 10-hash branch.",
+        "getshv": {
+          "requests": [
+            {
+              "type": 1,
+              "commitment_height": 999,
+              "block_height": 252
+            }
+          ]
+        },
+        "getshv_hex": "0101fde703fc",
+        "shv": {
+          "responses": [
+            {
+              "type": 1,
+              "status": 0,
+              "commitment_height": 999,
+              "block_height": 252,
+              "commitment_hash": "0000000008e647742775a230787d66fdf92c46a48c896bfbc85cdc8acc67e87d",
+              "header": "01000000ff8d980bedc154d5692a95ff6682a229464b5bf4fa7462b3d909dfed000000008a83b414d75b3cac1f414ad97815fe8d6cc48c7485b7d652c8c88a00a6ae2a24aab36b49ffff001d205ca29d",
+              "proof": [
+                "00000000d1c33e314501b8e8ad742afe030dd2eb8ac41affa0149ccc702f440b",
+                "3bba18f28da30cd32f118e6cc3b8a4d7aa11631df47b4eb3cb8ccecfb37521a1",
+                "39bb474d639b44add6a2ed0fef9f26bd89ec7ea5b20aaafb425c68d6b5b7a74e",
+                "3f17d7b6de14921610a5ad3a1b02846c0ba58cd7e5ebb05747734966d0fd3a3e",
+                "b9c412ba98a2ef3f9004e6af802fcdf9c81995c916a9ffc99feb925a1899d67b",
+                "565411eb4c630437ce27bffef56f7486b448e47f77209bf4964ac6b6e59404b6",
+                "50c494628bbb1f52963ebf696038a57048bcec51173137fd525bfc65d3fb2f17",
+                "59809cb9d049df9a36a67524e294ec47759808b5f6ec7112f855b7f6298132b9",
+                "7165843ae16ed28732645ed6c9589a0c71c57e98a326a66caf3c742010e4da78",
+                "dcff629d9490617836587ee279a638d2525f809e234f7dac64ae319ab35392b9"
+              ],
+              "target": "03350a368262bc5cc8cda00cdb24dc93061519abe68e1da0b9d00911307a0b64"
+            }
+          ]
+        },
+        "shv_hex": "010100fde703fc7de867cc8adc5cc8fb6b898ca4462cf9fd667d7830a275277447e6080000000001000000ff8d980bedc154d5692a95ff6682a229464b5bf4fa7462b3d909dfed000000008a83b414d75b3cac1f414ad97815fe8d6cc48c7485b7d652c8c88a00a6ae2a24aab36b49ffff001d205ca29d0a0b442f70cc9c14a0ff1ac48aebd20d03fe2a74ade8b80145313ec3d100000000a12175b3cfce8ccbb34e7bf41d6311aad7a4b8c36c8e112fd30ca38df218ba3b4ea7b7b5d6685c42fbaa0ab2a57eec89bd269fef0feda2d6ad449b634d47bb393e3afdd06649734757b0ebe5d78ca50b6c84021b3aada510169214deb6d7173f7bd699185a92eb9fc9ffa916c99519c8f9cd2f80afe604903fefa298ba12c4b9b60494e5b6c64a96f49b20777fe448b486746ff5febf27ce3704634ceb115456172ffbd365fc5b52fd37311751ecbc4870a5386069bf3e96521fbb8b6294c450b9328129f6b755f81271ecf6b508987547ec94e22475a6369adf49d0b99c805978dae41020743caf6ca626a3987ec5710c9a58c9d65e643287d26ee13a846571b99253b39a31ae64ac7d4f239e805f52d238a679e27e5836786190949d62ffdc640b7a301109d0b9a01d8ee6ab19150693dc24db0ca0cdc85cbc6282360a3503"
+      },
+      "peak_by_height_252": {
+        "description": "PROOF_TO_PEAK: leaf 252 in the 512-leaf mountain; 9-hash prefix, target is the largest peak (equals proof_999_999's final sibling).",
+        "getshv": {
+          "requests": [
+            {
+              "type": 0,
+              "commitment_height": 999,
+              "block_height": 252
+            }
+          ]
+        },
+        "getshv_hex": "0100fde703fc",
+        "shv": {
+          "responses": [
+            {
+              "type": 0,
+              "status": 0,
+              "commitment_height": 999,
+              "block_height": 252,
+              "commitment_hash": "0000000008e647742775a230787d66fdf92c46a48c896bfbc85cdc8acc67e87d",
+              "header": "01000000ff8d980bedc154d5692a95ff6682a229464b5bf4fa7462b3d909dfed000000008a83b414d75b3cac1f414ad97815fe8d6cc48c7485b7d652c8c88a00a6ae2a24aab36b49ffff001d205ca29d",
+              "proof": [
+                "00000000d1c33e314501b8e8ad742afe030dd2eb8ac41affa0149ccc702f440b",
+                "3bba18f28da30cd32f118e6cc3b8a4d7aa11631df47b4eb3cb8ccecfb37521a1",
+                "39bb474d639b44add6a2ed0fef9f26bd89ec7ea5b20aaafb425c68d6b5b7a74e",
+                "3f17d7b6de14921610a5ad3a1b02846c0ba58cd7e5ebb05747734966d0fd3a3e",
+                "b9c412ba98a2ef3f9004e6af802fcdf9c81995c916a9ffc99feb925a1899d67b",
+                "565411eb4c630437ce27bffef56f7486b448e47f77209bf4964ac6b6e59404b6",
+                "50c494628bbb1f52963ebf696038a57048bcec51173137fd525bfc65d3fb2f17",
+                "59809cb9d049df9a36a67524e294ec47759808b5f6ec7112f855b7f6298132b9",
+                "7165843ae16ed28732645ed6c9589a0c71c57e98a326a66caf3c742010e4da78"
+              ],
+              "target": "acee8d2689744f81690d86349da9d85f461d18accb4df8b31b68c21dee2bcbd1"
+            }
+          ]
+        },
+        "shv_hex": "010000fde703fc7de867cc8adc5cc8fb6b898ca4462cf9fd667d7830a275277447e6080000000001000000ff8d980bedc154d5692a95ff6682a229464b5bf4fa7462b3d909dfed000000008a83b414d75b3cac1f414ad97815fe8d6cc48c7485b7d652c8c88a00a6ae2a24aab36b49ffff001d205ca29d090b442f70cc9c14a0ff1ac48aebd20d03fe2a74ade8b80145313ec3d100000000a12175b3cfce8ccbb34e7bf41d6311aad7a4b8c36c8e112fd30ca38df218ba3b4ea7b7b5d6685c42fbaa0ab2a57eec89bd269fef0feda2d6ad449b634d47bb393e3afdd06649734757b0ebe5d78ca50b6c84021b3aada510169214deb6d7173f7bd699185a92eb9fc9ffa916c99519c8f9cd2f80afe604903fefa298ba12c4b9b60494e5b6c64a96f49b20777fe448b486746ff5febf27ce3704634ceb115456172ffbd365fc5b52fd37311751ecbc4870a5386069bf3e96521fbb8b6294c450b9328129f6b755f81271ecf6b508987547ec94e22475a6369adf49d0b99c805978dae41020743caf6ca626a3987ec5710c9a58c9d65e643287d26ee13a846571d1cb2bee1dc2681bb3f84dcbac181d465fd8a99d34860d69814f7489268deeac"
+      },
+      "root_by_hash_252": {
+        "description": "PROOF_TO_ROOT by hash: block 252 hash selector, block_height resolved to 252 (fc).",
+        "getshv": {
+          "requests": [
+            {
+              "type": 3,
+              "commitment_height": 999,
+              "block_hash": "00000000c8fd8e47245760fc2d164013cf60b6b73a5f3ed9ed21c5c1289e65aa"
+            }
+          ]
+        },
+        "getshv_hex": "0103fde703aa659e28c1c521edd93e5f3ab7b660cf1340162dfc605724478efdc800000000",
+        "shv": {
+          "responses": [
+            {
+              "type": 3,
+              "status": 0,
+              "commitment_height": 999,
+              "block_height": 252,
+              "commitment_hash": "0000000008e647742775a230787d66fdf92c46a48c896bfbc85cdc8acc67e87d",
+              "header": "01000000ff8d980bedc154d5692a95ff6682a229464b5bf4fa7462b3d909dfed000000008a83b414d75b3cac1f414ad97815fe8d6cc48c7485b7d652c8c88a00a6ae2a24aab36b49ffff001d205ca29d",
+              "proof": [
+                "00000000d1c33e314501b8e8ad742afe030dd2eb8ac41affa0149ccc702f440b",
+                "3bba18f28da30cd32f118e6cc3b8a4d7aa11631df47b4eb3cb8ccecfb37521a1",
+                "39bb474d639b44add6a2ed0fef9f26bd89ec7ea5b20aaafb425c68d6b5b7a74e",
+                "3f17d7b6de14921610a5ad3a1b02846c0ba58cd7e5ebb05747734966d0fd3a3e",
+                "b9c412ba98a2ef3f9004e6af802fcdf9c81995c916a9ffc99feb925a1899d67b",
+                "565411eb4c630437ce27bffef56f7486b448e47f77209bf4964ac6b6e59404b6",
+                "50c494628bbb1f52963ebf696038a57048bcec51173137fd525bfc65d3fb2f17",
+                "59809cb9d049df9a36a67524e294ec47759808b5f6ec7112f855b7f6298132b9",
+                "7165843ae16ed28732645ed6c9589a0c71c57e98a326a66caf3c742010e4da78",
+                "dcff629d9490617836587ee279a638d2525f809e234f7dac64ae319ab35392b9"
+              ],
+              "target": "03350a368262bc5cc8cda00cdb24dc93061519abe68e1da0b9d00911307a0b64"
+            }
+          ]
+        },
+        "shv_hex": "010300fde703fc7de867cc8adc5cc8fb6b898ca4462cf9fd667d7830a275277447e6080000000001000000ff8d980bedc154d5692a95ff6682a229464b5bf4fa7462b3d909dfed000000008a83b414d75b3cac1f414ad97815fe8d6cc48c7485b7d652c8c88a00a6ae2a24aab36b49ffff001d205ca29d0a0b442f70cc9c14a0ff1ac48aebd20d03fe2a74ade8b80145313ec3d100000000a12175b3cfce8ccbb34e7bf41d6311aad7a4b8c36c8e112fd30ca38df218ba3b4ea7b7b5d6685c42fbaa0ab2a57eec89bd269fef0feda2d6ad449b634d47bb393e3afdd06649734757b0ebe5d78ca50b6c84021b3aada510169214deb6d7173f7bd699185a92eb9fc9ffa916c99519c8f9cd2f80afe604903fefa298ba12c4b9b60494e5b6c64a96f49b20777fe448b486746ff5febf27ce3704634ceb115456172ffbd365fc5b52fd37311751ecbc4870a5386069bf3e96521fbb8b6294c450b9328129f6b755f81271ecf6b508987547ec94e22475a6369adf49d0b99c805978dae41020743caf6ca626a3987ec5710c9a58c9d65e643287d26ee13a846571b99253b39a31ae64ac7d4f239e805f52d238a679e27e5836786190949d62ffdc640b7a301109d0b9a01d8ee6ab19150693dc24db0ca0cdc85cbc6282360a3503"
+      },
+      "bootstrap_last_leaf_999": {
+        "description": "Last-leaf request at 999: block_height echoes as fde703 (2-byte), commitment_hash equals the leaf hash, proof bootstraps the 6-peak accumulator.",
+        "getshv": {
+          "requests": [
+            {
+              "type": 1,
+              "commitment_height": 999,
+              "block_height": 999
+            }
+          ]
+        },
+        "getshv_hex": "0101fde703fde703",
+        "shv": {
+          "responses": [
+            {
+              "type": 1,
+              "status": 0,
+              "commitment_height": 999,
+              "block_height": 999,
+              "commitment_hash": "0000000008e647742775a230787d66fdf92c46a48c896bfbc85cdc8acc67e87d",
+              "header": "01000000a0f148b9bb7f77d788518de7a781c4e3e8e84e871f2bc6becafc2c3b00000000cb91588c55e281c32f01fee8948999acd618fe33a04999e1bafe53c7459c87034b1d7449ffff001df2c7c506",
+              "proof": [
+                "000000003b2cfccabec62b1f874ee8e8e3c481a7e78d5188d7777fbbb948f1a0",
+                "ebfc13056c20482417cf1130a81486a2fe360ebb44f2b3ef37f60aa18f8462db",
+                "70c1063b1792f6ddcf1b0430ef5227f4534091363573f914e9c7599b3b28bc21",
+                "a56bad7a932bf1fcad101c2c40aded8d3b0263e1b53329caef19b5e10045ec32",
+                "47ef174c826dba1678462041c54de55be137d9db88d7f649fc226fa7875a1d90",
+                "a77aeabffa2b817a8a8674915f2aeff9b80ef527be196005e45a53888afaf660",
+                "811dd86c33ff1d4ca968a1292723f692046d2463b2cad84b97e163184506c10a",
+                "cc8fe3159a3357cf84040795bd12af19769a628d873bf1cef5f3ae06d433ce81",
+                "3fb9525810bc44eca90de6861d2f13959b14a9c99a47cb535f6b9f11c330ed35",
+                "acee8d2689744f81690d86349da9d85f461d18accb4df8b31b68c21dee2bcbd1"
+              ],
+              "target": "03350a368262bc5cc8cda00cdb24dc93061519abe68e1da0b9d00911307a0b64"
+            }
+          ]
+        },
+        "shv_hex": "010100fde703fde7037de867cc8adc5cc8fb6b898ca4462cf9fd667d7830a275277447e6080000000001000000a0f148b9bb7f77d788518de7a781c4e3e8e84e871f2bc6becafc2c3b00000000cb91588c55e281c32f01fee8948999acd618fe33a04999e1bafe53c7459c87034b1d7449ffff001df2c7c5060aa0f148b9bb7f77d788518de7a781c4e3e8e84e871f2bc6becafc2c3b00000000db62848fa10af637efb3f244bb0e36fea28614a83011cf172448206c0513fceb21bc283b9b59c7e914f9733536914053f42752ef30041bcfddf692173b06c17032ec4500e1b519efca2933b5e163023b8dedad402c1c10adfcf12b937aad6ba5901d5a87a76f22fc49f6d788dbd937e15be54dc54120467816ba6d824c17ef4760f6fa8a88535ae4056019be27f50eb8f9ef2a5f9174868a7a812bfabfea7aa70ac106451863e1974bd8cab263246d0492f6232729a168a94c1dff336cd81d8181ce33d406aef3f5cef13b878d629a7619af12bd95070484cf57339a15e38fcc35ed30c3119f6b5f53cb479ac9a9149b95132f1d86e60da9ec44bc105852b93fd1cb2bee1dc2681bb3f84dcbac181d465fd8a99d34860d69814f7489268deeac640b7a301109d0b9a01d8ee6ab19150693dc24db0ca0cdc85cbc6282360a3503"
+      },
+      "above_commitment_multibyte": {
+        "description": "Status 2 with both heights 2-byte: block_height 1000 (fde803) > commitment_height 999 (fde703); commitment_hash present.",
+        "getshv": {
+          "requests": [
+            {
+              "type": 1,
+              "commitment_height": 999,
+              "block_height": 1000
+            }
+          ]
+        },
+        "getshv_hex": "0101fde703fde803",
+        "shv": {
+          "responses": [
+            {
+              "type": 1,
+              "status": 2,
+              "commitment_height": 999,
+              "block_height": 1000,
+              "commitment_hash": "0000000008e647742775a230787d66fdf92c46a48c896bfbc85cdc8acc67e87d"
+            }
+          ]
+        },
+        "shv_hex": "010102fde703fde8037de867cc8adc5cc8fb6b898ca4462cf9fd667d7830a275277447e60800000000"
+      },
+      "above_tip_multibyte": {
+        "description": "Status 3 with 2-byte echo: commitment_height 1000 > tip 999; no additional fields.",
+        "getshv": {
+          "requests": [
+            {
+              "type": 1,
+              "commitment_height": 1000,
+              "block_height": 0
+            }
+          ]
+        },
+        "getshv_hex": "0101fde80300",
+        "shv": {
+          "responses": [
+            {
+              "type": 1,
+              "status": 3,
+              "commitment_height": 1000
+            }
+          ]
+        },
+        "shv_hex": "010103fde803"
+      }
+    }
+  },
+  "rpc_results": {
+    "description": "getshv RPC results and errors per CHIP v1.1.0, against header_segments.first_16 (tip height 15). All hashes display order; header is raw wire hex. Results are verified cryptographically by client suites; error vectors (code and message exact, precedence per the CHIP error table) are exercised by node RPC functional tests. The -1 row requires a node started with -mmrindex=0. Dispatcher-level errors (parameter count, JSON types) are implementation-specific and excluded.",
+    "chain": {
+      "segment": "first_16",
+      "tip_height": 15
+    },
+    "results": {
+      "root_by_height": {
+        "args": [
+          "root",
+          10,
+          6
+        ],
+        "result": {
+          "branch": [
+            "0000000071966c2b1d065fd446b1e485b2c9d9594acd2007ccbd5441cfc89444",
+            "f9f17a3c6d02b0920eccb11156df370bf4117fae2233dfee40817586ba981ca5",
+            "965ac94082cebbcffe458075651e9cc33ce703ab0115c72d9e8b1a9906b2b636",
+            "6f5faa6cae5ecd9824ff04c4d480fdef63fc7e60ec9e0b3a7fad844187cbbd07"
+          ],
+          "header": "01000000fc33f596f822a0a1951ffdbf2a897b095636ad871707bf5d3162729b00000000379dfb96a5ea8c81700ea4ac6b97ae9a9312b2d4301a29580e924ee6761a2520adc46649ffff001d189c4c97",
+          "blockheight": 6,
+          "root": "8b8f513a34feeb1f2cdac70fcd97042be23ccd64de9d66d36f9407bbc1809f5f",
+          "commitmenthash": "000000002c05cc2e78923c34df87fd108b22221ac6076c18f3ade378a4d915e9"
+        }
+      },
+      "peak_by_height": {
+        "args": [
+          "peak",
+          10,
+          6
+        ],
+        "result": {
+          "branch": [
+            "0000000071966c2b1d065fd446b1e485b2c9d9594acd2007ccbd5441cfc89444",
+            "f9f17a3c6d02b0920eccb11156df370bf4117fae2233dfee40817586ba981ca5",
+            "965ac94082cebbcffe458075651e9cc33ce703ab0115c72d9e8b1a9906b2b636"
+          ],
+          "header": "01000000fc33f596f822a0a1951ffdbf2a897b095636ad871707bf5d3162729b00000000379dfb96a5ea8c81700ea4ac6b97ae9a9312b2d4301a29580e924ee6761a2520adc46649ffff001d189c4c97",
+          "blockheight": 6,
+          "peak": "c809e7a698a4b4c474ff6f5f05e88af6d7cb80ddbbe302660dfe6bd1969224a2",
+          "commitmenthash": "000000002c05cc2e78923c34df87fd108b22221ac6076c18f3ade378a4d915e9"
+        }
+      },
+      "root_by_hash": {
+        "args": [
+          "root",
+          10,
+          "000000003031a0e73735690c5a1ff2a4be82553b2a12b776fbd3a215dc8f778d"
+        ],
+        "result": {
+          "branch": [
+            "0000000071966c2b1d065fd446b1e485b2c9d9594acd2007ccbd5441cfc89444",
+            "f9f17a3c6d02b0920eccb11156df370bf4117fae2233dfee40817586ba981ca5",
+            "965ac94082cebbcffe458075651e9cc33ce703ab0115c72d9e8b1a9906b2b636",
+            "6f5faa6cae5ecd9824ff04c4d480fdef63fc7e60ec9e0b3a7fad844187cbbd07"
+          ],
+          "header": "01000000fc33f596f822a0a1951ffdbf2a897b095636ad871707bf5d3162729b00000000379dfb96a5ea8c81700ea4ac6b97ae9a9312b2d4301a29580e924ee6761a2520adc46649ffff001d189c4c97",
+          "blockheight": 6,
+          "root": "8b8f513a34feeb1f2cdac70fcd97042be23ccd64de9d66d36f9407bbc1809f5f",
+          "commitmenthash": "000000002c05cc2e78923c34df87fd108b22221ac6076c18f3ade378a4d915e9"
+        }
+      },
+      "peak_by_hash": {
+        "args": [
+          "peak",
+          10,
+          "000000000019d6689c085ae165831e934ff763ae46a2a6c172b3f1b60a8ce26f"
+        ],
+        "result": {
+          "branch": [
+            "00000000839a8e6886ab5951d76f411475428afc90947ee320161bbf18eb6048",
+            "f2a2a2907abb326726a2d6500fe494f63772a941b414236c302e920bc1aa9caf",
+            "0e85585b6afb71116ec439b72a25edb8003ef34bc42fb2c88a05249da335774d"
+          ],
+          "header": "0100000000000000000000000000000000000000000000000000000000000000000000003ba3edfd7a7b12b27ac72c3e67768f617fc81bc3888a51323a9fb8aa4b1e5e4a29ab5f49ffff001d1dac2b7c",
+          "blockheight": 0,
+          "peak": "c809e7a698a4b4c474ff6f5f05e88af6d7cb80ddbbe302660dfe6bd1969224a2",
+          "commitmenthash": "000000002c05cc2e78923c34df87fd108b22221ac6076c18f3ade378a4d915e9"
+        }
+      },
+      "lone_peak": {
+        "args": [
+          "peak",
+          10,
+          10
+        ],
+        "result": {
+          "branch": [],
+          "header": "010000000508085c47cc849eb80ea905cc7800a3be674ffc57263cf210c59d8d00000000112ba175a1e04b14ba9e7ea5f76ab640affeef5ec98173ac9799a852fa39add320cd6649ffff001d1e2de565",
+          "blockheight": 10,
+          "peak": "000000002c05cc2e78923c34df87fd108b22221ac6076c18f3ade378a4d915e9",
+          "commitmenthash": "000000002c05cc2e78923c34df87fd108b22221ac6076c18f3ade378a4d915e9"
+        }
+      },
+      "genesis_root": {
+        "args": [
+          "root",
+          0,
+          0
+        ],
+        "result": {
+          "branch": [],
+          "header": "0100000000000000000000000000000000000000000000000000000000000000000000003ba3edfd7a7b12b27ac72c3e67768f617fc81bc3888a51323a9fb8aa4b1e5e4a29ab5f49ffff001d1dac2b7c",
+          "blockheight": 0,
+          "root": "000000000019d6689c085ae165831e934ff763ae46a2a6c172b3f1b60a8ce26f",
+          "commitmenthash": "000000000019d6689c085ae165831e934ff763ae46a2a6c172b3f1b60a8ce26f"
+        }
+      },
+      "power_of_two_root": {
+        "args": [
+          "root",
+          7,
+          7
+        ],
+        "result": {
+          "branch": [
+            "000000003031a0e73735690c5a1ff2a4be82553b2a12b776fbd3a215dc8f778d",
+            "f9f17a3c6d02b0920eccb11156df370bf4117fae2233dfee40817586ba981ca5",
+            "965ac94082cebbcffe458075651e9cc33ce703ab0115c72d9e8b1a9906b2b636"
+          ],
+          "header": "010000008d778fdc15a2d3fb76b7122a3b5582bea4f21f5a0c693537e7a03130000000003f674005103b42f984169c7d008370967e91920a6a5d64fd51282f75bc73a68af1c66649ffff001d39a59c86",
+          "blockheight": 7,
+          "root": "c809e7a698a4b4c474ff6f5f05e88af6d7cb80ddbbe302660dfe6bd1969224a2",
+          "commitmenthash": "0000000071966c2b1d065fd446b1e485b2c9d9594acd2007ccbd5441cfc89444"
+        }
+      }
+    },
+    "errors": [
+      {
+        "args": [
+          "bogus",
+          10,
+          0
+        ],
+        "code": -8,
+        "message": "Unknown type"
+      },
+      {
+        "args": [
+          "root",
+          -1,
+          0
+        ],
+        "code": -8,
+        "message": "commitment_height must be non-negative"
+      },
+      {
+        "args": [
+          "root",
+          10,
+          -1
+        ],
+        "code": -8,
+        "message": "Invalid block_height_or_hash"
+      },
+      {
+        "args": [
+          "root",
+          10,
+          "not-a-hash"
+        ],
+        "code": -8,
+        "message": "Invalid block_height_or_hash"
+      },
+      {
+        "args": [
+          "root",
+          16,
+          0
+        ],
+        "code": -8,
+        "message": "commitment_height beyond chain tip"
+      },
+      {
+        "args": [
+          "root",
+          10,
+          12
+        ],
+        "code": -8,
+        "message": "block_height cannot exceed commitment_height"
+      },
+      {
+        "args": [
+          "root",
+          10,
+          "0000000000000000000000000000000000000000000000000000000000000000"
+        ],
+        "code": -8,
+        "message": "Block not found"
+      },
+      {
+        "args": [
+          "root",
+          5,
+          "000000003031a0e73735690c5a1ff2a4be82553b2a12b776fbd3a215dc8f778d"
+        ],
+        "code": -8,
+        "message": "block_height cannot exceed commitment_height"
+      },
+      {
+        "description": "Precedence: unknown type beats everything.",
+        "args": [
+          "bogus",
+          -1,
+          -1
+        ],
+        "code": -8,
+        "message": "Unknown type"
+      },
+      {
+        "description": "Precedence: negative commitment_height beats invalid selector.",
+        "args": [
+          "root",
+          -1,
+          "not-a-hash"
+        ],
+        "code": -8,
+        "message": "commitment_height must be non-negative"
+      },
+      {
+        "description": "Precedence: negative commitment_height beats block above commitment.",
+        "args": [
+          "root",
+          -1,
+          12
+        ],
+        "code": -8,
+        "message": "commitment_height must be non-negative"
+      },
+      {
+        "description": "Precedence: commitment beyond tip beats block above commitment.",
+        "args": [
+          "root",
+          16,
+          20
+        ],
+        "code": -8,
+        "message": "commitment_height beyond chain tip"
+      },
+      {
+        "description": "Precedence: commitment beyond tip beats block not found.",
+        "args": [
+          "root",
+          16,
+          "0000000000000000000000000000000000000000000000000000000000000000"
+        ],
+        "code": -8,
+        "message": "commitment_height beyond chain tip"
+      },
+      {
+        "description": "Requires node started with -mmrindex=0; checked before all argument validation.",
+        "requires": "-mmrindex=0",
+        "args": [
+          "root",
+          10,
+          0
+        ],
+        "code": -1,
+        "message": "MMR index is not enabled"
+      }
     ]
+  },
+  "rpc_results_cp999": {
+    "description": "getshv RPC results and errors at tip height 999 (chain context: accumulator bootstrapped from proof_999_999; commitment_hashes pins block 999's hash). Same conventions as rpc_results; error rows are exercised by node RPC functional tests against a node synced to height 999.",
+    "chain": {
+      "tip_height": 999,
+      "bootstrap_proof": "proof_999_999",
+      "commitment_hashes": {
+        "999": "0000000008e647742775a230787d66fdf92c46a48c896bfbc85cdc8acc67e87d"
+      }
+    },
+    "results": {
+      "root_by_height": {
+        "args": [
+          "root",
+          999,
+          252
+        ],
+        "result": {
+          "branch": [
+            "00000000d1c33e314501b8e8ad742afe030dd2eb8ac41affa0149ccc702f440b",
+            "3bba18f28da30cd32f118e6cc3b8a4d7aa11631df47b4eb3cb8ccecfb37521a1",
+            "39bb474d639b44add6a2ed0fef9f26bd89ec7ea5b20aaafb425c68d6b5b7a74e",
+            "3f17d7b6de14921610a5ad3a1b02846c0ba58cd7e5ebb05747734966d0fd3a3e",
+            "b9c412ba98a2ef3f9004e6af802fcdf9c81995c916a9ffc99feb925a1899d67b",
+            "565411eb4c630437ce27bffef56f7486b448e47f77209bf4964ac6b6e59404b6",
+            "50c494628bbb1f52963ebf696038a57048bcec51173137fd525bfc65d3fb2f17",
+            "59809cb9d049df9a36a67524e294ec47759808b5f6ec7112f855b7f6298132b9",
+            "7165843ae16ed28732645ed6c9589a0c71c57e98a326a66caf3c742010e4da78",
+            "dcff629d9490617836587ee279a638d2525f809e234f7dac64ae319ab35392b9"
+          ],
+          "header": "01000000ff8d980bedc154d5692a95ff6682a229464b5bf4fa7462b3d909dfed000000008a83b414d75b3cac1f414ad97815fe8d6cc48c7485b7d652c8c88a00a6ae2a24aab36b49ffff001d205ca29d",
+          "blockheight": 252,
+          "root": "03350a368262bc5cc8cda00cdb24dc93061519abe68e1da0b9d00911307a0b64",
+          "commitmenthash": "0000000008e647742775a230787d66fdf92c46a48c896bfbc85cdc8acc67e87d"
+        }
+      },
+      "peak_by_height": {
+        "args": [
+          "peak",
+          999,
+          252
+        ],
+        "result": {
+          "branch": [
+            "00000000d1c33e314501b8e8ad742afe030dd2eb8ac41affa0149ccc702f440b",
+            "3bba18f28da30cd32f118e6cc3b8a4d7aa11631df47b4eb3cb8ccecfb37521a1",
+            "39bb474d639b44add6a2ed0fef9f26bd89ec7ea5b20aaafb425c68d6b5b7a74e",
+            "3f17d7b6de14921610a5ad3a1b02846c0ba58cd7e5ebb05747734966d0fd3a3e",
+            "b9c412ba98a2ef3f9004e6af802fcdf9c81995c916a9ffc99feb925a1899d67b",
+            "565411eb4c630437ce27bffef56f7486b448e47f77209bf4964ac6b6e59404b6",
+            "50c494628bbb1f52963ebf696038a57048bcec51173137fd525bfc65d3fb2f17",
+            "59809cb9d049df9a36a67524e294ec47759808b5f6ec7112f855b7f6298132b9",
+            "7165843ae16ed28732645ed6c9589a0c71c57e98a326a66caf3c742010e4da78"
+          ],
+          "header": "01000000ff8d980bedc154d5692a95ff6682a229464b5bf4fa7462b3d909dfed000000008a83b414d75b3cac1f414ad97815fe8d6cc48c7485b7d652c8c88a00a6ae2a24aab36b49ffff001d205ca29d",
+          "blockheight": 252,
+          "peak": "acee8d2689744f81690d86349da9d85f461d18accb4df8b31b68c21dee2bcbd1",
+          "commitmenthash": "0000000008e647742775a230787d66fdf92c46a48c896bfbc85cdc8acc67e87d"
+        }
+      },
+      "root_by_hash": {
+        "args": [
+          "root",
+          999,
+          "00000000c8fd8e47245760fc2d164013cf60b6b73a5f3ed9ed21c5c1289e65aa"
+        ],
+        "result": {
+          "branch": [
+            "00000000d1c33e314501b8e8ad742afe030dd2eb8ac41affa0149ccc702f440b",
+            "3bba18f28da30cd32f118e6cc3b8a4d7aa11631df47b4eb3cb8ccecfb37521a1",
+            "39bb474d639b44add6a2ed0fef9f26bd89ec7ea5b20aaafb425c68d6b5b7a74e",
+            "3f17d7b6de14921610a5ad3a1b02846c0ba58cd7e5ebb05747734966d0fd3a3e",
+            "b9c412ba98a2ef3f9004e6af802fcdf9c81995c916a9ffc99feb925a1899d67b",
+            "565411eb4c630437ce27bffef56f7486b448e47f77209bf4964ac6b6e59404b6",
+            "50c494628bbb1f52963ebf696038a57048bcec51173137fd525bfc65d3fb2f17",
+            "59809cb9d049df9a36a67524e294ec47759808b5f6ec7112f855b7f6298132b9",
+            "7165843ae16ed28732645ed6c9589a0c71c57e98a326a66caf3c742010e4da78",
+            "dcff629d9490617836587ee279a638d2525f809e234f7dac64ae319ab35392b9"
+          ],
+          "header": "01000000ff8d980bedc154d5692a95ff6682a229464b5bf4fa7462b3d909dfed000000008a83b414d75b3cac1f414ad97815fe8d6cc48c7485b7d652c8c88a00a6ae2a24aab36b49ffff001d205ca29d",
+          "blockheight": 252,
+          "root": "03350a368262bc5cc8cda00cdb24dc93061519abe68e1da0b9d00911307a0b64",
+          "commitmenthash": "0000000008e647742775a230787d66fdf92c46a48c896bfbc85cdc8acc67e87d"
+        }
+      },
+      "bootstrap_root": {
+        "args": [
+          "root",
+          999,
+          999
+        ],
+        "result": {
+          "branch": [
+            "000000003b2cfccabec62b1f874ee8e8e3c481a7e78d5188d7777fbbb948f1a0",
+            "ebfc13056c20482417cf1130a81486a2fe360ebb44f2b3ef37f60aa18f8462db",
+            "70c1063b1792f6ddcf1b0430ef5227f4534091363573f914e9c7599b3b28bc21",
+            "a56bad7a932bf1fcad101c2c40aded8d3b0263e1b53329caef19b5e10045ec32",
+            "47ef174c826dba1678462041c54de55be137d9db88d7f649fc226fa7875a1d90",
+            "a77aeabffa2b817a8a8674915f2aeff9b80ef527be196005e45a53888afaf660",
+            "811dd86c33ff1d4ca968a1292723f692046d2463b2cad84b97e163184506c10a",
+            "cc8fe3159a3357cf84040795bd12af19769a628d873bf1cef5f3ae06d433ce81",
+            "3fb9525810bc44eca90de6861d2f13959b14a9c99a47cb535f6b9f11c330ed35",
+            "acee8d2689744f81690d86349da9d85f461d18accb4df8b31b68c21dee2bcbd1"
+          ],
+          "header": "01000000a0f148b9bb7f77d788518de7a781c4e3e8e84e871f2bc6becafc2c3b00000000cb91588c55e281c32f01fee8948999acd618fe33a04999e1bafe53c7459c87034b1d7449ffff001df2c7c506",
+          "blockheight": 999,
+          "root": "03350a368262bc5cc8cda00cdb24dc93061519abe68e1da0b9d00911307a0b64",
+          "commitmenthash": "0000000008e647742775a230787d66fdf92c46a48c896bfbc85cdc8acc67e87d"
+        }
+      }
+    },
+    "errors": [
+      {
+        "args": [
+          "root",
+          999,
+          1000
+        ],
+        "code": -8,
+        "message": "block_height cannot exceed commitment_height"
+      },
+      {
+        "args": [
+          "root",
+          1000,
+          0
+        ],
+        "code": -8,
+        "message": "commitment_height beyond chain tip"
+      },
+      {
+        "description": "By-hash resolved height above commitment: block 999's hash at commitment_height 252.",
+        "args": [
+          "root",
+          252,
+          "0000000008e647742775a230787d66fdf92c46a48c896bfbc85cdc8acc67e87d"
+        ],
+        "code": -8,
+        "message": "block_height cannot exceed commitment_height"
+      },
+      {
+        "description": "Precedence with multi-byte heights: beyond tip beats exceeds.",
+        "args": [
+          "root",
+          1000,
+          1001
+        ],
+        "code": -8,
+        "message": "commitment_height beyond chain tip"
+      }
+    ]
+  },
+  "fixtures": {
+    "blockheaders_850000.bin": {
+      "description": "Raw 80-byte headers for BCH heights 0-849999, concatenated in order. Filename suffix is the leaf count (tip height + 1). Cross-implementation equivalence vector: build the accumulator over this file and compare count, peaks, and root.",
+      "count": 850000,
+      "peak_count": 9,
+      "peaks_hex": "7c55b292c8f83ffd916ffbbd041e7a396c1d90bafc47db1408592ebc783ccf07a83c620e18fb21bdb629ffa21fb6af3b4cd8eca0b2f4ed65fe22aad3b99bdd6e6a4246d45c441ef00256f7431266d5822c3240beb410edf6cc0ee5d19154a5efa686d0280933a2c2dd8017f2fade28685714632a26b7c843e963dfd46a06a7cd827b303c8b686f2fb96f07ad6ff6d490e87b9da378a5ddcc97ec56c7fe2efe68120f215c64548fce4e44e9d07eb8404310e69465b8871ea077e8da9e75acf7bce9b0ca6a1a8038efc4ad39cb99f151094eb158c7e3a8d8f88c444a4670ff525f96f1a95adbb6913b18107f237c315dc74bbbc959b46f4fcbbfa2f945ebedce8cf77e31b55eda42ee7b0daab188decaae7fbdf868c193e392b542484d2cd95e4c",
+      "root": "54205d6d2710e1f9f0122a599a26eb376276f7ad97286468d0bd0b312961556b"
+    }
   }
 }

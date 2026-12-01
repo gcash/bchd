@@ -393,14 +393,16 @@ type TokenDataResult struct {
 }
 
 // GetSHVResult models the data from the getshv command: the header of the
-// block, hex-encoded, the siblings on the path from its hash up to the target,
-// and the target, the root for a proof to the root and the peak for a proof to
-// the peak.  The hashes are in the order RPCs show block hashes.
+// block, hex-encoded, its height, the siblings on the path from its hash up to
+// the target, the target (root or peak), and the hash of the block at the
+// commitment height.  The hashes are in the order RPCs show block hashes.
 type GetSHVResult struct {
-	Branch []string `json:"branch"`
-	Header string   `json:"header"`
-	Root   string   `json:"root,omitempty"`
-	Peak   string   `json:"peak,omitempty"`
+	Branch         []string `json:"branch"`
+	Header         string   `json:"header"`
+	BlockHeight    uint64   `json:"blockheight"`
+	Root           string   `json:"root,omitempty"`
+	Peak           string   `json:"peak,omitempty"`
+	CommitmentHash string   `json:"commitmenthash"`
 }
 
 // BcmrPublicationOutputResult models a link's BCMR publication output in the

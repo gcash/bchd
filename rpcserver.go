@@ -2525,8 +2525,9 @@ func shvRootString(index *shvIndex, hash *chainhash.Hash, height int32) string {
 }
 
 // handleGetSHV implements the getshv command, which returns the proof of
-// CHIP-2026-02, Simplified Header Verification, that the main chain's block at
-// a height is in the commitment at another, with the errors the CHIP gives.
+// CHIP-2026-02, Simplified Header Verification, that a block on the main chain
+// is in the commitment at a height, with the errors and precedence the CHIP
+// gives.
 func handleGetSHV(s *rpcServer, cmd interface{}, closeNotifier <-chan struct{}) (interface{}, error) {
 	c := cmd.(*btcjson.GetSHVCmd)
 
@@ -2551,44 +2552,57 @@ func handleGetSHV(s *rpcServer, cmd interface{}, closeNotifier <-chan struct{}) 
 	default:
 		return nil, invalidParameter("Unknown type")
 	}
-	switch {
-	case c.CommitmentHeight < 0:
+	if c.CommitmentHeight < 0 {
 		return nil, invalidParameter("commitment_height must be " +
 			"non-negative")
-	case c.BlockHeight < 0:
-		return nil, invalidParameter("block_height must be non-negative")
-	case c.BlockHeight > c.CommitmentHeight:
+	}
+	blockHeight, blockHash, byHash, ok := c.BlockHeightOrHash.Parse()
+	if !ok {
+		return nil, invalidParameter("Invalid block_height_or_hash")
+	}
+
+	var req wire.SHVRequest
+	if byHash {
+		req = wire.NewSHVRequestByHash(toRoot, uint64(c.CommitmentHeight),
+			blockHash)
+	} else {
+		req = wire.NewSHVRequestByHeight(toRoot, uint64(c.CommitmentHeight),
+			blockHeight)
+	}
+	resp, ready := s.cfg.SHVIndex.response(&req)
+	if !ready {
+		return nil, internalRPCError(errSHVNotInStep.Error(),
+			"SHV index is not in step")
+	}
+
+	switch resp.Status {
+	case wire.SHVStatusCommitmentAboveTip:
+		return nil, invalidParameter("commitment_height beyond chain tip")
+	case wire.SHVStatusNotFound:
+		return nil, invalidParameter("Block not found")
+	case wire.SHVStatusAboveCommitment:
 		return nil, invalidParameter("block_height cannot exceed " +
 			"commitment_height")
 	}
 
-	header, branch, target, err := s.cfg.SHVIndex.proof(toRoot,
-		uint64(c.BlockHeight), uint64(c.CommitmentHeight))
-	switch {
-	case errors.Is(err, errSHVBlockNotFound):
-		return nil, invalidParameter("Block not found")
-	case err != nil:
-		rpcsLog.Debugf("No SHV proof of block %d in the commitment at %d: "+
-			"%v", c.BlockHeight, c.CommitmentHeight, err)
-		return nil, invalidParameter("Failed to generate proof")
-	}
-
 	var headerBuf bytes.Buffer
-	if err := header.Serialize(&headerBuf); err != nil {
+	if err := resp.Header.Serialize(&headerBuf); err != nil {
 		context := "Failed to serialize block header"
 		return nil, internalRPCError(err.Error(), context)
 	}
 	result := &btcjson.GetSHVResult{
-		Branch: make([]string, len(branch)),
-		Header: hex.EncodeToString(headerBuf.Bytes()),
+		Branch:         make([]string, len(resp.Proof)),
+		Header:         hex.EncodeToString(headerBuf.Bytes()),
+		BlockHeight:    resp.BlockHeight,
+		CommitmentHash: resp.CommitmentHash.String(),
 	}
-	for i := range branch {
-		result.Branch[i] = branch[i].String()
+	for i := range resp.Proof {
+		result.Branch[i] = resp.Proof[i].String()
 	}
 	if toRoot {
-		result.Root = target.String()
+		result.Root = resp.Target.String()
 	} else {
-		result.Peak = target.String()
+		result.Peak = resp.Target.String()
 	}
 	return result, nil
 }

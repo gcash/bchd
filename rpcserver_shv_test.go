@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/gcash/bchd/btcjson"
@@ -54,16 +55,30 @@ func TestHandleGetSHV(t *testing.T) {
 		typ                string
 		commitment, height int64
 		emptyBranch        bool
+		byHash             bool
+		upperCase          bool
 	}{
-		{"root", 10, 4, false},
-		{"peak", 10, 4, false},
-		{"root", 7, 7, false},
-		{"peak", 9, 9, false},
-		{"root", 0, 0, true},
-		{"peak", 10, 10, true},
+		{"root", 10, 4, false, false, false},
+		{"peak", 10, 4, false, false, false},
+		{"root", 7, 7, false, false, false},
+		{"peak", 9, 9, false, false, false},
+		{"root", 0, 0, true, false, false},
+		{"peak", 10, 10, true, false, false},
+		{"root", 10, 4, false, true, false},
+		{"peak", 10, 7, false, true, true},
+		{"root", 10, 10, false, true, false},
 	} {
-		result, err := handleGetSHV(s, btcjson.NewGetSHVCmd(test.typ,
-			test.commitment, test.height), nil)
+		var cmd *btcjson.GetSHVCmd
+		if test.byHash {
+			h := hashes[test.height].String()
+			if test.upperCase {
+				h = strings.ToUpper(h)
+			}
+			cmd = btcjson.NewGetSHVByHashCmd(test.typ, test.commitment, h)
+		} else {
+			cmd = btcjson.NewGetSHVCmd(test.typ, test.commitment, test.height)
+		}
+		result, err := handleGetSHV(s, cmd, nil)
 		if err != nil {
 			t.Fatalf("%+v: %v", test, err)
 		}
@@ -81,6 +96,21 @@ func TestHandleGetSHV(t *testing.T) {
 		if leaf != hashes[test.height] {
 			t.Fatalf("%+v: header of %v, want %v", test, leaf,
 				hashes[test.height])
+		}
+		height := uint64(test.height)
+		if reply.BlockHeight != height {
+			t.Fatalf("%+v: blockheight %d, want %d", test, reply.BlockHeight,
+				height)
+		}
+		if reply.CommitmentHash != hashes[test.commitment].String() {
+			t.Fatalf("%+v: commitmenthash %s, want %s", test,
+				reply.CommitmentHash, hashes[test.commitment])
+		}
+		if test.height == test.commitment &&
+			reply.CommitmentHash != leaf.String() {
+
+			t.Fatalf("%+v: commitmenthash %s != header hash %s", test,
+				reply.CommitmentHash, leaf)
 		}
 		branch := make([]chainhash.Hash, len(reply.Branch))
 		for i, s := range reply.Branch {
@@ -100,7 +130,6 @@ func TestHandleGetSHV(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		height := uint64(test.height)
 		switch test.typ {
 		case "root":
 			if reply.Root != acc.Root().String() || reply.Peak != "" ||
@@ -118,7 +147,7 @@ func TestHandleGetSHV(t *testing.T) {
 			}
 		}
 
-		// The JSON has the CHIP's keys, and a branch that is empty is
+		// The JSON has the CHIP's 5 keys, and a branch that is empty is
 		// an empty array.
 		raw, err := json.Marshal(reply)
 		if err != nil {
@@ -128,51 +157,123 @@ func TestHandleGetSHV(t *testing.T) {
 		if err := json.Unmarshal(raw, &keys); err != nil {
 			t.Fatal(err)
 		}
-		if _, ok := keys[test.typ]; !ok || len(keys) != 3 ||
-			keys["branch"][0] != '[' {
+		if _, ok := keys[test.typ]; !ok || len(keys) != 5 ||
+			keys["branch"][0] != '[' || keys["blockheight"] == nil ||
+			keys["commitmenthash"] == nil {
 
 			t.Fatalf("%+v: got %s", test, raw)
 		}
 	}
 }
 
-// TestHandleGetSHVErrors ensures getshv fails with the CHIP's codes and
-// messages: when SHV is disabled, for an unknown type, negative heights, a
-// block above the commitment, a block above the chain's tip, and a commitment
-// above the tip.
+// TestHandleGetSHVErrors ensures getshv fails with the CHIP's codes, messages
+// and precedence across all rows of the error table, including raw JSON-RPC
+// requests with invalid block_height_or_hash values and side-branch hashes.
 func TestHandleGetSHVErrors(t *testing.T) {
-	s, _ := newSHVRPCServer(t, 5)
+	s, hashes := newSHVRPCServer(t, 6)
+	stale := hashes[6]
+	if err := s.cfg.Chain.InvalidateBlock(&stale); err != nil {
+		t.Fatal(err)
+	}
+	hashes = mainChainHashes(t, s.cfg.Chain)
+	unknown := strings.Repeat("11", chainhash.HashSize)
+
+	callJSON := func(rawParams string) error {
+		var params []json.RawMessage
+		if err := json.Unmarshal([]byte(rawParams), &params); err != nil {
+			t.Fatal(err)
+		}
+		parsed := parseCmd(&btcjson.Request{
+			Jsonrpc: "1.0",
+			Method:  "getshv",
+			Params:  params,
+			ID:      1,
+		})
+		if parsed.err != nil {
+			return parsed.err
+		}
+		_, err := s.standardCmdResult(parsed, nil)
+		return err
+	}
+
 	for _, test := range []struct {
-		cmd     *btcjson.GetSHVCmd
+		name    string
+		params  string
 		code    btcjson.RPCErrorCode
 		message string
 	}{
-		{btcjson.NewGetSHVCmd("leaf", 5, 1), btcjson.ErrRPCInvalidParameter,
+		{"unknown type", `["leaf", 5, 1]`, btcjson.ErrRPCInvalidParameter,
 			"Unknown type"},
-		{btcjson.NewGetSHVCmd("Root", 5, 1), btcjson.ErrRPCInvalidParameter,
+		{"case-sensitive type", `["Root", 5, 1]`, btcjson.ErrRPCInvalidParameter,
 			"Unknown type"},
-		{btcjson.NewGetSHVCmd("root", -1, 0), btcjson.ErrRPCInvalidParameter,
+		{"unknown type beats negative commitment and bad selector",
+			`["leaf", -1, "bad"]`, btcjson.ErrRPCInvalidParameter,
+			"Unknown type"},
+		{"negative commitment", `["root", -1, 0]`,
+			btcjson.ErrRPCInvalidParameter,
 			"commitment_height must be non-negative"},
-		{btcjson.NewGetSHVCmd("peak", 5, -1), btcjson.ErrRPCInvalidParameter,
-			"block_height must be non-negative"},
-		{btcjson.NewGetSHVCmd("root", 3, 4), btcjson.ErrRPCInvalidParameter,
+		{"negative commitment beats bad selector string",
+			`["root", -1, "not-a-hash"]`, btcjson.ErrRPCInvalidParameter,
+			"commitment_height must be non-negative"},
+		{"negative commitment beats negative block height",
+			`["root", -1, -2]`, btcjson.ErrRPCInvalidParameter,
+			"commitment_height must be non-negative"},
+		{"negative block height", `["peak", 5, -1]`,
+			btcjson.ErrRPCInvalidParameter, "Invalid block_height_or_hash"},
+		{"numeric string selector", `["root", 5, "0"]`,
+			btcjson.ErrRPCInvalidParameter, "Invalid block_height_or_hash"},
+		{"short hex selector", `["root", 5, "abcd"]`,
+			btcjson.ErrRPCInvalidParameter, "Invalid block_height_or_hash"},
+		{"non-hex 64-char selector", `["root", 5, "` + strings.Repeat("zz", 32) + `"]`,
+			btcjson.ErrRPCInvalidParameter, "Invalid block_height_or_hash"},
+		{"float selector", `["root", 5, 1.5]`,
+			btcjson.ErrRPCInvalidParameter, "Invalid block_height_or_hash"},
+		{"bool selector", `["root", 5, true]`,
+			btcjson.ErrRPCInvalidParameter, "Invalid block_height_or_hash"},
+		{"null selector", `["root", 5, null]`,
+			btcjson.ErrRPCInvalidParameter, "Invalid block_height_or_hash"},
+		{"object selector", `["root", 5, {}]`,
+			btcjson.ErrRPCInvalidParameter, "Invalid block_height_or_hash"},
+		{"bad selector beats commitment beyond tip",
+			`["root", 99, "bad"]`, btcjson.ErrRPCInvalidParameter,
+			"Invalid block_height_or_hash"},
+		{"commitment beyond tip", `["root", 6, 5]`,
+			btcjson.ErrRPCInvalidParameter,
+			"commitment_height beyond chain tip"},
+		{"commitment beyond tip beats by-height above commitment",
+			`["root", 6, 7]`, btcjson.ErrRPCInvalidParameter,
+			"commitment_height beyond chain tip"},
+		{"commitment beyond tip beats unknown hash",
+			`["root", 6, "` + unknown + `"]`, btcjson.ErrRPCInvalidParameter,
+			"commitment_height beyond chain tip"},
+		{"large commitment beyond tip", `["peak", 1099511627776, 34359738368]`,
+			btcjson.ErrRPCInvalidParameter,
+			"commitment_height beyond chain tip"},
+		{"by-height exceeds commitment", `["root", 3, 4]`,
+			btcjson.ErrRPCInvalidParameter,
 			"block_height cannot exceed commitment_height"},
-		{btcjson.NewGetSHVCmd("root", 6, 6), btcjson.ErrRPCInvalidParameter,
-			"Block not found"},
-		{btcjson.NewGetSHVCmd("peak", 1<<40, 1<<35),
+		{"by-height beyond tip with valid commitment", `["root", 5, 99]`,
+			btcjson.ErrRPCInvalidParameter,
+			"block_height cannot exceed commitment_height"},
+		{"unknown hash", `["root", 5, "` + unknown + `"]`,
 			btcjson.ErrRPCInvalidParameter, "Block not found"},
-		{btcjson.NewGetSHVCmd("root", 6, 5), btcjson.ErrRPCInvalidParameter,
-			"Failed to generate proof"},
-		{btcjson.NewGetSHVCmd("peak", 1<<40, 0),
-			btcjson.ErrRPCInvalidParameter, "Failed to generate proof"},
+		{"side-branch hash", `["root", 5, "` + stale.String() + `"]`,
+			btcjson.ErrRPCInvalidParameter, "Block not found"},
+		{"side-branch hash at lower commitment",
+			`["root", 2, "` + stale.String() + `"]`,
+			btcjson.ErrRPCInvalidParameter, "Block not found"},
+		{"by-hash resolved above commitment",
+			`["peak", 2, "` + hashes[4].String() + `"]`,
+			btcjson.ErrRPCInvalidParameter,
+			"block_height cannot exceed commitment_height"},
 	} {
-		_, err := handleGetSHV(s, test.cmd, nil)
-		assertRPCError(t, test.cmd.Type, err, test.code, test.message)
+		assertRPCError(t, test.name, callJSON(test.params), test.code,
+			test.message)
 	}
 
 	s.cfg.SHVIndex = nil
-	_, err := handleGetSHV(s, btcjson.NewGetSHVCmd("root", 5, 1), nil)
-	assertRPCError(t, "disabled", err, btcjson.ErrRPCMisc,
+	assertRPCError(t, "disabled beats bad args",
+		callJSON(`["bad", -1, "bad"]`), btcjson.ErrRPCMisc,
 		"MMR index is not enabled")
 }
 
@@ -235,6 +336,16 @@ func TestSHVRootInBlockResults(t *testing.T) {
 				t.Fatalf("getblockheader hex: %v, %v", result, err)
 			}
 		}
+	}
+
+	// A block disconnected onto a side branch is not covered by the index.
+	stale := hashes[len(hashes)-1]
+	if err := s.cfg.Chain.InvalidateBlock(&stale); err != nil {
+		t.Fatal(err)
+	}
+	s.cfg.SHVIndex = index
+	if got := shvRootString(index, &stale, int32(len(hashes)-1)); got != "" {
+		t.Fatalf("side-branch block gave shvroot %q", got)
 	}
 }
 

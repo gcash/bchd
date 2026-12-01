@@ -20,9 +20,10 @@ const shvRequestBytes = "01000a05"
 
 // shvResponseBytes is an shv payload of one found response, the proof of the
 // genesis block to the root of the commitment at height 0.  The entry starts
-// with the found status, then the type, the heights, the header, the proof
-// and the target.
-const shvResponseBytes = "0100010000" +
+// with the common prefix (type, status, commitment height), followed by the
+// block height, the commitment hash, the header, the proof and the target.
+const shvResponseBytes = "0101000000" +
+	"6fe28c0ab6f1b372c1a6a246ae63f74f931e8365e15a089c68d6190000000000" +
 	"01000000" +
 	"0000000000000000000000000000000000000000000000000000000000000000" +
 	"3ba3edfd7a7b12b27ac72c3e67768f617fc81bc3888a51323a9fb8aa4b1e5e4a" +
@@ -95,9 +96,10 @@ func TestSHVWireVectors(t *testing.T) {
 		t.Errorf("got response %+v", resp)
 	}
 	genesis := "000000000019d6689c085ae165831e934ff763ae46a2a6c172b3f1b60a8ce26f"
-	if resp.Target.String() != genesis || resp.Header.BlockHash() != resp.Target {
-		t.Errorf("target %v, header hash %v, want %v", resp.Target,
-			resp.Header.BlockHash(), genesis)
+	if resp.Target.String() != genesis || resp.CommitmentHash != resp.Target ||
+		resp.Header.BlockHash() != resp.Target {
+		t.Errorf("target %v, commitment hash %v, header hash %v, want %v",
+			resp.Target, resp.CommitmentHash, resp.Header.BlockHash(), genesis)
 	}
 	if resp.SerializeSize() != len(responseRaw)-1 {
 		t.Errorf("serialize size %d, want %d", resp.SerializeSize(),
@@ -266,8 +268,8 @@ func TestSHVWireRefusals(t *testing.T) {
 
 	// The request count, commitment height and block height.  The response
 	// count, the commitment and block heights and the proof's hash count.
-	// The proof count follows the status, the type, the two heights and
-	// the header.
+	// The proof count follows the type, the status, the two heights, the
+	// commitment hash and the header.
 	for _, offset := range []int{0, 2, 3} {
 		err := decode(&MsgGetSHV{}, nonCanonical(requestRaw, offset))
 		if _, ok := err.(*MessageError); !ok {
@@ -276,7 +278,7 @@ func TestSHVWireRefusals(t *testing.T) {
 		}
 	}
 	shvRaw := mustDecodeSHVHex(t, shvResponseBytes)
-	proofCountAt := 5 + blockHeaderLen
+	proofCountAt := 5 + chainhash.HashSize + blockHeaderLen
 	for _, offset := range []int{0, 3, 4, proofCountAt} {
 		err := decode(&MsgSHV{}, nonCanonical(shvRaw, offset))
 		if _, ok := err.(*MessageError); !ok {
@@ -459,23 +461,49 @@ func TestSHVHeightAndStatus(t *testing.T) {
 	if err := decode(&found, mustDecodeSHVHex(t, shvResponseBytes)); err != nil {
 		t.Fatal(err)
 	}
+	commitHash := chainhash.Hash{0xaa, 0xbb, 0xcc}
 	statuses := NewMsgSHV(
 		found.Responses[0],
-		SHVResponse{Status: SHVStatusNotFound},
-		SHVResponse{Status: SHVStatusAboveCommitment},
-		SHVResponse{Status: SHVStatusCommitmentAboveTip},
-		SHVResponse{Status: SHVStatusReservedType},
+		SHVResponse{
+			Type:             SHVByHash,
+			Status:           SHVStatusNotFound,
+			CommitmentHeight: 10,
+			CommitmentHash:   commitHash,
+		},
+		SHVResponse{
+			Type:             SHVProofToRoot,
+			Status:           SHVStatusAboveCommitment,
+			CommitmentHeight: 10,
+			BlockHeight:      12,
+			CommitmentHash:   commitHash,
+		},
+		SHVResponse{
+			Type:             SHVProofToRoot,
+			Status:           SHVStatusCommitmentAboveTip,
+			CommitmentHeight: 0x10000,
+		},
+		SHVResponse{
+			Type:             0x04,
+			Status:           SHVStatusReservedType,
+			CommitmentHeight: 7,
+		},
 	)
 	roundTripSHV(statuses)
-	for _, resp := range statuses.Responses[1:] {
-		if resp.SerializeSize() != 1 {
-			t.Errorf("status %d takes %d bytes", resp.Status,
-				resp.SerializeSize())
+	wantSizes := []int{
+		1 + 1 + 1 + chainhash.HashSize,
+		1 + 1 + 1 + 1 + chainhash.HashSize,
+		1 + 1 + 5,
+		1 + 1 + 1,
+	}
+	for i, resp := range statuses.Responses[1:] {
+		if resp.SerializeSize() != wantSizes[i] {
+			t.Errorf("status %d takes %d bytes, want %d", resp.Status,
+				resp.SerializeSize(), wantSizes[i])
 		}
 	}
 
 	for _, status := range []byte{5, 0xff} {
-		err := decode(&MsgSHV{}, []byte{1, status})
+		err := decode(&MsgSHV{}, []byte{1, 0, status, 0})
 		if _, ok := err.(*MessageError); !ok {
 			t.Errorf("status %d: %v", status, err)
 		}
@@ -489,12 +517,14 @@ func TestSHVHeightAndStatus(t *testing.T) {
 		}
 	}
 
-	// A found entry needs the fields after its status.  A not-found entry
-	// is complete at that byte.
+	// Truncated prefixes and status payloads do not decode.
 	for _, raw := range [][]byte{
 		{1},
-		{1, SHVStatusFound},
-		{1, SHVStatusFound, SHVProofToRoot},
+		{1, SHVProofToRoot},
+		{1, SHVProofToRoot, SHVStatusFound},
+		{1, SHVProofToRoot, SHVStatusFound, 0},
+		{1, SHVByHash, SHVStatusNotFound, 0},
+		{1, 0, SHVStatusAboveCommitment, 0, 1},
 	} {
 		if err := decode(&MsgSHV{}, raw); err == nil {
 			t.Errorf("%x decoded", raw)
