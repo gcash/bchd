@@ -214,6 +214,32 @@ var pubKeyTests = []pubKeyTest{
 	},
 }
 
+// TestParsePubKeyErrors checks the ParsePubKey validation paths that the
+// pubKeyTests table above does not reach, an empty input and a well formed
+// compressed key whose X coordinate has no square root so no point exists.
+func TestParsePubKeyErrors(t *testing.T) {
+	// 0x02 prefixed, X = 5, which has no corresponding Y on secp256k1.
+	noSquareRoot := []byte{0x02,
+		0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+		0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+		0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+		0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x05,
+	}
+
+	tests := []struct {
+		name string
+		key  []byte
+	}{
+		{"empty", []byte{}},
+		{"compressed with no square root for y", noSquareRoot},
+	}
+	for _, test := range tests {
+		if _, err := ParsePubKey(test.key, S256()); err == nil {
+			t.Errorf("ParsePubKey accepted an invalid %s public key", test.name)
+		}
+	}
+}
+
 func TestPubKeys(t *testing.T) {
 	for _, test := range pubKeyTests {
 		pk, err := ParsePubKey(test.key, S256())
