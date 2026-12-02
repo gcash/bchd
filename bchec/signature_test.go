@@ -876,6 +876,32 @@ func TestSchnorrSignatureVerify(t *testing.T) {
 	}
 }
 
+// TestParseSchnorrSignatureErrors checks that ParseSchnorrSignature rejects any
+// input that is not exactly 64 bytes. The verify test above only feeds it well
+// formed 64 byte signatures, so the length check was never exercised.
+func TestParseSchnorrSignatureErrors(t *testing.T) {
+	valid := decodeHex("787A848E71043D280C50470E8E1532B2DD5D20EE912A45DBDD2BD1DFBF187EF67031A98831859DC34DFFEEDDA86831842CCD0079E1F92AF177F7F22CC1DCED05")
+	if _, err := ParseSchnorrSignature(valid); err != nil {
+		t.Fatalf("a valid 64 byte schnorr signature was rejected: %v", err)
+	}
+
+	tests := []struct {
+		name string
+		sig  []byte
+	}{
+		{"empty", nil},
+		{"one byte short", valid[:63]},
+		{"half length", valid[:32]},
+		{"one byte long", append(append([]byte{}, valid...), 0x00)},
+		{"double length", append(append([]byte{}, valid...), valid...)},
+	}
+	for _, test := range tests {
+		if _, err := ParseSchnorrSignature(test.sig); err == nil {
+			t.Errorf("ParseSchnorrSignature accepted a %s signature that is not 64 bytes", test.name)
+		}
+	}
+}
+
 func TestDeterministicSchnorrSignatureGen(t *testing.T) {
 	// Test vector from Bitcoin-ABC
 	privKeyBytes := decodeHex("12b004fff7f4b69ef8650e767f18f11ede158148b425660723b9f9a66e61f747")
