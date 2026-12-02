@@ -9,11 +9,13 @@ import (
 	"bytes"
 	"crypto/rand"
 	"crypto/tls"
+	"crypto/x509"
 	"encoding/binary"
 	"errors"
 	"fmt"
 	"math"
 	"net"
+	"os"
 	"path/filepath"
 	"runtime"
 	"slices"
@@ -4207,6 +4209,39 @@ out:
 	s.wg.Done()
 }
 
+// rpcServerTLSConfig builds the TLS configuration used by the RPC and gRPC
+// listeners. When clientCAFile is empty the server keeps its current behaviour
+// and does not ask the client for a certificate. When it is set the server
+// trusts only that certificate authority for client certificates and requires
+// each client to present one that chains to it, so the gRPC endpoint can be
+// restricted to internal services without trusting any system wide authority.
+func rpcServerTLSConfig(certFile, keyFile, clientCAFile string) (*tls.Config, error) {
+	keypair, err := tls.LoadX509KeyPair(certFile, keyFile)
+	if err != nil {
+		return nil, err
+	}
+
+	tlsConfig := tls.Config{
+		Certificates: []tls.Certificate{keypair},
+		MinVersion:   tls.VersionTLS12,
+	}
+
+	if clientCAFile != "" {
+		caCert, err := os.ReadFile(clientCAFile)
+		if err != nil {
+			return nil, err
+		}
+		pool := x509.NewCertPool()
+		if !pool.AppendCertsFromPEM(caCert) {
+			return nil, fmt.Errorf("no certificates found in client CA file %s", clientCAFile)
+		}
+		tlsConfig.ClientCAs = pool
+		tlsConfig.ClientAuth = tls.RequireAndVerifyClientCert
+	}
+
+	return &tlsConfig, nil
+}
+
 // setupRPCListeners returns slices of listeners that are configured for use
 // with the RPC server and gRPC server depending on the configuration settings
 // for listen addresses and TLS.
@@ -4222,19 +4257,14 @@ func setupRPCListeners() ([]net.Listener, error) {
 				return nil, err
 			}
 		}
-		keypair, err := tls.LoadX509KeyPair(cfg.RPCCert, cfg.RPCKey)
+		tlsConfig, err := rpcServerTLSConfig(cfg.RPCCert, cfg.RPCKey, cfg.RPCClientCA)
 		if err != nil {
 			return nil, err
 		}
 
-		tlsConfig := tls.Config{
-			Certificates: []tls.Certificate{keypair},
-			MinVersion:   tls.VersionTLS12,
-		}
-
 		// Change the standard net.Listen function to the tls one.
 		listenFunc = func(net string, laddr string) (net.Listener, error) {
-			return tls.Listen(net, laddr, &tlsConfig)
+			return tls.Listen(net, laddr, tlsConfig)
 		}
 	}
 
