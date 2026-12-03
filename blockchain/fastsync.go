@@ -3,7 +3,6 @@ package blockchain
 import (
 	"encoding/binary"
 	"errors"
-	"fmt"
 	"io"
 	"math"
 	"net/http"
@@ -78,8 +77,6 @@ func (b *BlockChain) fastSyncUtxoSet(checkpoint *chaincfg.Checkpoint, proxyAddr 
 		serializedUtxo []byte
 		n              int
 		scriptLen      uint32
-		progress       float64
-		progressStr    string
 
 		// totalRead is atomic, as the progress goroutine reads it while
 		// the loop below adds to it.
@@ -88,11 +85,17 @@ func (b *BlockChain) fastSyncUtxoSet(checkpoint *chaincfg.Checkpoint, proxyAddr 
 
 	// Stopping the ticker does not close its channel, so the progress
 	// goroutine also ends when done is closed, as the function returns.
+	// The function waits for it to end, so it logs nothing afterwards.
 	ticker := time.NewTicker(fastSyncProgressInterval)
 	defer ticker.Stop()
 	done := make(chan struct{})
-	defer close(done)
+	stopped := make(chan struct{})
+	defer func() {
+		close(done)
+		<-stopped
+	}()
 	go func() {
+		defer close(stopped)
 		for {
 			select {
 			case <-ticker.C:
@@ -100,9 +103,9 @@ func (b *BlockChain) fastSyncUtxoSet(checkpoint *chaincfg.Checkpoint, proxyAddr 
 				return
 			}
 			read := totalRead.Load()
-			progress = math.Min(float64(read)/float64(checkpoint.UtxoSetSize), 1.0) * 100
-			progressStr = fmt.Sprintf("%d/%d MiB (%.2f%%)", read/(1024*1024)+1, checkpoint.UtxoSetSize/(1024*1024)+1, progress)
-			log.Infof("UTXO verification progress: processed %s", progressStr)
+			progress := math.Min(float64(read)/float64(checkpoint.UtxoSetSize), 1.0) * 100
+			log.Infof("UTXO verification progress: processed %d/%d MiB (%.2f%%)",
+				read/(1024*1024)+1, checkpoint.UtxoSetSize/(1024*1024)+1, progress)
 		}
 	}()
 
