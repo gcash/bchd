@@ -915,6 +915,38 @@ func TestChainSvrCmds(t *testing.T) {
 			},
 		},
 		{
+			name: "getshv",
+			newCmd: func() (interface{}, error) {
+				return btcjson.NewCmd("getshv", "root", 1000, 500)
+			},
+			staticCmd: func() interface{} {
+				return btcjson.NewGetSHVCmd("root", 1000, 500)
+			},
+			marshalled: `{"jsonrpc":"1.0","method":"getshv","params":["root",1000,500],"id":1}`,
+			unmarshalled: &btcjson.GetSHVCmd{
+				Type:              "root",
+				CommitmentHeight:  1000,
+				BlockHeightOrHash: btcjson.NewSHVBlockHeight(500),
+			},
+		},
+		{
+			name: "getshv by hash",
+			newCmd: func() (interface{}, error) {
+				return btcjson.NewCmd("getshv", "peak", 1000,
+					"000000000019d6689c085ae165831e934ff763ae46a2a6c172b3f1b60a8ce26f")
+			},
+			staticCmd: func() interface{} {
+				return btcjson.NewGetSHVByHashCmd("peak", 1000,
+					"000000000019d6689c085ae165831e934ff763ae46a2a6c172b3f1b60a8ce26f")
+			},
+			marshalled: `{"jsonrpc":"1.0","method":"getshv","params":["peak",1000,"000000000019d6689c085ae165831e934ff763ae46a2a6c172b3f1b60a8ce26f"],"id":1}`,
+			unmarshalled: &btcjson.GetSHVCmd{
+				Type:              "peak",
+				CommitmentHeight:  1000,
+				BlockHeightOrHash: btcjson.NewSHVBlockHash("000000000019d6689c085ae165831e934ff763ae46a2a6c172b3f1b60a8ce26f"),
+			},
+		},
+		{
 			name: "gettxout",
 			newCmd: func() (interface{}, error) {
 				return btcjson.NewCmd("gettxout", "123", 1)

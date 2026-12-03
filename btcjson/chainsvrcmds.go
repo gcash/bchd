@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/gcash/bchd/chaincfg/chainhash"
 	"github.com/gcash/bchd/wire"
 )
 
@@ -864,6 +865,109 @@ func NewGetRawTransactionCmd(txHash string, verbose *VerboseLevel) *GetRawTransa
 	}
 }
 
+// SHVBlockSelector is the third parameter of the getshv command: a
+// non-negative block height (JSON integer) or a 64-character hex block hash
+// (JSON string), kept as its JSON text so earlier parameters are checked first
+// and a numeric height is distinguished from a string such as "0".
+type SHVBlockSelector string
+
+// NewSHVBlockHeight returns an SHVBlockSelector for a block height.
+func NewSHVBlockHeight(height int64) SHVBlockSelector {
+	return SHVBlockSelector(strconv.FormatInt(height, 10))
+}
+
+// NewSHVBlockHash returns an SHVBlockSelector for a block hash string.
+func NewSHVBlockHash(hash string) SHVBlockSelector {
+	raw, _ := json.Marshal(hash)
+	return SHVBlockSelector(raw)
+}
+
+// MarshalJSON marshals the selector as its raw JSON number or string.
+func (s SHVBlockSelector) MarshalJSON() ([]byte, error) {
+	trimmed := strings.TrimSpace(string(s))
+	if trimmed == "" {
+		return []byte("null"), nil
+	}
+	if json.Valid([]byte(trimmed)) {
+		return []byte(trimmed), nil
+	}
+	return json.Marshal(string(s))
+}
+
+// UnmarshalJSON stores the raw JSON token for validation by the RPC handler.
+func (s *SHVBlockSelector) UnmarshalJSON(dat []byte) error {
+	*s = SHVBlockSelector(bytes.TrimSpace(dat))
+	return nil
+}
+
+// Parse decodes the selector into either a non-negative uint64 height
+// (byHash=false) or a 64-character hex block hash (byHash=true).  It returns
+// ok=false for any other JSON value, including negative integers, floats,
+// booleans, null and strings that are not 64 hex digits.
+func (s SHVBlockSelector) Parse() (height uint64, hash *chainhash.Hash, byHash, ok bool) {
+	raw := strings.TrimSpace(string(s))
+	if raw == "" {
+		return 0, nil, false, false
+	}
+	if raw[0] == '"' {
+		var str string
+		if err := json.Unmarshal([]byte(raw), &str); err != nil ||
+			len(str) != chainhash.MaxHashStringSize {
+
+			return 0, nil, true, false
+		}
+		h, err := chainhash.NewHashFromStr(str)
+		if err != nil {
+			return 0, nil, true, false
+		}
+		return 0, h, true, true
+	}
+	if len(raw) > 1 && raw[0] == '0' {
+		return 0, nil, false, false
+	}
+	for i := range len(raw) {
+		if raw[i] < '0' || raw[i] > '9' {
+			return 0, nil, false, false
+		}
+	}
+	val, err := strconv.ParseUint(raw, 10, 64)
+	if err != nil {
+		return 0, nil, false, false
+	}
+	return val, nil, false, true
+}
+
+// GetSHVCmd defines the getshv JSON-RPC command, which returns the proof of
+// CHIP-2026-02, Simplified Header Verification, that the main chain's block
+// selected by BlockHeightOrHash is in the commitment at CommitmentHeight.
+// Type is "root" for a proof to the commitment's root and "peak" for one to
+// the peak of the block's mountain.
+type GetSHVCmd struct {
+	Type              string
+	CommitmentHeight  int64
+	BlockHeightOrHash SHVBlockSelector `jsonrpcusage:"blockheightorhash"`
+}
+
+// NewGetSHVCmd returns a new instance which can be used to issue a getshv
+// JSON-RPC command by block height.
+func NewGetSHVCmd(proofType string, commitmentHeight, blockHeight int64) *GetSHVCmd {
+	return &GetSHVCmd{
+		Type:              proofType,
+		CommitmentHeight:  commitmentHeight,
+		BlockHeightOrHash: NewSHVBlockHeight(blockHeight),
+	}
+}
+
+// NewGetSHVByHashCmd returns a new instance which can be used to issue a
+// getshv JSON-RPC command by block hash.
+func NewGetSHVByHashCmd(proofType string, commitmentHeight int64, blockHash string) *GetSHVCmd {
+	return &GetSHVCmd{
+		Type:              proofType,
+		CommitmentHeight:  commitmentHeight,
+		BlockHeightOrHash: NewSHVBlockHash(blockHash),
+	}
+}
+
 // GetTxOutCmd defines the gettxout JSON-RPC command.
 type GetTxOutCmd struct {
 	Txid           string
@@ -1219,6 +1323,7 @@ func init() {
 	MustRegisterCmd("getpeerinfo", (*GetPeerInfoCmd)(nil), flags)
 	MustRegisterCmd("getrawmempool", (*GetRawMempoolCmd)(nil), flags)
 	MustRegisterCmd("getrawtransaction", (*GetRawTransactionCmd)(nil), flags)
+	MustRegisterCmd("getshv", (*GetSHVCmd)(nil), flags)
 	MustRegisterCmd("gettxout", (*GetTxOutCmd)(nil), flags)
 	MustRegisterCmd("gettxoutproof", (*GetTxOutProofCmd)(nil), flags)
 	MustRegisterCmd("gettxoutsetinfo", (*GetTxOutSetInfoCmd)(nil), flags)

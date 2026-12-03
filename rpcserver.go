@@ -184,6 +184,7 @@ var rpcHandlersBeforeInit = map[string]commandHandler{
 	"getpeerinfo":           handleGetPeerInfo,
 	"getrawmempool":         handleGetRawMempool,
 	"getrawtransaction":     handleGetRawTransaction,
+	"getshv":                handleGetSHV,
 	"gettxout":              handleGetTxOut,
 	"gettxoutproof":         handleGetTxOutProof,
 	"help":                  handleHelp,
@@ -314,6 +315,7 @@ var rpcLimited = map[string]struct{}{
 	"getnetworkhashps":      {},
 	"getrawmempool":         {},
 	"getrawtransaction":     {},
+	"getshv":                {},
 	"gettxout":              {},
 	"gettxoutproof":         {},
 	"searchrawtransactions": {},
@@ -2121,6 +2123,7 @@ func handleGetBlock(s *rpcServer, cmd interface{}, closeNotifier <-chan struct{}
 		Bits:          strconv.FormatInt(int64(blockHeader.Bits), 16),
 		Difficulty:    getDifficultyRatio(blockHeader.Bits, params),
 		NextHash:      nextHashString,
+		SHVRoot:       shvRootString(s.cfg.SHVIndex, hash, blockHeight),
 	}
 
 	if *c.Verbosity == 1 {
@@ -2167,6 +2170,7 @@ func handleGetBlock(s *rpcServer, cmd interface{}, closeNotifier <-chan struct{}
 				Difficulty:    blockReply.Difficulty,
 				PreviousHash:  blockReply.PreviousHash,
 				NextHash:      blockReply.NextHash,
+				SHVRoot:       blockReply.SHVRoot,
 			}, nil
 		}
 
@@ -2500,8 +2504,107 @@ func handleGetBlockHeader(s *rpcServer, cmd interface{}, closeNotifier <-chan st
 		Time:          blockHeader.Timestamp.Unix(),
 		Bits:          strconv.FormatInt(int64(blockHeader.Bits), 16),
 		Difficulty:    getDifficultyRatio(blockHeader.Bits, params),
+		SHVRoot:       shvRootString(s.cfg.SHVIndex, hash, blockHeight),
 	}
 	return blockHeaderReply, nil
+}
+
+// shvRootString returns the root of the SHV commitment at the height of the
+// main chain's block with the passed hash, as shvroot in getblock and
+// getblockheader gives it, or an empty string, which leaves shvroot out, when
+// SHV is disabled or the index does not cover the block.
+func shvRootString(index *shvIndex, hash *chainhash.Hash, height int32) string {
+	if index == nil {
+		return ""
+	}
+	root, ok := index.blockRoot(hash, height)
+	if !ok {
+		return ""
+	}
+	return root.String()
+}
+
+// handleGetSHV implements the getshv command, which returns the proof of
+// CHIP-2026-02, Simplified Header Verification, that a block on the main chain
+// is in the commitment at a height, with the errors and precedence the CHIP
+// gives.
+func handleGetSHV(s *rpcServer, cmd interface{}, closeNotifier <-chan struct{}) (interface{}, error) {
+	c := cmd.(*btcjson.GetSHVCmd)
+
+	if s.cfg.SHVIndex == nil {
+		return nil, &btcjson.RPCError{
+			Code:    btcjson.ErrRPCMisc,
+			Message: "MMR index is not enabled",
+		}
+	}
+	invalidParameter := func(message string) error {
+		return &btcjson.RPCError{
+			Code:    btcjson.ErrRPCInvalidParameter,
+			Message: message,
+		}
+	}
+
+	var toRoot bool
+	switch c.Type {
+	case "root":
+		toRoot = true
+	case "peak":
+	default:
+		return nil, invalidParameter("Unknown type")
+	}
+	if c.CommitmentHeight < 0 {
+		return nil, invalidParameter("commitment_height must be " +
+			"non-negative")
+	}
+	blockHeight, blockHash, byHash, ok := c.BlockHeightOrHash.Parse()
+	if !ok {
+		return nil, invalidParameter("Invalid block_height_or_hash")
+	}
+
+	var req wire.SHVRequest
+	if byHash {
+		req = wire.NewSHVRequestByHash(toRoot, uint64(c.CommitmentHeight),
+			blockHash)
+	} else {
+		req = wire.NewSHVRequestByHeight(toRoot, uint64(c.CommitmentHeight),
+			blockHeight)
+	}
+	resp, ready := s.cfg.SHVIndex.response(&req)
+	if !ready {
+		return nil, internalRPCError(errSHVNotInStep.Error(),
+			"SHV index is not in step")
+	}
+
+	switch resp.Status {
+	case wire.SHVStatusCommitmentAboveTip:
+		return nil, invalidParameter("commitment_height beyond chain tip")
+	case wire.SHVStatusNotFound:
+		return nil, invalidParameter("Block not found")
+	case wire.SHVStatusAboveCommitment:
+		return nil, invalidParameter("block_height cannot exceed " +
+			"commitment_height")
+	}
+
+	var headerBuf bytes.Buffer
+	if err := resp.Header.Serialize(&headerBuf); err != nil {
+		context := "Failed to serialize block header"
+		return nil, internalRPCError(err.Error(), context)
+	}
+	result := &btcjson.GetSHVResult{
+		Branch:         make([]string, len(resp.Proof)),
+		Header:         hex.EncodeToString(headerBuf.Bytes()),
+		BlockHeight:    resp.BlockHeight,
+		CommitmentHash: resp.CommitmentHash.String(),
+	}
+	for i := range resp.Proof {
+		result.Branch[i] = resp.Proof[i].String()
+	}
+	if toRoot {
+		result.Root = resp.Target.String()
+	} else {
+		result.Peak = resp.Target.String()
+	}
+	return result, nil
 }
 
 // encodeTemplateID encodes the passed details into an ID that can be used to
@@ -6119,6 +6222,11 @@ type rpcserverConfig struct {
 	CfIndex   *indexers.CfIndex
 	SlpIndex  *indexers.SlpIndex
 	BcmrIndex *indexers.BcmrIndex
+
+	// SHVIndex proves block headers are in the main chain for getshv, and
+	// gives shvroot in getblock and getblockheader.  It is nil when SHV is
+	// disabled.
+	SHVIndex *shvIndex
 
 	// The fee estimator keeps track of how long transactions are left in
 	// the mempool before they are mined into blocks.
