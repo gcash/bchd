@@ -119,7 +119,7 @@ func blockStatsBlock(s *rpcServer, hashOrHeight btcjson.HashOrHeight) (*bchutil.
 		return nil, &btcjson.RPCError{
 			Code: btcjson.ErrRPCInvalidParameter,
 			Message: fmt.Sprintf("Block is not in chain %s",
-				s.cfg.ChainParams.Name),
+				bchnNetworkName(s.cfg.ChainParams)),
 		}
 
 	default:

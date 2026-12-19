@@ -3548,6 +3548,23 @@ func handleGetIndexInfo(s *rpcServer, cmd interface{}, closeNotifier <-chan stru
 	return result, nil
 }
 
+// bchnNetworkName returns the name Bitcoin Cash Node gives the network of
+// the params in its messages, "main", "test", "test4", "chip" or "regtest".
+// A network BCHN doesn't run, such as simnet, keeps its own name.
+func bchnNetworkName(params *chaincfg.Params) string {
+	switch params.Name {
+	case chaincfg.MainNetParams.Name:
+		return "main"
+	case chaincfg.TestNet3Params.Name:
+		return "test"
+	case chaincfg.TestNet4Params.Name:
+		return "test4"
+	case chaincfg.ChipNetParams.Name:
+		return "chip"
+	}
+	return params.Name
+}
+
 // isTestNet returns whether the params are for a public test network, as
 // reported by the testnet field of getinfo and getmininginfo.  Regtest and
 // simnet are not public test networks.

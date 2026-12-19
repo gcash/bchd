@@ -348,3 +348,25 @@ func TestSpentOutputSize(t *testing.T) {
 		}
 	}
 }
+
+// TestBchnNetworkName ensures networks are named in messages as Bitcoin Cash
+// Node names them, and simnet, which BCHN doesn't run, by its own name.
+func TestBchnNetworkName(t *testing.T) {
+	tests := []struct {
+		params *chaincfg.Params
+		want   string
+	}{
+		{&chaincfg.MainNetParams, "main"},
+		{&chaincfg.TestNet3Params, "test"},
+		{&chaincfg.TestNet4Params, "test4"},
+		{&chaincfg.ChipNetParams, "chip"},
+		{&chaincfg.RegressionNetParams, "regtest"},
+		{&chaincfg.SimNetParams, "simnet"},
+	}
+	for _, test := range tests {
+		if got := bchnNetworkName(test.params); got != test.want {
+			t.Errorf("%s: got %q, want %q", test.params.Name, got,
+				test.want)
+		}
+	}
+}
