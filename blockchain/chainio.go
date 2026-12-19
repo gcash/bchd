@@ -1199,6 +1199,26 @@ func dbPutBestState(dbTx database.Tx, snapshot *BestState, workSum *big.Int) err
 	return dbTx.Metadata().Put(chainStateKeyName, serializedData)
 }
 
+// DBFetchBestHash uses an existing database transaction to return the hash of
+// the best block as stored in the database.  The chain stores it in the same
+// transaction as the tips of the optional indexes, so the two agree within a
+// transaction, where the best state snapshot is updated only after the
+// transaction commits.
+func DBFetchBestHash(dbTx database.Tx) (*chainhash.Hash, error) {
+	serializedData := dbTx.Metadata().Get(chainStateKeyName)
+	if serializedData == nil {
+		return nil, database.Error{
+			ErrorCode:   database.ErrCorruption,
+			Description: "no best chain state",
+		}
+	}
+	state, err := deserializeBestChainState(serializedData)
+	if err != nil {
+		return nil, err
+	}
+	return &state.hash, nil
+}
+
 // -----------------------------------------------------------------------------
 // The utxo state consistency status is stored as the last hash at which the
 // state finished a flush and an indicator whether it was left in the middle

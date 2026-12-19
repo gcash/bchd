@@ -131,6 +131,7 @@ type config struct {
 	RPCListeners            []string      `long:"rpclisten" description:"Add an interface/port to listen for RPC connections (default port: 8334, testnet: 18334)"`
 	RPCCert                 string        `long:"rpccert" description:"File containing the certificate file"`
 	RPCKey                  string        `long:"rpckey" description:"File containing the certificate key"`
+	RPCClientCA             string        `long:"rpcclientca" description:"File containing the certificate authority used to verify RPC and gRPC client certificates; when set the server requires mutual TLS and trusts only this authority for client certificates"`
 	RPCMaxClients           int           `long:"rpcmaxclients" description:"Max number of RPC clients for standard connections"`
 	RPCMaxWebsockets        int           `long:"rpcmaxwebsockets" description:"Max number of authenticated RPC websocket clients, and of those yet to authenticate"`
 	RPCMaxConcurrentReqs    int           `long:"rpcmaxconcurrentreqs" description:"Max number of concurrent RPC requests that may be processed concurrently"`
