@@ -305,7 +305,7 @@ var helpDescsEnUS = map[string]string{
 	"getblockchaininforesult-initialblockdownload":  "Whether the node is still in its initial block download: true until the best chain is current for the first time (after the latest checkpoint, with the minimum chain work, and a tip less than 24 hours old), then false",
 	"getblockchaininforesult-syncheight":            "The block height obtained from the best peer",
 	"getblockchaininforesult-pruned":                "Whether the node runs with --prune, deleting blocks deeper than --prunedepth",
-	"getblockchaininforesult-pruneheight":           "The lowest block retained in the current pruned chain",
+	"getblockchaininforesult-pruneheight":           "With --prune, the height of the lowest block whose data is still stored, left out while it is 0",
 	"getblockchaininforesult-chainwork":             "The total cumulative work in the best chain, as 64 hexadecimal digits",
 	"getblockchaininforesult-softforks":             "The status of the super-majority soft-forks",
 	"getblockchaininforesult-bip9_softforks":        "JSON object describing active BIP0009 deployments",

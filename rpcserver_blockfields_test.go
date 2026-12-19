@@ -5,6 +5,7 @@
 package main
 
 import (
+	"encoding/binary"
 	"encoding/json"
 	"path/filepath"
 	"strings"
@@ -292,5 +293,20 @@ func TestGetBlockChainInfoPruned(t *testing.T) {
 		!strings.Contains(raw, `"verificationprogress":0,`) {
 
 		t.Fatalf("pruned chain at the genesis block: %s", raw)
+	}
+	if strings.Contains(raw, `"pruneheight"`) {
+		t.Fatalf("pruneheight given before any prune: %s", raw)
+	}
+
+	// The height the last prune stored, as the chain stores it.
+	err = db.Update(func(dbTx database.Tx) error {
+		return dbTx.Metadata().Put([]byte("pruneheight"),
+			binary.LittleEndian.AppendUint32(nil, 7))
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info, raw = getBlockChainInfo(t, s); info.PruneHeight != 7 {
+		t.Fatalf("pruneheight after a prune: %s", raw)
 	}
 }

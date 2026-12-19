@@ -347,6 +347,20 @@ func (b *BlockChain) IsPruned() bool {
 	return b.isPruned
 }
 
+// PruneHeight returns the height of the lowest block whose data and spend
+// journal are both still stored, as the last prune left them, or 0 if the
+// chain was never pruned.
+//
+// This function is safe for concurrent access.
+func (b *BlockChain) PruneHeight() (int32, error) {
+	var height uint32
+	err := b.db.View(func(dbTx database.Tx) error {
+		height = dbFetchPruneHeight(dbTx)
+		return nil
+	})
+	return int32(height), err
+}
+
 // FastSyncDoneChan returns a channel which signals that the fastsync UTXO download
 // has finished.
 func (b *BlockChain) FastSyncDoneChan() <-chan struct{} {
