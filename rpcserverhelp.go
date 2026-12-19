@@ -297,16 +297,16 @@ var helpDescsEnUS = map[string]string{
 	// GetBlockChainInfoResult help.
 	"getblockchaininforesult-chain":                 "The name of the chain the daemon is on (testnet, mainnet, etc)",
 	"getblockchaininforesult-blocks":                "The number of blocks in the best known chain",
-	"getblockchaininforesult-headers":               "The number of headers that we've gathered for in the best known chain",
+	"getblockchaininforesult-headers":               "The height of the best header: of the block with the most work among the tip and the blocks whose validated headers the node keeps until the blocks arrive, leaving out a chain with an invalid block",
 	"getblockchaininforesult-bestblockhash":         "The block hash for the latest block in the main chain",
 	"getblockchaininforesult-difficulty":            "The current chain difficulty",
 	"getblockchaininforesult-mediantime":            "The median time from the PoV of the best block in the chain",
-	"getblockchaininforesult-verificationprogress":  "An estimate for how much of the best chain we've verified",
+	"getblockchaininforesult-verificationprogress":  "An estimate for how much of the best known chain the node has verified, from 0 to 1: the number of blocks over the height of the sync peer's chain or of the best header, whichever is higher, or 0 when neither is above the genesis block",
 	"getblockchaininforesult-initialblockdownload":  "Whether the node is still in its initial block download: true until the best chain is current for the first time (after the latest checkpoint, with the minimum chain work, and a tip less than 24 hours old), then false",
 	"getblockchaininforesult-syncheight":            "The block height obtained from the best peer",
-	"getblockchaininforesult-pruned":                "A bool that indicates if the node is pruned or not",
+	"getblockchaininforesult-pruned":                "Whether the node runs with --prune, deleting blocks deeper than --prunedepth",
 	"getblockchaininforesult-pruneheight":           "The lowest block retained in the current pruned chain",
-	"getblockchaininforesult-chainwork":             "The total cumulative work in the best chain",
+	"getblockchaininforesult-chainwork":             "The total cumulative work in the best chain, as 64 hexadecimal digits",
 	"getblockchaininforesult-softforks":             "The status of the super-majority soft-forks",
 	"getblockchaininforesult-bip9_softforks":        "JSON object describing active BIP0009 deployments",
 	"getblockchaininforesult-bip9_softforks--key":   "bip9_softforks",
@@ -361,9 +361,12 @@ var helpDescsEnUS = map[string]string{
 	"getblockverboseresult-tx":                "The transaction hashes (only when verbosity=1)",
 	"getblockverboseresult-rawtx":             "The transactions as JSON objects (only when verbosity=2)",
 	"getblockverboseresult-time":              "The block time in seconds since 1 Jan 1970 GMT",
+	"getblockverboseresult-mediantime":        "The median time past of the block: the median of the times of the block and the 10 before it",
 	"getblockverboseresult-nonce":             "The block nonce",
 	"getblockverboseresult-bits":              "The bits which represent the block difficulty",
 	"getblockverboseresult-difficulty":        "The proof-of-work difficulty as a multiple of the minimum difficulty",
+	"getblockverboseresult-chainwork":         "The expected number of hashes needed to produce the chain up to and including the block, as 64 hexadecimal digits",
+	"getblockverboseresult-nTx":               "The number of transactions in the block",
 	"getblockverboseresult-previousblockhash": "The hash of the previous block",
 	"getblockverboseresult-nextblockhash":     "The hash of the next block (only if there is one)",
 	"getblockverboseresult-strippedsize":      "Always 0, as Bitcoin Cash blocks have no witness data",
@@ -379,9 +382,12 @@ var helpDescsEnUS = map[string]string{
 	"getblockverbosetxresult-merkleroot":        "Root hash of the merkle tree",
 	"getblockverbosetxresult-tx":                "The transactions as JSON objects, with the output spent by each input and the fee of each transaction",
 	"getblockverbosetxresult-time":              "The block time in seconds since 1 Jan 1970 GMT",
+	"getblockverbosetxresult-mediantime":        "The median time past of the block: the median of the times of the block and the 10 before it",
 	"getblockverbosetxresult-nonce":             "The block nonce",
 	"getblockverbosetxresult-bits":              "The bits which represent the block difficulty",
 	"getblockverbosetxresult-difficulty":        "The proof-of-work difficulty as a multiple of the minimum difficulty",
+	"getblockverbosetxresult-chainwork":         "The expected number of hashes needed to produce the chain up to and including the block, as 64 hexadecimal digits",
+	"getblockverbosetxresult-nTx":               "The number of transactions in the block",
 	"getblockverbosetxresult-previousblockhash": "The hash of the previous block",
 	"getblockverbosetxresult-nextblockhash":     "The hash of the next block (only if there is one)",
 
@@ -410,9 +416,12 @@ var helpDescsEnUS = map[string]string{
 	"getblockheaderverboseresult-versionHex":        "The block version in hexadecimal",
 	"getblockheaderverboseresult-merkleroot":        "Root hash of the merkle tree",
 	"getblockheaderverboseresult-time":              "The block time in seconds since 1 Jan 1970 GMT",
+	"getblockheaderverboseresult-mediantime":        "The median time past of the block: the median of the times of the block and the 10 before it",
 	"getblockheaderverboseresult-nonce":             "The block nonce",
 	"getblockheaderverboseresult-bits":              "The bits which represent the block difficulty",
 	"getblockheaderverboseresult-difficulty":        "The proof-of-work difficulty as a multiple of the minimum difficulty",
+	"getblockheaderverboseresult-chainwork":         "The expected number of hashes needed to produce the chain up to and including the block, as 64 hexadecimal digits",
+	"getblockheaderverboseresult-nTx":               "The number of transactions in the block, or 0 when the node doesn't have the block's data, as for a pruned block",
 	"getblockheaderverboseresult-previousblockhash": "The hash of the previous block",
 	"getblockheaderverboseresult-nextblockhash":     "The hash of the next block (only if there is one)",
 
@@ -521,6 +530,19 @@ var helpDescsEnUS = map[string]string{
 	"getcfilterheader-hash":       "The hash of the block",
 	"getcfilterheader--result0":   "The block's gcs filter header",
 
+	// GetChainTipsCmd help.
+	"getchaintips--synopsis": "Returns every tip of the block tree, as in Bitcoin Cash Node: the tip of the main chain, and each block or header off the main chain that nothing builds on, the highest first.",
+
+	// GetChainTipsResult help.
+	"getchaintipsresult-height":    "The height of the tip",
+	"getchaintipsresult-hash":      "The hash of the tip",
+	"getchaintipsresult-branchlen": "The number of blocks from where the tip's branch forks off the main chain to the tip, zero for the main chain",
+	"getchaintipsresult-status": "The status of the branch: 'active' for the tip of the main chain, " +
+		"'valid-fork' for a branch off it whose blocks were all fully validated, " +
+		"'valid-headers' for one whose blocks the node has but has not all fully validated, " +
+		"'headers-only' for one whose valid headers the node has but not every block, " +
+		"'invalid' for one with a block known to be invalid",
+
 	// GetConnectionCountCmd help.
 	"getconnectioncount--synopsis": "Returns the number of active connections to other peers.",
 	"getconnectioncount--result0":  "The number of connections",
@@ -626,6 +648,17 @@ var helpDescsEnUS = map[string]string{
 	"getheaders-blocklocators": "JSON array of hex-encoded hashes of blocks.  Headers are returned starting from the first known hash in this list",
 	"getheaders-hashstop":      "Block hash to stop including block headers for; if not found, all headers to the latest known block are returned.",
 	"getheaders--result0":      "Serialized block headers of all located blocks, limited to some arbitrary maximum number of hashes (currently 2000, which matches the wire protocol headers message, but this is not guaranteed)",
+
+	// GetIndexInfoCmd help.
+	"getindexinfo--synopsis":       "Returns the status of one or all of the indexes the node runs: txindex, addrindex, cfindex, slpindex and bcmrindex, each named as the option that enables or drops it.",
+	"getindexinfo-indexname":       "Only the index of this name, or none if the node doesn't run it; an empty name lists all of them",
+	"getindexinfo--result0--desc":  "The status of each index, keyed by its name",
+	"getindexinfo--result0--key":   "The name of the index",
+	"getindexinfo--result0--value": "The status of the index",
+
+	// GetIndexInfoResult help.
+	"getindexinforesult-synced":            "Whether the index has indexed the best block of the chain, and for the BCMR index whether its walker has also walked behind every publication",
+	"getindexinforesult-best_block_height": "The height of the latest block the index has indexed, or, for an index that starts after a later block, that block's height until the chain reaches it",
 
 	// GetInfoCmd help.
 	"getinfo--synopsis": "Returns a JSON object containing various state info.",
@@ -1018,6 +1051,7 @@ var rpcResultTypes = map[string][]interface{}{
 	"getblockchaininfo":     {(*btcjson.GetBlockChainInfoResult)(nil)},
 	"getcfilter":            {(*string)(nil)},
 	"getcfilterheader":      {(*string)(nil)},
+	"getchaintips":          {(*[]btcjson.GetChainTipsResult)(nil)},
 	"getconnectioncount":    {(*int32)(nil)},
 	"getcurrentnet":         {(*uint32)(nil)},
 	"getdifficulty":         {(*float64)(nil)},
@@ -1028,6 +1062,7 @@ var rpcResultTypes = map[string][]interface{}{
 	"getgenerate":           {(*bool)(nil)},
 	"gethashespersec":       {(*float64)(nil)},
 	"getheaders":            {(*[]string)(nil)},
+	"getindexinfo":          {(*map[string]btcjson.GetIndexInfoResult)(nil)},
 	"getinfo":               {(*btcjson.InfoChainResult)(nil)},
 	"getmempoolinfo":        {(*btcjson.GetMempoolInfoResult)(nil)},
 	"getmininginfo":         {(*btcjson.GetMiningInfoResult)(nil)},
