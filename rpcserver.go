@@ -3976,9 +3976,9 @@ func handleGetRawTransaction(s *rpcServer, cmd interface{}, closeNotifier <-chan
 	// With a block hash, only that block is searched, as in BCHN, so the
 	// transaction index is not needed.
 	if c.BlockHash != nil && *c.BlockHash != "" {
-		blkHash, err := chainhash.NewHashFromStr(*c.BlockHash)
+		blkHash, err := dsProofQueryHash(*c.BlockHash, "parameter 3")
 		if err != nil {
-			return nil, rpcDecodeHexError(*c.BlockHash)
+			return nil, err
 		}
 		if _, err := s.cfg.Chain.HeaderByHash(blkHash); err != nil {
 			return nil, &btcjson.RPCError{
@@ -4215,7 +4215,18 @@ func blockTxRawResult(s *rpcServer, blk *bchutil.Block, txIdx int,
 		}
 	}
 
+	if !inActiveChain {
+		return sideChainTxRawResult{TxRawResult: *rawTxn}, nil
+	}
 	return *rawTxn, nil
+}
+
+// sideChainTxRawResult is the getrawtransaction result for a transaction in a
+// block off the main chain.  It gives confirmations as 0, as Bitcoin Cash
+// Node does, where TxRawResult leaves out a 0.
+type sideChainTxRawResult struct {
+	btcjson.TxRawResult
+	Confirmations uint64 `json:"confirmations"`
 }
 
 // mempoolTxSpentOutputs returns the outputs the inputs of the passed mempool

@@ -132,7 +132,8 @@ func dsProofResult(desc *mempool.DSProofDesc, verbosity int, path, descendants [
 	return result
 }
 
-// dsProofQueryHash parses a proof id or transaction id parameter.
+// dsProofQueryHash parses a hash parameter, such as a proof id or transaction
+// id, with the errors of Bitcoin Cash Node's ParseHashV.
 func dsProofQueryHash(s, name string) (*chainhash.Hash, error) {
 	if len(s) != 2*chainhash.HashSize {
 		return nil, &btcjson.RPCError{

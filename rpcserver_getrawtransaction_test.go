@@ -9,6 +9,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -249,14 +250,16 @@ func TestGetRawTransactionBlockHash(t *testing.T) {
 	getRawTxError(t, s, "unknown block",
 		btcjson.NewGetRawTransactionCmd(txid, nil, &unknown, nil),
 		btcjson.ErrRPCInvalidAddressOrKey, "Block hash not found")
-	notHex := "zz"
-	_, err = handleGetRawTransaction(s,
-		btcjson.NewGetRawTransactionCmd(txid, nil, &notHex, nil), nil)
-	if rpcErr, ok := err.(*btcjson.RPCError); !ok ||
-		rpcErr.Code != btcjson.ErrRPCDecodeHexString {
-
-		t.Errorf("block hash not hex: got %v, want a decode error", err)
-	}
+	short := "zz"
+	getRawTxError(t, s, "block hash too short",
+		btcjson.NewGetRawTransactionCmd(txid, nil, &short, nil),
+		btcjson.ErrRPCInvalidParameter,
+		"parameter 3 must be of length 64 (not 2, for 'zz')")
+	notHex := strings.Repeat("z", 64)
+	getRawTxError(t, s, "block hash not hex",
+		btcjson.NewGetRawTransactionCmd(txid, nil, &notHex, nil),
+		btcjson.ErrRPCInvalidParameter,
+		"parameter 3 must be hexadecimal string (not '"+notHex+"')")
 
 	// An empty block hash is no block hash, so without the transaction
 	// index a confirmed transaction is not found.
@@ -268,7 +271,7 @@ func TestGetRawTransactionBlockHash(t *testing.T) {
 
 	// A block off the main chain is searched too.  It has no spend
 	// journal, so verbosity 2 gives no spent outputs and no fee, and as in
-	// BCHN no confirmations and no times.
+	// BCHN confirmations of 0 and no times.
 	sideSpend := spendCoinbase(blockAtHeight(t, test.chain, 2))
 	prev := block.MsgBlock().Header.PrevBlock
 	side := mineTestBlock(t, test.chain, &prev, sideSpend)
@@ -284,7 +287,18 @@ func TestGetRawTransactionBlockHash(t *testing.T) {
 
 		t.Errorf("side block: unexpected result %s", raw)
 	}
+	if !strings.Contains(raw, `"confirmations":0`) {
+		t.Errorf("side block: no confirmations of 0 in %s", raw)
+	}
 	assertFee(t, "side block", reply, -1)
+	for _, verbosity := range []btcjson.VerboseLevel{1, 2} {
+		_, raw = getRawTx(t, s, sideSpend.TxHash().String(), verbosity,
+			&sideHash)
+		if strings.Count(raw, `"confirmations"`) != 1 {
+			t.Errorf("side block, verbosity %d: confirmations not "+
+				"given once in %s", verbosity, raw)
+		}
+	}
 
 	// A block known only by its header, as fastsync adds them, is not
 	// available.
