@@ -12,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"math/big"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -344,6 +345,20 @@ func (b *BlockChain) PruneMode() bool {
 // IsPruned returns true if the chain was ever run in prune mode or fastsync mode.
 func (b *BlockChain) IsPruned() bool {
 	return b.isPruned
+}
+
+// PruneHeight returns the height of the lowest block whose data and spend
+// journal are both still stored, as the last prune left them, or 0 if the
+// chain was never pruned.
+//
+// This function is safe for concurrent access.
+func (b *BlockChain) PruneHeight() (int32, error) {
+	var height uint32
+	err := b.db.View(func(dbTx database.Tx) error {
+		height = dbFetchPruneHeight(dbTx)
+		return nil
+	})
+	return int32(height), err
 }
 
 // FastSyncDoneChan returns a channel which signals that the fastsync UTXO download
@@ -1781,6 +1796,18 @@ func (b *BlockChain) MedianTimeByHash(hash *chainhash.Hash) (time.Time, error) {
 		return time.Time{}, fmt.Errorf("no block with hash %s exists", hash)
 	}
 	return node.CalcPastMedianTime(), nil
+}
+
+// ChainWorkByHash returns the total work of the chain up to and including the
+// block with the provided hash if it is in the block index.
+//
+// This function is safe for concurrent access.
+func (b *BlockChain) ChainWorkByHash(hash *chainhash.Hash) (*big.Int, error) {
+	node := b.index.LookupNode(hash)
+	if node == nil {
+		return nil, fmt.Errorf("no block with hash %s exists", hash)
+	}
+	return new(big.Int).Set(node.workSum), nil
 }
 
 // HeightRange returns a range of block hashes for the given start and end
