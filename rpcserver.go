@@ -3499,9 +3499,16 @@ func handleGetIndexInfo(s *rpcServer, cmd interface{}, closeNotifier <-chan stru
 	// starts after a later block isn't until the chain reaches that block.
 	// The BCMR index is synced once its walker has also walked behind every
 	// publication.  As in Bitcoin Cash Node, an empty name is no filter.
-	best := s.cfg.Chain.BestSnapshot()
+	// The best block is read in the same transaction as the index tips,
+	// since the chain stores them together and updates its snapshot only
+	// after, so a block connected meanwhile doesn't make an index look
+	// ahead of the chain.
 	result := make(map[string]btcjson.GetIndexInfoResult)
 	err := s.cfg.DB.View(func(dbTx database.Tx) error {
+		bestHash, err := blockchain.DBFetchBestHash(dbTx)
+		if err != nil {
+			return err
+		}
 		for _, index := range indexes {
 			if c.IndexName != nil && *c.IndexName != "" &&
 				*c.IndexName != index.name {
@@ -3512,7 +3519,7 @@ func handleGetIndexInfo(s *rpcServer, cmd interface{}, closeNotifier <-chan stru
 			if err != nil {
 				return err
 			}
-			synced := hash.IsEqual(&best.Hash)
+			synced := hash.IsEqual(bestHash)
 			if bcmrIndex, ok := index.indexer.(*indexers.BcmrIndex); ok && synced {
 				pending, err := bcmrIndex.WalkPending(dbTx)
 				if err != nil {
