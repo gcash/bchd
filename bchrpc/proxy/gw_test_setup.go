@@ -38,7 +38,7 @@ func newHTTPClient(apiURL string, logRequestBody bool) (*HTTPClient, error) {
 	client := &HTTPClient{
 		Client: &http.Client{
 			Jar:     cookies,
-			Timeout: 10 * time.Second,
+			Timeout: 60 * time.Second,
 		},
 		LogRequestBody: logRequestBody,
 		apiURL:         apiURL,
