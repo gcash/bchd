@@ -869,3 +869,101 @@ func TestUpgrade2027TimeStored(t *testing.T) {
 		t.Fatal("opened with a time other than the stored one")
 	}
 }
+
+// TestUpgrade2027ActivationNodeSibling ensures a side branch that forks one
+// block before activation and activates at the same height (or later) does not
+// reuse the cached activation block of the main chain (BCHN 5f7143c5f).
+func TestUpgrade2027ActivationNodeSibling(t *testing.T) {
+	const activationTime = uint64(1700000000)
+	params := chaincfg.RegressionNetParams
+	params.Upgrade2027ActivationTime = activationTime
+	b := newFakeChain(&params)
+
+	// Build a common prefix of 11 blocks (heights 0..10) with 6 below
+	// activationTime (0..5) and 5 at/above (6..10), so height 10 has MTP
+	// below activationTime and height 11 with ts >= activationTime activates.
+	cur := newBlockNode(&params.GenesisBlock.Header, nil, activationTime)
+	cur.timestamp = int64(activationTime) - 1000
+	for i := 1; i <= 10; i++ {
+		ts := int64(activationTime) - 1000 + int64(i)
+		if i >= 6 {
+			ts = int64(activationTime) + int64(i)
+		}
+		h := wire.BlockHeader{
+			Version:   4,
+			PrevBlock: cur.hash,
+			Timestamp: time.Unix(ts, 0),
+			Bits:      params.PowLimitBits,
+			Nonce:     uint32(i),
+		}
+		cur = newBlockNode(&h, cur, activationTime)
+	}
+	if isUpgrade2027Active(cur) {
+		t.Fatalf("prefix height %d already active (MTP %d)", cur.height,
+			cur.pastMedianTime())
+	}
+
+	// Branch A activates at height 11 (its sibling on Branch B activates at
+	// height 11 with a different hash, and Branch C activates later at 12).
+	actA := newBlockNode(&wire.BlockHeader{
+		Version:   4,
+		PrevBlock: cur.hash,
+		Timestamp: time.Unix(int64(activationTime)+100, 0),
+		Bits:      params.PowLimitBits,
+		Nonce:     1,
+	}, cur, activationTime)
+	childA := newBlockNode(&wire.BlockHeader{
+		Version:   4,
+		PrevBlock: actA.hash,
+		Timestamp: time.Unix(int64(activationTime)+160, 0),
+		Bits:      params.PowLimitBits,
+		Nonce:     2,
+	}, actA, activationTime)
+
+	actB := newBlockNode(&wire.BlockHeader{
+		Version:   4,
+		PrevBlock: cur.hash,
+		Timestamp: time.Unix(int64(activationTime)+200, 0),
+		Bits:      params.PowLimitBits,
+		Nonce:     3,
+	}, cur, activationTime)
+	childB := newBlockNode(&wire.BlockHeader{
+		Version:   4,
+		PrevBlock: actB.hash,
+		Timestamp: time.Unix(int64(activationTime)+260, 0),
+		Bits:      params.PowLimitBits,
+		Nonce:     4,
+	}, actB, activationTime)
+
+	preC := newBlockNode(&wire.BlockHeader{
+		Version:   4,
+		PrevBlock: cur.hash,
+		Timestamp: time.Unix(int64(activationTime)-1, 0),
+		Bits:      params.PowLimitBits,
+		Nonce:     5,
+	}, cur, activationTime)
+	actC := newBlockNode(&wire.BlockHeader{
+		Version:   4,
+		PrevBlock: preC.hash,
+		Timestamp: time.Unix(int64(activationTime)+300, 0),
+		Bits:      params.PowLimitBits,
+		Nonce:     6,
+	}, preC, activationTime)
+
+	// Populate cache with Branch A, then query siblings B and C.
+	if got := b.upgrade2027ActivationNode(childA); got != actA {
+		t.Fatalf("branch A: got %v, want %v", got, actA)
+	}
+	if got := b.upgrade2027ActivationNode(actB); got != actB {
+		t.Fatalf("sibling actB: got %v, want %v", got, actB)
+	}
+	if got := b.upgrade2027ActivationNode(childB); got != actB {
+		t.Fatalf("sibling childB: got %v, want %v", got, actB)
+	}
+	if got := b.upgrade2027ActivationNode(preC); got != nil {
+		t.Fatalf("pre-activation preC: got %v, want nil", got)
+	}
+	if got := b.upgrade2027ActivationNode(actC); got != actC {
+		t.Fatalf("delayed actC: got %v, want %v", got, actC)
+	}
+}

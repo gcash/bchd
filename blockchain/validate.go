@@ -846,16 +846,6 @@ func (b *BlockChain) checkBlockHeaderContext(header *wire.BlockHeader, prevNode 
 		return ruleError(ErrForkTooOld, str)
 	}
 
-	// Ensure the block time is not too far in the future for its parent.
-	// It is checked after the work and the chain it builds on, so a
-	// header refused only for its time is otherwise valid.
-	maxTimestamp := maxBlockTime(prevNode, b.timeSource.AdjustedTime())
-	if header.Timestamp.After(maxTimestamp) {
-		str := fmt.Sprintf("block timestamp of %v is after the latest "+
-			"accepted timestamp %v", header.Timestamp, maxTimestamp)
-		return ruleError(ErrTimeTooNew, str)
-	}
-
 	// Reject outdated block versions once a majority of the network
 	// has upgraded.  These were originally voted on by BIP0034,
 	// BIP0065, and BIP0066.
@@ -867,6 +857,17 @@ func (b *BlockChain) checkBlockHeaderContext(header *wire.BlockHeader, prevNode 
 		str := "new blocks with version %d are no longer valid"
 		str = fmt.Sprintf(str, header.Version)
 		return ruleError(ErrBlockVersionTooOld, str)
+	}
+
+	// Ensure the block time is not too far in the future for its parent.
+	// Checked last, as in Bitcoin Cash Node, so a header refused only as
+	// too new is otherwise valid and does not exempt an invalid version
+	// from being penalized.
+	maxTimestamp := maxBlockTime(prevNode, b.timeSource.AdjustedTime())
+	if header.Timestamp.After(maxTimestamp) {
+		str := fmt.Sprintf("block timestamp of %v is after the latest "+
+			"accepted timestamp %v", header.Timestamp, maxTimestamp)
+		return ruleError(ErrTimeTooNew, str)
 	}
 
 	return nil

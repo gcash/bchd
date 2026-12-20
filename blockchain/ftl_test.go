@@ -106,8 +106,8 @@ func TestFTLVectors(t *testing.T) {
 
 // TestFTLHeaderContext ensures a header is refused as too new against the
 // node's clock, at 12 minutes once 1-minute blocks apply to it and at 2 hours
-// before, and that the check is made before that of the block version, as in
-// Bitcoin Cash Node.
+// before, and that the check is made last, after the block version check, as
+// in Bitcoin Cash Node.
 func TestFTLHeaderContext(t *testing.T) {
 	params := chaincfg.RegressionNetParams
 	params.Checkpoints = nil
@@ -145,16 +145,12 @@ func TestFTLHeaderContext(t *testing.T) {
 			t.Errorf("%s: got %v, want ErrTimeTooNew", test.name, err)
 		}
 
-		// An old block version is refused after the time.
-		want := ErrBlockVersionTooOld
-		if test.reject {
-			want = ErrTimeTooNew
-		}
+		// An old block version is always refused before the future-time check.
 		header.Version = 1
 		err = b.checkBlockHeaderContext(header, parent, BFFastAdd)
-		if !errors.As(err, &rerr) || rerr.ErrorCode != want {
+		if !errors.As(err, &rerr) || rerr.ErrorCode != ErrBlockVersionTooOld {
 			t.Errorf("%s: version 1 gave %v, want %v", test.name, err,
-				want)
+				ErrBlockVersionTooOld)
 		}
 	}
 }
