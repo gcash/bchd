@@ -25,6 +25,7 @@ type GetBlockHeaderVerboseResult struct {
 	NTx           uint64  `json:"nTx"`
 	PreviousHash  string  `json:"previousblockhash,omitempty"`
 	NextHash      string  `json:"nextblockhash,omitempty"`
+	SHVRoot       string  `json:"shvroot,omitempty"`
 }
 
 // GetBlockVerboseResult models the data from the getblock command when the
@@ -53,6 +54,7 @@ type GetBlockVerboseResult struct {
 	NTx           uint64        `json:"nTx"`
 	PreviousHash  string        `json:"previousblockhash"`
 	NextHash      string        `json:"nextblockhash,omitempty"`
+	SHVRoot       string        `json:"shvroot,omitempty"`
 }
 
 // GetBlockVerboseTxResult models the data from the getblock command when the
@@ -81,6 +83,7 @@ type GetBlockVerboseTxResult struct {
 	NTx           uint64        `json:"nTx"`
 	PreviousHash  string        `json:"previousblockhash"`
 	NextHash      string        `json:"nextblockhash,omitempty"`
+	SHVRoot       string        `json:"shvroot,omitempty"`
 }
 
 // GetBlockStatsResult models the data from the getblockstats command when no
@@ -464,6 +467,19 @@ type TokenDataResult struct {
 	Category string     `json:"category"`
 	Amount   string     `json:"amount"`
 	NFT      *NFTResult `json:"nft,omitempty"`
+}
+
+// GetSHVResult models the data from the getshv command: the header of the
+// block, hex-encoded, its height, the siblings on the path from its hash up to
+// the target, the target (root or peak), and the hash of the block at the
+// commitment height.  The hashes are in the order RPCs show block hashes.
+type GetSHVResult struct {
+	Branch         []string `json:"branch"`
+	Header         string   `json:"header"`
+	BlockHeight    uint64   `json:"blockheight"`
+	Root           string   `json:"root,omitempty"`
+	Peak           string   `json:"peak,omitempty"`
+	CommitmentHash string   `json:"commitmenthash"`
 }
 
 // BcmrPublicationOutputResult models a link's BCMR publication output in the

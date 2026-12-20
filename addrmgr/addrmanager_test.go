@@ -515,3 +515,23 @@ func TestNetAddressKey(t *testing.T) {
 	}
 
 }
+
+func TestSetLocalServices(t *testing.T) {
+	amgr := addrmgr.New(t.TempDir(), nil)
+	na := wire.NewNetAddressV2IPPort(net.ParseIP("204.124.8.100"), 8333,
+		wire.SFNodeNetwork|wire.SFNodeSHV)
+	if err := amgr.AddLocalAddress(na, addrmgr.InterfacePrio); err != nil {
+		t.Fatal(err)
+	}
+
+	want := wire.SFNodeNetwork
+	amgr.SetLocalServices(want)
+	if na.Services != wire.SFNodeNetwork|wire.SFNodeSHV {
+		t.Errorf("SetLocalServices mutated caller's NetAddressV2: %v",
+			na.Services)
+	}
+	addrs := amgr.LocalAddresses()
+	if len(addrs) != 1 || addrs[0].NA.Services != want {
+		t.Fatalf("got local addresses %+v, want services %v", addrs, want)
+	}
+}

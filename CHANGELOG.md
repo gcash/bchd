@@ -15,6 +15,7 @@ This release keeps the websocket notifications from missing a transaction that s
 
 ### New options
 
+- `--noshv` disables Simplified Header Verification (CHIP-2026-02), which is enabled by default.
 - `--bcmrindex` keeps an index of the authchain of every token category, as CHIP-BCMR defines it: the transactions from the category's authbase, whose ID is the category ID, to its authhead, each with its BCMR metadata registry publication, and whether the identity was burned. It keeps every authchain that holds a publication too, from where it begins, since the publishing transaction or any behind it can be the authbase that a registry names in its `registryIdentity`: a transaction with a publication that is no link starts one, and a walker adds every transaction behind each publication in the background, unless more than 100,000 that the index doesn't otherwise track are behind it, when it adds none of them. Tracking an identity says nothing of whether its registry should be trusted. Authchains that share transactions, after a merge or when one genesis creates several categories, share them in the index. It reads every block from the last checkpoint before CashTokens activated once, and the spend journal only of the blocks that spend the identity output of an authbase or of a transaction behind a publication, so it can't be used with `--prune` or `--fastsync`. It keeps what it needs to undo the latest 1,000 blocks, so it can't be used with a `--maxreorgdepth` above 1,000; a deeper reorganization, while finalization is off or before it finalized a block, fails and asks for a rebuild. `--dropbcmrindex` deletes it.
 
 ### Consensus & Network
@@ -23,9 +24,11 @@ This release keeps the websocket notifications from missing a transaction that s
 - A peer connected to with `--connect` or `--addnode` isn't banned on any path, as was meant. Only an invalid block, header or transaction spared it, and any other offense could lock a `--connect` node out of its only peer for a day. A score raised by a lasting offense also counts the decaying part as it has decayed, where a request an hour ago still counted in full.
 - A banned host isn't dialed, as an outbound peer that was banned was dialed again right away, only to be disconnected after its handshake. As in Bitcoin Cash Node, a ban doesn't apply to persistent and whitelisted peers, and a whitelisted peer was refused after its handshake.
 - A peer's `getcfmempool` adds 10 to its ban score and its `mempool` 20, rather than 33 each, so that a wallet can ask for the mempool three times in a row, with the filter first, as mobile wallets ask each time they start or wake. A wallet that asked twice within about a minute was banned for a day.
+- Serve Simplified Header Verification (CHIP-2026-02) header proofs over P2P, so BIP37 and Neutrino wallets can check headers against a small accumulator instead of storing them: the `NODE_SHV` service bit (bit 9, `SFNodeSHV`, which replaces the unused `SFNodeXThinner`, kept as a deprecated alias) and the `getshv` and `shv` messages. See [docs/shv.md](docs/shv.md).
 
 ### RPC & gRPC
 
+- `getshv` returns the Simplified Header Verification proof (CHIP-2026-02) that a main-chain block is in the commitment at a height, and verbose `getblock` and `getblockheader` include `shvroot`. See [docs/shv.md](docs/shv.md).
 - `setban`, `listbanned` and `clearbanned` take the arguments of the same commands in Bitcoin Cash Node and answer in the same form. `setban` bans an IP address or a subnet, or lifts a single ban, `listbanned` shows the bans in force, those of ban scores too, and `clearbanned` lifts all of them, or only the manual or the automatic ones. Manual bans are kept in `banlist.json` in the data directory, so they outlive a restart.
 - `getchaintips` answers as in Bitcoin Cash Node, where it answered that it isn't implemented. It lists the tip of the main chain, and each block or kept header off the main chain that nothing builds on, the highest first, with its height, its hash, the number of blocks from where its branch forks off the main chain, and the branch's status: `active` for the main chain, `valid-fork` for a branch whose blocks were all fully validated, as when it was the main chain once, `valid-headers` for one whose blocks bchd has but never fully validated, `headers-only` for one whose blocks it doesn't all have, and `invalid` for one with a block known to be invalid. Bitcoin Cash Node's `parked` never applies, as bchd doesn't park blocks.
 - `getindexinfo` takes the arguments of the same command in Bitcoin Cash Node and answers in the same form: for each index the node runs, or only the one named, whether it is synced and the height of the latest block it has indexed. The indexes are named as the options that enable or drop them, `txindex`, `addrindex`, `cfindex`, `slpindex` and `bcmrindex`. An index is synced when it has indexed the best block, and the BCMR index once its walker has also walked behind every publication.
@@ -60,6 +63,10 @@ This release keeps the websocket notifications from missing a transaction that s
 - `--bcmrindex` is refused on a data directory that was pruned or fast synced before, not only with `--prune` or `--fastsync` set.
 - The transaction and SLP indexes store the version of their records, as the address and filter indexes do, so that a later bchd can migrate them, and so that bchd refuses an index that a later version built rather than misread it. An index built before is marked version 1, which its records are.
 - `rpctest` harnesses listen on ports below 32768, where Linux starts the ephemeral ports of outgoing connections. Their RPC ports reached 60000, so a connection that a test made could hold the RPC port of a harness, which then failed to start with "address already in use", as neutrino's sync test did on CI.
+
+### Upgrade notes
+
+- **SHV index.** Simplified Header Verification is enabled by default. At startup, bchd builds an in-memory MMR over the main chain's block hashes from the block index, using about 30 MB of memory on mainnet. Pass `--noshv` to turn it off.
 
 ## 0.22.4 (2026-10-27)
 
