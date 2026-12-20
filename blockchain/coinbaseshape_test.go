@@ -120,8 +120,8 @@ func TestCoinbaseShapeVectors(t *testing.T) {
 		t.Fatalf("constants %v", c)
 	}
 
-	if len(vectors.Vectors) != 61 || len(vectors.TxidVectors) != 6 {
-		t.Fatalf("%d shape vectors and %d txid vectors, want 61 and 6",
+	if len(vectors.Vectors) != 62 || len(vectors.TxidVectors) != 6 {
+		t.Fatalf("%d shape vectors and %d txid vectors, want 62 and 6",
 			len(vectors.Vectors), len(vectors.TxidVectors))
 	}
 	for _, v := range vectors.Vectors {
@@ -132,6 +132,8 @@ func TestCoinbaseShapeVectors(t *testing.T) {
 		if lastExempt == coinbaseShapeMainnetHeight-1 {
 			params = &chaincfg.MainNetParams
 			active = true
+		} else if lastExempt > coinbaseShapeMainnetHeight-1 {
+			params = &chaincfg.MainNetParams
 		}
 		cb := shapeTestCoinbase(int32(num(v.Coinbase.Version)),
 			uint32(num(v.Coinbase.LockTime)),
