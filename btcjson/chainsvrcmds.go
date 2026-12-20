@@ -361,14 +361,20 @@ func (v *VerbosityLevel) UnmarshalJSON(dat []byte) error {
 type VerboseLevel int
 
 // UnmarshalJSON allows the VerbosityLevel to unmarshal either bool or int.
+// Any integer is accepted, as in BCHN, so that each command can refuse the
+// levels it does not take with its own error.
 func (v *VerboseLevel) UnmarshalJSON(dat []byte) error {
 	switch string(dat) {
-	case "0", "false":
+	case "false":
 		*v = 0
-	case "1", "true":
+	case "true":
 		*v = 1
 	default:
-		return errors.New("invalid VerboseLevel value")
+		level, err := strconv.ParseInt(string(dat), 10, 32)
+		if err != nil {
+			return errors.New("invalid VerboseLevel value")
+		}
+		*v = VerboseLevel(level)
 	}
 	return nil
 }
@@ -434,6 +440,61 @@ func NewGetBlockHeaderCmd(hash string, verbose *bool) *GetBlockHeaderCmd {
 	return &GetBlockHeaderCmd{
 		Hash:    hash,
 		Verbose: verbose,
+	}
+}
+
+// HashOrHeight is a block hash, which is a JSON string, or a block height,
+// which is a JSON number, as the getblockstats command takes.  Value holds a
+// string or an int.
+type HashOrHeight struct {
+	Value interface{}
+}
+
+// MarshalJSON marshals the hash or height as a JSON string or number.
+func (h HashOrHeight) MarshalJSON() ([]byte, error) {
+	return json.Marshal(h.Value)
+}
+
+// UnmarshalJSON unmarshals a JSON string as a hash and a JSON number, which
+// must be an integer, as a height.
+func (h *HashOrHeight) UnmarshalJSON(data []byte) error {
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.UseNumber()
+	var value interface{}
+	if err := dec.Decode(&value); err != nil {
+		return err
+	}
+	switch value := value.(type) {
+	case string:
+		h.Value = value
+	case json.Number:
+		height, err := strconv.ParseInt(value.String(), 10, 32)
+		if err != nil {
+			return fmt.Errorf("invalid block height %s", value)
+		}
+		h.Value = int(height)
+	default:
+		return errors.New("expected a block hash or height")
+	}
+	return nil
+}
+
+// GetBlockStatsCmd defines the getblockstats JSON-RPC command.
+type GetBlockStatsCmd struct {
+	HashOrHeight HashOrHeight `jsonrpcusage:"hash_or_height"`
+	Stats        *[]string
+}
+
+// NewGetBlockStatsCmd returns a new instance which can be used to issue a
+// getblockstats JSON-RPC command.  The hash or height holds a block hash as a
+// string or a block height as an int.
+//
+// The parameters which are pointers indicate they are optional.  Passing nil
+// for optional parameters will use the default value.
+func NewGetBlockStatsCmd(hashOrHeight HashOrHeight, stats *[]string) *GetBlockStatsCmd {
+	return &GetBlockStatsCmd{
+		HashOrHeight: hashOrHeight,
+		Stats:        stats,
 	}
 }
 
@@ -742,6 +803,22 @@ func NewGetHashesPerSecCmd() *GetHashesPerSecCmd {
 	return &GetHashesPerSecCmd{}
 }
 
+// GetIndexInfoCmd defines the getindexinfo JSON-RPC command.
+type GetIndexInfoCmd struct {
+	IndexName *string
+}
+
+// NewGetIndexInfoCmd returns a new instance which can be used to issue a
+// getindexinfo JSON-RPC command.
+//
+// The parameters which are pointers indicate they are optional.  Passing nil
+// for optional parameters will use the default value.
+func NewGetIndexInfoCmd(indexName *string) *GetIndexInfoCmd {
+	return &GetIndexInfoCmd{
+		IndexName: indexName,
+	}
+}
+
 // GetInfoCmd defines the getinfo JSON-RPC command.
 type GetInfoCmd struct{}
 
@@ -845,11 +922,16 @@ func NewGetRawMempoolCmd(verbose *bool) *GetRawMempoolCmd {
 
 // GetRawTransactionCmd defines the getrawtransaction JSON-RPC command.
 //
-// NOTE: This field is an int versus a bool to remain compatible with Bitcoin
-// Core even though it really should be a bool.
+// Verbose is the verbosity level of BCHN: 0 or false for the serialized
+// transaction, 1 or true for a JSON object, and 2 for the JSON object with the
+// outputs its inputs spend and its fee.  BlockHash, when not empty, is the only
+// block the transaction is looked for in.  Patterns asks for BCHN's byte code
+// patterns, which are not supported, so only false is accepted.
 type GetRawTransactionCmd struct {
-	Txid    string
-	Verbose *VerboseLevel `jsonrpcdefault:"0"`
+	Txid      string
+	Verbose   *VerboseLevel `jsonrpcdefault:"0"`
+	BlockHash *string
+	Patterns  *bool
 }
 
 // NewGetRawTransactionCmd returns a new instance which can be used to issue a
@@ -857,10 +939,12 @@ type GetRawTransactionCmd struct {
 //
 // The parameters which are pointers indicate they are optional.  Passing nil
 // for optional parameters will use the default value.
-func NewGetRawTransactionCmd(txHash string, verbose *VerboseLevel) *GetRawTransactionCmd {
+func NewGetRawTransactionCmd(txHash string, verbose *VerboseLevel, blockHash *string, patterns *bool) *GetRawTransactionCmd {
 	return &GetRawTransactionCmd{
-		Txid:    txHash,
-		Verbose: verbose,
+		Txid:      txHash,
+		Verbose:   verbose,
+		BlockHash: blockHash,
+		Patterns:  patterns,
 	}
 }
 
@@ -1197,6 +1281,7 @@ func init() {
 	MustRegisterCmd("getblockcount", (*GetBlockCountCmd)(nil), flags)
 	MustRegisterCmd("getblockhash", (*GetBlockHashCmd)(nil), flags)
 	MustRegisterCmd("getblockheader", (*GetBlockHeaderCmd)(nil), flags)
+	MustRegisterCmd("getblockstats", (*GetBlockStatsCmd)(nil), flags)
 	MustRegisterCmd("getblocktemplate", (*GetBlockTemplateCmd)(nil), flags)
 	MustRegisterCmd("getcfilter", (*GetCFilterCmd)(nil), flags)
 	MustRegisterCmd("getcfilterheader", (*GetCFilterHeaderCmd)(nil), flags)
@@ -1209,6 +1294,7 @@ func init() {
 	MustRegisterCmd("getfinalizedblockhash", (*GetFinalizedBlockHashCmd)(nil), flags)
 	MustRegisterCmd("getgenerate", (*GetGenerateCmd)(nil), flags)
 	MustRegisterCmd("gethashespersec", (*GetHashesPerSecCmd)(nil), flags)
+	MustRegisterCmd("getindexinfo", (*GetIndexInfoCmd)(nil), flags)
 	MustRegisterCmd("getinfo", (*GetInfoCmd)(nil), flags)
 	MustRegisterCmd("getmempoolentry", (*GetMempoolEntryCmd)(nil), flags)
 	MustRegisterCmd("getmempoolinfo", (*GetMempoolInfoCmd)(nil), flags)

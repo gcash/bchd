@@ -8,9 +8,11 @@ import (
 	"bytes"
 	"errors"
 	"math/big"
+	"path/filepath"
 	"reflect"
 	"testing"
 
+	"github.com/gcash/bchd/chaincfg"
 	"github.com/gcash/bchd/chaincfg/chainhash"
 	"github.com/gcash/bchd/database"
 	"github.com/gcash/bchd/wire"
@@ -913,5 +915,28 @@ func TestUtxoConsistencyDeserializeErrors(t *testing.T) {
 				continue
 			}
 		}
+	}
+}
+
+// TestPruneHeight ensures PruneHeight gives 0 until a prune stores a height,
+// and then that height.
+func TestPruneHeight(t *testing.T) {
+	params := chaincfg.RegressionNetParams
+	chain, db, err := openTestChain(t, filepath.Join(t.TempDir(), "db"), &params)
+	if err != nil {
+		t.Fatalf("failed to open chain: %v", err)
+	}
+	defer db.Close()
+	if height, err := chain.PruneHeight(); err != nil || height != 0 {
+		t.Fatalf("prune height %d (%v) before a prune, want 0", height, err)
+	}
+	err = db.Update(func(dbTx database.Tx) error {
+		return dbPutPruneHeight(dbTx, 1000)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if height, err := chain.PruneHeight(); err != nil || height != 1000 {
+		t.Fatalf("prune height %d (%v), want 1000", height, err)
 	}
 }

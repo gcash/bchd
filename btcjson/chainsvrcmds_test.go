@@ -486,6 +486,37 @@ func TestChainSvrCmds(t *testing.T) {
 			},
 		},
 		{
+			name: "getblockstats height",
+			newCmd: func() (interface{}, error) {
+				return btcjson.NewCmd("getblockstats", "1000")
+			},
+			staticCmd: func() interface{} {
+				return btcjson.NewGetBlockStatsCmd(
+					btcjson.HashOrHeight{Value: 1000}, nil)
+			},
+			marshalled: `{"jsonrpc":"1.0","method":"getblockstats","params":[1000],"id":1}`,
+			unmarshalled: &btcjson.GetBlockStatsCmd{
+				HashOrHeight: btcjson.HashOrHeight{Value: 1000},
+			},
+		},
+		{
+			name: "getblockstats hash and stats",
+			newCmd: func() (interface{}, error) {
+				return btcjson.NewCmd("getblockstats", `"123"`,
+					`["minfeerate","avgfeerate"]`)
+			},
+			staticCmd: func() interface{} {
+				return btcjson.NewGetBlockStatsCmd(
+					btcjson.HashOrHeight{Value: "123"},
+					&[]string{"minfeerate", "avgfeerate"})
+			},
+			marshalled: `{"jsonrpc":"1.0","method":"getblockstats","params":["123",["minfeerate","avgfeerate"]],"id":1}`,
+			unmarshalled: &btcjson.GetBlockStatsCmd{
+				HashOrHeight: btcjson.HashOrHeight{Value: "123"},
+				Stats:        &[]string{"minfeerate", "avgfeerate"},
+			},
+		},
+		{
 			name: "getblocktemplate",
 			newCmd: func() (interface{}, error) {
 				return btcjson.NewCmd("getblocktemplate")
@@ -726,6 +757,30 @@ func TestChainSvrCmds(t *testing.T) {
 			unmarshalled: &btcjson.GetHashesPerSecCmd{},
 		},
 		{
+			name: "getindexinfo",
+			newCmd: func() (interface{}, error) {
+				return btcjson.NewCmd("getindexinfo")
+			},
+			staticCmd: func() interface{} {
+				return btcjson.NewGetIndexInfoCmd(nil)
+			},
+			marshalled:   `{"jsonrpc":"1.0","method":"getindexinfo","params":[],"id":1}`,
+			unmarshalled: &btcjson.GetIndexInfoCmd{},
+		},
+		{
+			name: "getindexinfo optional",
+			newCmd: func() (interface{}, error) {
+				return btcjson.NewCmd("getindexinfo", "txindex")
+			},
+			staticCmd: func() interface{} {
+				return btcjson.NewGetIndexInfoCmd(btcjson.String("txindex"))
+			},
+			marshalled: `{"jsonrpc":"1.0","method":"getindexinfo","params":["txindex"],"id":1}`,
+			unmarshalled: &btcjson.GetIndexInfoCmd{
+				IndexName: btcjson.String("txindex"),
+			},
+		},
+		{
 			name: "getinfo",
 			newCmd: func() (interface{}, error) {
 				return btcjson.NewCmd("getinfo")
@@ -878,7 +933,7 @@ func TestChainSvrCmds(t *testing.T) {
 				return btcjson.NewCmd("getrawtransaction", "123")
 			},
 			staticCmd: func() interface{} {
-				return btcjson.NewGetRawTransactionCmd("123", nil)
+				return btcjson.NewGetRawTransactionCmd("123", nil, nil, nil)
 			},
 			marshalled: `{"jsonrpc":"1.0","method":"getrawtransaction","params":["123"],"id":1}`,
 			unmarshalled: &btcjson.GetRawTransactionCmd{
@@ -892,7 +947,7 @@ func TestChainSvrCmds(t *testing.T) {
 				return btcjson.NewCmd("getrawtransaction", "123", 1)
 			},
 			staticCmd: func() interface{} {
-				return btcjson.NewGetRawTransactionCmd("123", btcjson.Verboselevel(1))
+				return btcjson.NewGetRawTransactionCmd("123", btcjson.Verboselevel(1), nil, nil)
 			},
 			marshalled: `{"jsonrpc":"1.0","method":"getrawtransaction","params":["123",1],"id":1}`,
 			unmarshalled: &btcjson.GetRawTransactionCmd{
@@ -906,12 +961,59 @@ func TestChainSvrCmds(t *testing.T) {
 				return btcjson.NewCmd("getrawtransaction", "123", true)
 			},
 			staticCmd: func() interface{} {
-				return btcjson.NewGetRawTransactionCmd("123", btcjson.Verboselevel(1))
+				return btcjson.NewGetRawTransactionCmd("123", btcjson.Verboselevel(1), nil, nil)
 			},
 			marshalled: `{"jsonrpc":"1.0","method":"getrawtransaction","params":["123",1],"id":1}`,
 			unmarshalled: &btcjson.GetRawTransactionCmd{
 				Txid:    "123",
 				Verbose: btcjson.Verboselevel(1),
+			},
+		},
+		{
+			name: "getrawtransaction verbosity 2",
+			newCmd: func() (interface{}, error) {
+				return btcjson.NewCmd("getrawtransaction", "123", 2)
+			},
+			staticCmd: func() interface{} {
+				return btcjson.NewGetRawTransactionCmd("123", btcjson.Verboselevel(2), nil, nil)
+			},
+			marshalled: `{"jsonrpc":"1.0","method":"getrawtransaction","params":["123",2],"id":1}`,
+			unmarshalled: &btcjson.GetRawTransactionCmd{
+				Txid:    "123",
+				Verbose: btcjson.Verboselevel(2),
+			},
+		},
+		{
+			name: "getrawtransaction blockhash",
+			newCmd: func() (interface{}, error) {
+				return btcjson.NewCmd("getrawtransaction", "123", 2, "456")
+			},
+			staticCmd: func() interface{} {
+				return btcjson.NewGetRawTransactionCmd("123", btcjson.Verboselevel(2),
+					btcjson.String("456"), nil)
+			},
+			marshalled: `{"jsonrpc":"1.0","method":"getrawtransaction","params":["123",2,"456"],"id":1}`,
+			unmarshalled: &btcjson.GetRawTransactionCmd{
+				Txid:      "123",
+				Verbose:   btcjson.Verboselevel(2),
+				BlockHash: btcjson.String("456"),
+			},
+		},
+		{
+			name: "getrawtransaction empty blockhash and patterns",
+			newCmd: func() (interface{}, error) {
+				return btcjson.NewCmd("getrawtransaction", "123", false, "", false)
+			},
+			staticCmd: func() interface{} {
+				return btcjson.NewGetRawTransactionCmd("123", btcjson.Verboselevel(0),
+					btcjson.String(""), btcjson.Bool(false))
+			},
+			marshalled: `{"jsonrpc":"1.0","method":"getrawtransaction","params":["123",0,"",false],"id":1}`,
+			unmarshalled: &btcjson.GetRawTransactionCmd{
+				Txid:      "123",
+				Verbose:   btcjson.Verboselevel(0),
+				BlockHash: btcjson.String(""),
+				Patterns:  btcjson.Bool(false),
 			},
 		},
 		{
@@ -1634,6 +1736,60 @@ func TestVerbosityLevelUnmarshal(t *testing.T) {
 		if (err != nil) != (test.want < 0) ||
 			(err == nil && level != test.want) {
 
+			t.Errorf("%s: unexpected result - got level %d, "+
+				"error %v", test.marshalled, level, err)
+		}
+	}
+}
+
+// TestHashOrHeightUnmarshal ensures a getblockstats hash or height takes a
+// string as a hash and an integer as a height, kept negative for the command
+// to refuse as Bitcoin Cash Node does, and rejects anything else.
+func TestHashOrHeightUnmarshal(t *testing.T) {
+	t.Parallel()
+
+	// A nil value means the value must be rejected.
+	tests := []struct {
+		marshalled string
+		want       interface{}
+	}{
+		{"0", 0}, {"1000", 1000}, {"-1", -1}, {`"1000"`, "1000"},
+		{`"00ff"`, "00ff"}, {"2147483647", 2147483647},
+		{"2147483648", nil}, {"2.5", nil}, {"1e3", nil}, {"true", nil},
+		{"null", nil}, {"[1]", nil}, {`{"height":1}`, nil},
+	}
+	for _, test := range tests {
+		var hashOrHeight btcjson.HashOrHeight
+		err := json.Unmarshal([]byte(test.marshalled), &hashOrHeight)
+		if (err != nil) != (test.want == nil) ||
+			(err == nil && hashOrHeight.Value != test.want) {
+
+			t.Errorf("%s: unexpected result - got %#v, error %v",
+				test.marshalled, hashOrHeight.Value, err)
+		}
+	}
+}
+
+// TestVerboseLevelUnmarshal ensures the verbose level of getrawtransaction and
+// searchrawtransactions accepts a boolean or any 32-bit integer, which the
+// commands check themselves, and nothing else.
+func TestVerboseLevelUnmarshal(t *testing.T) {
+	t.Parallel()
+
+	tests := []struct {
+		marshalled string
+		want       btcjson.VerboseLevel
+		ok         bool
+	}{
+		{"false", 0, true}, {"true", 1, true}, {"0", 0, true},
+		{"1", 1, true}, {"2", 2, true}, {"3", 3, true}, {"-1", -1, true},
+		{"2.5", 0, false}, {`"1"`, 0, false}, {"4294967296", 0, false},
+		{"[]", 0, false},
+	}
+	for _, test := range tests {
+		var level btcjson.VerboseLevel
+		err := json.Unmarshal([]byte(test.marshalled), &level)
+		if (err == nil) != test.ok || (err == nil && level != test.want) {
 			t.Errorf("%s: unexpected result - got level %d, "+
 				"error %v", test.marshalled, level, err)
 		}

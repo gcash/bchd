@@ -115,13 +115,16 @@ var helpDescsEnUS = map[string]string{
 	"vinprevout-sequence":    "The script sequence number",
 
 	// Vin help.
-	"vin-coinbase":    "The hex-encoded bytes of the signature script (coinbase txns only)",
-	"vin-txid":        "The hash of the origin transaction (non-coinbase txns only)",
-	"vin-vout":        "The index of the output being redeemed from the origin transaction (non-coinbase txns only)",
-	"vin-scriptSig":   "The signature script used to redeem the origin transaction as a JSON object (non-coinbase txns only)",
-	"vin-txinwitness": "The witness used to redeem the input encoded as a string array of its items",
-	"vin-prevout":     "The output spent by this input as a JSON object (non-coinbase txns only, only when getblock verbosity>=3)",
-	"vin-sequence":    "The script sequence number",
+	"vin-coinbase":     "The hex-encoded bytes of the signature script (coinbase txns only)",
+	"vin-txid":         "The hash of the origin transaction (non-coinbase txns only)",
+	"vin-vout":         "The index of the output being redeemed from the origin transaction (non-coinbase txns only)",
+	"vin-scriptSig":    "The signature script used to redeem the origin transaction as a JSON object (non-coinbase txns only)",
+	"vin-txinwitness":  "The witness used to redeem the input encoded as a string array of its items",
+	"vin-prevout":      "The output spent by this input as a JSON object (non-coinbase txns only, only when getblock verbosity>=3)",
+	"vin-value":        "The value in BCH of the output spent by this input (non-coinbase txns only, only when getrawtransaction verbosity=2)",
+	"vin-scriptPubKey": "The public key script of the output spent by this input as a JSON object (non-coinbase txns only, only when getrawtransaction verbosity=2)",
+	"vin-tokenData":    "The CashTokens data of the output spent by this input as a JSON object (only when getrawtransaction verbosity=2 and the output carries a token)",
+	"vin-sequence":     "The script sequence number",
 
 	// GetBlockPrevOutResult help.
 	"getblockprevoutresult-generated":    "Whether the spent output was created by a coinbase transaction",
@@ -297,16 +300,16 @@ var helpDescsEnUS = map[string]string{
 	// GetBlockChainInfoResult help.
 	"getblockchaininforesult-chain":                 "The name of the chain the daemon is on (testnet, mainnet, etc)",
 	"getblockchaininforesult-blocks":                "The number of blocks in the best known chain",
-	"getblockchaininforesult-headers":               "The number of headers that we've gathered for in the best known chain",
+	"getblockchaininforesult-headers":               "The height of the best header: of the block with the most work among the tip and the blocks whose validated headers the node keeps until the blocks arrive, leaving out a chain with an invalid block",
 	"getblockchaininforesult-bestblockhash":         "The block hash for the latest block in the main chain",
 	"getblockchaininforesult-difficulty":            "The current chain difficulty",
 	"getblockchaininforesult-mediantime":            "The median time from the PoV of the best block in the chain",
-	"getblockchaininforesult-verificationprogress":  "An estimate for how much of the best chain we've verified",
+	"getblockchaininforesult-verificationprogress":  "An estimate for how much of the best known chain the node has verified, from 0 to 1: the number of blocks over the height of the sync peer's chain or of the best header, whichever is higher, or 0 when neither is above the genesis block",
 	"getblockchaininforesult-initialblockdownload":  "Whether the node is still in its initial block download: true until the best chain is current for the first time (after the latest checkpoint, with the minimum chain work, and a tip less than 24 hours old), then false",
 	"getblockchaininforesult-syncheight":            "The block height obtained from the best peer",
-	"getblockchaininforesult-pruned":                "A bool that indicates if the node is pruned or not",
-	"getblockchaininforesult-pruneheight":           "The lowest block retained in the current pruned chain",
-	"getblockchaininforesult-chainwork":             "The total cumulative work in the best chain",
+	"getblockchaininforesult-pruned":                "Whether the node runs with --prune, deleting blocks deeper than --prunedepth",
+	"getblockchaininforesult-pruneheight":           "With --prune, the height of the lowest block whose data is still stored, left out while it is 0",
+	"getblockchaininforesult-chainwork":             "The total cumulative work in the best chain, as 64 hexadecimal digits",
 	"getblockchaininforesult-softforks":             "The status of the super-majority soft-forks",
 	"getblockchaininforesult-bip9_softforks":        "JSON object describing active BIP0009 deployments",
 	"getblockchaininforesult-bip9_softforks--key":   "bip9_softforks",
@@ -320,20 +323,21 @@ var helpDescsEnUS = map[string]string{
 	"-status":                     "A bool which indicates if the soft fork is active",
 
 	// TxRawResult help.
-	"txrawresult-hex":           "Hex-encoded transaction",
-	"txrawresult-txid":          "The hash of the transaction",
-	"txrawresult-version":       "The transaction version",
-	"txrawresult-locktime":      "The transaction lock time",
-	"txrawresult-vin":           "The transaction inputs as JSON objects",
-	"txrawresult-vout":          "The transaction outputs as JSON objects",
-	"txrawresult-fee":           "The transaction fee in BCH (non-coinbase txns only, only when getblock verbosity>=2)",
-	"txrawresult-blockhash":     "Hash of the block the transaction is part of",
-	"txrawresult-confirmations": "Number of confirmations of the block",
-	"txrawresult-time":          "Transaction time in seconds since 1 Jan 1970 GMT",
-	"txrawresult-blocktime":     "Block time in seconds since the 1 Jan 1970 GMT",
-	"txrawresult-size":          "The size of the transaction in bytes",
-	"txrawresult-vsize":         "The virtual size of the transaction in bytes",
-	"txrawresult-hash":          "The wtxid of the transaction",
+	"txrawresult-hex":             "Hex-encoded transaction",
+	"txrawresult-txid":            "The hash of the transaction",
+	"txrawresult-version":         "The transaction version",
+	"txrawresult-locktime":        "The transaction lock time",
+	"txrawresult-vin":             "The transaction inputs as JSON objects",
+	"txrawresult-vout":            "The transaction outputs as JSON objects",
+	"txrawresult-fee":             "The transaction fee in BCH (non-coinbase txns only, only when getblock verbosity>=2 or getrawtransaction verbosity=2)",
+	"txrawresult-blockhash":       "Hash of the block the transaction is part of",
+	"txrawresult-confirmations":   "Number of confirmations of the block, 0 for a block off the main chain",
+	"txrawresult-time":            "Transaction time in seconds since 1 Jan 1970 GMT",
+	"txrawresult-blocktime":       "Block time in seconds since the 1 Jan 1970 GMT",
+	"txrawresult-size":            "The size of the transaction in bytes",
+	"txrawresult-vsize":           "The virtual size of the transaction in bytes",
+	"txrawresult-hash":            "The wtxid of the transaction",
+	"txrawresult-in_active_chain": "Whether the block is in the main chain (only when getrawtransaction is given a block hash)",
 
 	// SearchRawTransactionsResult help.
 	"searchrawtransactionsresult-hex":           "Hex-encoded transaction",
@@ -361,9 +365,12 @@ var helpDescsEnUS = map[string]string{
 	"getblockverboseresult-tx":                "The transaction hashes (only when verbosity=1)",
 	"getblockverboseresult-rawtx":             "The transactions as JSON objects (only when verbosity=2)",
 	"getblockverboseresult-time":              "The block time in seconds since 1 Jan 1970 GMT",
+	"getblockverboseresult-mediantime":        "The median time past of the block: the median of the times of the block and the 10 before it",
 	"getblockverboseresult-nonce":             "The block nonce",
 	"getblockverboseresult-bits":              "The bits which represent the block difficulty",
 	"getblockverboseresult-difficulty":        "The proof-of-work difficulty as a multiple of the minimum difficulty",
+	"getblockverboseresult-chainwork":         "The expected number of hashes needed to produce the chain up to and including the block, as 64 hexadecimal digits",
+	"getblockverboseresult-nTx":               "The number of transactions in the block",
 	"getblockverboseresult-previousblockhash": "The hash of the previous block",
 	"getblockverboseresult-nextblockhash":     "The hash of the next block (only if there is one)",
 	"getblockverboseresult-strippedsize":      "Always 0, as Bitcoin Cash blocks have no witness data",
@@ -379,9 +386,12 @@ var helpDescsEnUS = map[string]string{
 	"getblockverbosetxresult-merkleroot":        "Root hash of the merkle tree",
 	"getblockverbosetxresult-tx":                "The transactions as JSON objects, with the output spent by each input and the fee of each transaction",
 	"getblockverbosetxresult-time":              "The block time in seconds since 1 Jan 1970 GMT",
+	"getblockverbosetxresult-mediantime":        "The median time past of the block: the median of the times of the block and the 10 before it",
 	"getblockverbosetxresult-nonce":             "The block nonce",
 	"getblockverbosetxresult-bits":              "The bits which represent the block difficulty",
 	"getblockverbosetxresult-difficulty":        "The proof-of-work difficulty as a multiple of the minimum difficulty",
+	"getblockverbosetxresult-chainwork":         "The expected number of hashes needed to produce the chain up to and including the block, as 64 hexadecimal digits",
+	"getblockverbosetxresult-nTx":               "The number of transactions in the block",
 	"getblockverbosetxresult-previousblockhash": "The hash of the previous block",
 	"getblockverbosetxresult-nextblockhash":     "The hash of the next block (only if there is one)",
 
@@ -410,11 +420,46 @@ var helpDescsEnUS = map[string]string{
 	"getblockheaderverboseresult-versionHex":        "The block version in hexadecimal",
 	"getblockheaderverboseresult-merkleroot":        "Root hash of the merkle tree",
 	"getblockheaderverboseresult-time":              "The block time in seconds since 1 Jan 1970 GMT",
+	"getblockheaderverboseresult-mediantime":        "The median time past of the block: the median of the times of the block and the 10 before it",
 	"getblockheaderverboseresult-nonce":             "The block nonce",
 	"getblockheaderverboseresult-bits":              "The bits which represent the block difficulty",
 	"getblockheaderverboseresult-difficulty":        "The proof-of-work difficulty as a multiple of the minimum difficulty",
+	"getblockheaderverboseresult-chainwork":         "The expected number of hashes needed to produce the chain up to and including the block, as 64 hexadecimal digits",
+	"getblockheaderverboseresult-nTx":               "The number of transactions in the block, or 0 when the node doesn't have the block's data, as for a pruned block",
 	"getblockheaderverboseresult-previousblockhash": "The hash of the previous block",
 	"getblockheaderverboseresult-nextblockhash":     "The hash of the next block (only if there is one)",
+
+	// GetBlockStatsCmd help.
+	"getblockstats--synopsis":    "Computes statistics of a block of the main chain, as Bitcoin Cash Node does. All amounts are in BCH. The fees and the outputs the block spends are read from its spend journal, so no transaction index is needed, but a block pruned away has no statistics.",
+	"getblockstats-hashorheight": "The hash or height of the block",
+	"getblockstats-stats":        "The statistics to return, by default all of them (see the result); with statistics named, an object of only those is returned",
+
+	// GetBlockStatsResult help.
+	"getblockstatsresult-avgfee":              "Average fee of the transactions but the coinbase",
+	"getblockstatsresult-avgfeerate":          "Average fee rate, in BCH per byte",
+	"getblockstatsresult-avgtxsize":           "Average transaction size, the coinbase not counted",
+	"getblockstatsresult-blockhash":           "The block hash (to check for potential reorgs)",
+	"getblockstatsresult-feerate_percentiles": "Fee rates at the 10th, 25th, 50th, 75th and 90th percentile of the size of the transactions, in BCH per byte",
+	"getblockstatsresult-height":              "The height of the block",
+	"getblockstatsresult-ins":                 "The number of inputs, the coinbase's not counted",
+	"getblockstatsresult-maxfee":              "Maximum fee in the block",
+	"getblockstatsresult-maxfeerate":          "Maximum fee rate, in BCH per byte",
+	"getblockstatsresult-maxtxsize":           "Maximum transaction size",
+	"getblockstatsresult-medianfee":           "Truncated median fee in the block",
+	"getblockstatsresult-mediantime":          "The block median time past",
+	"getblockstatsresult-mediantxsize":        "Truncated median transaction size",
+	"getblockstatsresult-minfee":              "Minimum fee in the block",
+	"getblockstatsresult-minfeerate":          "Minimum fee rate, in BCH per byte",
+	"getblockstatsresult-mintxsize":           "Minimum transaction size",
+	"getblockstatsresult-outs":                "The number of outputs",
+	"getblockstatsresult-subsidy":             "The block subsidy",
+	"getblockstatsresult-time":                "The block time",
+	"getblockstatsresult-total_out":           "Total amount in all outputs, the coinbase's (the subsidy and fees) not counted",
+	"getblockstatsresult-total_size":          "Total size of all transactions but the coinbase",
+	"getblockstatsresult-totalfee":            "The fee total",
+	"getblockstatsresult-txs":                 "The number of transactions, the coinbase counted",
+	"getblockstatsresult-utxo_increase":       "The increase or decrease in the number of unspent outputs",
+	"getblockstatsresult-utxo_size_inc":       "The increase or decrease in the size of the unspent outputs, as Bitcoin Cash Node estimates it: each output's serialized size plus 41 bytes, OP_RETURN outputs too",
 
 	// TemplateRequest help.
 	"templaterequest-mode":         "This is 'template', 'proposal', or omitted",
@@ -488,6 +533,19 @@ var helpDescsEnUS = map[string]string{
 	"getcfilterheader-filtertype": "The type of filter header to return (0=regular)",
 	"getcfilterheader-hash":       "The hash of the block",
 	"getcfilterheader--result0":   "The block's gcs filter header",
+
+	// GetChainTipsCmd help.
+	"getchaintips--synopsis": "Returns every tip of the block tree, as in Bitcoin Cash Node: the tip of the main chain, and each block or header off the main chain that nothing builds on, the highest first.",
+
+	// GetChainTipsResult help.
+	"getchaintipsresult-height":    "The height of the tip",
+	"getchaintipsresult-hash":      "The hash of the tip",
+	"getchaintipsresult-branchlen": "The number of blocks from where the tip's branch forks off the main chain to the tip, zero for the main chain",
+	"getchaintipsresult-status": "The status of the branch: 'active' for the tip of the main chain, " +
+		"'valid-fork' for a branch off it whose blocks were all fully validated, " +
+		"'valid-headers' for one whose blocks the node has but has not all fully validated, " +
+		"'headers-only' for one whose valid headers the node has but not every block, " +
+		"'invalid' for one with a block known to be invalid",
 
 	// GetConnectionCountCmd help.
 	"getconnectioncount--synopsis": "Returns the number of active connections to other peers.",
@@ -595,15 +653,37 @@ var helpDescsEnUS = map[string]string{
 	"getheaders-hashstop":      "Block hash to stop including block headers for; if not found, all headers to the latest known block are returned.",
 	"getheaders--result0":      "Serialized block headers of all located blocks, limited to some arbitrary maximum number of hashes (currently 2000, which matches the wire protocol headers message, but this is not guaranteed)",
 
+	// GetIndexInfoCmd help.
+	"getindexinfo--synopsis":       "Returns the status of one or all of the indexes the node runs: txindex, addrindex, cfindex, slpindex and bcmrindex, each named as the option that enables or drops it.",
+	"getindexinfo-indexname":       "Only the index of this name, or none if the node doesn't run it; an empty name lists all of them",
+	"getindexinfo--result0--desc":  "The status of each index, keyed by its name",
+	"getindexinfo--result0--key":   "The name of the index",
+	"getindexinfo--result0--value": "The status of the index",
+
+	// GetIndexInfoResult help.
+	"getindexinforesult-synced":            "Whether the index has indexed the best block of the chain, and for the BCMR index whether its walker has also walked behind every publication",
+	"getindexinforesult-best_block_height": "The height of the latest block the index has indexed, or, for an index that starts after a later block, that block's height until the chain reaches it",
+
 	// GetInfoCmd help.
 	"getinfo--synopsis": "Returns a JSON object containing various state info.",
 
+	// GetMempoolEntryCmd help.
+	"getmempoolentry--synopsis": "Returns the memory pool entry of a transaction, as getrawmempool gives it when verbose is true.",
+	"getmempoolentry-txid":      "The hash of the transaction, which must be in the memory pool",
+
 	// GetMempoolInfoCmd help.
-	"getmempoolinfo--synopsis": "Returns memory pool information",
+	"getmempoolinfo--synopsis": "Returns memory pool information.\n" +
+		"BCHN's usage and maxmempool are not given, since bchd neither counts the memory its memory pool uses nor limits it.",
 
 	// GetMempoolInfoResult help.
-	"getmempoolinforesult-bytes": "Size in bytes of the mempool",
-	"getmempoolinforesult-size":  "Number of transactions in the mempool",
+	"getmempoolinforesult-loaded":             "Whether the mempool is loaded, always true since bchd does not keep the mempool on disk",
+	"getmempoolinforesult-bytes":              "Size in bytes of the mempool",
+	"getmempoolinforesult-size":               "Number of transactions in the mempool",
+	"getmempoolinforesult-mempoolminfee":      "Minimum fee rate in BCH/kB for a transaction to be accepted, the minimum relay fee rate since the mempool has no size limit",
+	"getmempoolinforesult-minrelaytxfee":      "Minimum relay fee rate in BCH/kB for transactions",
+	"getmempoolinforesult-permitbaremultisig": "Whether the mempool accepts transactions with bare multisig outputs",
+	"getmempoolinforesult-maxdatacarriersize": "Maximum total size in bytes of the data outputs of a transaction in the mempool",
+	"getmempoolinforesult-total_fee":          "Total fee of the transactions in the mempool in BCH",
 
 	// GetMiningInfoResult help.
 	"getmininginforesult-blocks":           "Height of the latest best block",
@@ -693,7 +773,13 @@ var helpDescsEnUS = map[string]string{
 	// GetPeerInfoCmd help.
 	"getpeerinfo--synopsis": "Returns data about each connected network peer as an array of json objects.",
 
+	// MempoolFeesResult help.
+	"mempoolfeesresult-base":     "Transaction fee in BCH",
+	"mempoolfeesresult-modified": "Transaction fee with fee deltas in BCH, the same as the fee since bchd has no fee deltas",
+
 	// GetRawMempoolVerboseResult help.
+	"getrawmempoolverboseresult-fees":             "The fees of the transaction as a JSON object",
+	"getrawmempoolverboseresult-spentby":          "Unconfirmed transactions spending outputs of this transaction",
 	"getrawmempoolverboseresult-size":             "Transaction size in bytes",
 	"getrawmempoolverboseresult-fee":              "Transaction fee in bitcoins",
 	"getrawmempoolverboseresult-time":             "Local time transaction entered pool in seconds since 1 Jan 1970 GMT",
@@ -711,11 +797,15 @@ var helpDescsEnUS = map[string]string{
 	"getrawmempool--result0":    "Array of transaction hashes",
 
 	// GetRawTransactionCmd help.
-	"getrawtransaction--synopsis":   "Returns information about a transaction given its hash.",
+	"getrawtransaction--synopsis": "Returns information about a transaction given its hash.\n" +
+		"Without a block hash the transaction is looked for in the memory pool and then, with --txindex, in the block chain.\n" +
+		"With a block hash only that block is searched, so the transaction index is not needed.",
 	"getrawtransaction-txid":        "The hash of the transaction",
-	"getrawtransaction-verbose":     "Specifies the transaction is returned as a JSON object instead of a hex-encoded string",
-	"getrawtransaction--condition0": "verbose=false",
-	"getrawtransaction--condition1": "verbose=true",
+	"getrawtransaction-verbose":     "The verbosity level: 0 or false for a hex-encoded string, 1 or true for a JSON object, and 2 for a JSON object with the output each input spends and the fee",
+	"getrawtransaction-blockhash":   "The hash of the block in which to look for the transaction, or \"\" to look as without one",
+	"getrawtransaction-patterns":    "Byte code patterns are not supported, so only false is accepted",
+	"getrawtransaction--condition0": "verbose=0",
+	"getrawtransaction--condition1": "verbose=1 or verbose=2",
 	"getrawtransaction--result0":    "Hex-encoded bytes of the serialized transaction",
 
 	// GetTxOutResult help.
@@ -981,10 +1071,12 @@ var rpcResultTypes = map[string][]interface{}{
 	"getblockcount":         {(*int64)(nil)},
 	"getblockhash":          {(*string)(nil)},
 	"getblockheader":        {(*string)(nil), (*btcjson.GetBlockHeaderVerboseResult)(nil)},
+	"getblockstats":         {(*btcjson.GetBlockStatsResult)(nil)},
 	"getblocktemplate":      {(*btcjson.GetBlockTemplateResult)(nil), (*string)(nil), nil},
 	"getblockchaininfo":     {(*btcjson.GetBlockChainInfoResult)(nil)},
 	"getcfilter":            {(*string)(nil)},
 	"getcfilterheader":      {(*string)(nil)},
+	"getchaintips":          {(*[]btcjson.GetChainTipsResult)(nil)},
 	"getconnectioncount":    {(*int32)(nil)},
 	"getcurrentnet":         {(*uint32)(nil)},
 	"getdifficulty":         {(*float64)(nil)},
@@ -995,7 +1087,9 @@ var rpcResultTypes = map[string][]interface{}{
 	"getgenerate":           {(*bool)(nil)},
 	"gethashespersec":       {(*float64)(nil)},
 	"getheaders":            {(*[]string)(nil)},
+	"getindexinfo":          {(*map[string]btcjson.GetIndexInfoResult)(nil)},
 	"getinfo":               {(*btcjson.InfoChainResult)(nil)},
+	"getmempoolentry":       {(*btcjson.GetRawMempoolVerboseResult)(nil)},
 	"getmempoolinfo":        {(*btcjson.GetMempoolInfoResult)(nil)},
 	"getmininginfo":         {(*btcjson.GetMiningInfoResult)(nil)},
 	"getnettotals":          {(*btcjson.GetNetTotalsResult)(nil)},

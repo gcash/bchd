@@ -162,9 +162,11 @@ var rpcHandlersBeforeInit = map[string]commandHandler{
 	"getblockcount":         handleGetBlockCount,
 	"getblockhash":          handleGetBlockHash,
 	"getblockheader":        handleGetBlockHeader,
+	"getblockstats":         handleGetBlockStats,
 	"getblocktemplate":      handleGetBlockTemplate,
 	"getcfilter":            handleGetCFilter,
 	"getcfilterheader":      handleGetCFilterHeader,
+	"getchaintips":          handleGetChainTips,
 	"getconnectioncount":    handleGetConnectionCount,
 	"getcurrentnet":         handleGetCurrentNet,
 	"getdifficulty":         handleGetDifficulty,
@@ -175,7 +177,9 @@ var rpcHandlersBeforeInit = map[string]commandHandler{
 	"getgenerate":           handleGetGenerate,
 	"gethashespersec":       handleGetHashesPerSec,
 	"getheaders":            handleGetHeaders,
+	"getindexinfo":          handleGetIndexInfo,
 	"getinfo":               handleGetInfo,
+	"getmempoolentry":       handleGetMempoolEntry,
 	"getmempoolinfo":        handleGetMempoolInfo,
 	"getmininginfo":         handleGetMiningInfo,
 	"getnettotals":          handleGetNetTotals,
@@ -261,10 +265,8 @@ var rpcRemoved = map[string]struct{}{
 
 // Commands that are currently unimplemented, but should ultimately be.
 var rpcUnimplemented = map[string]struct{}{
-	"getchaintips":    {},
-	"getmempoolentry": {},
-	"getwork":         {},
-	"preciousblock":   {},
+	"getwork":       {},
+	"preciousblock": {},
 }
 
 // Commands that are available to a limited user
@@ -300,6 +302,7 @@ var rpcLimited = map[string]struct{}{
 	"getblockcount":         {},
 	"getblockhash":          {},
 	"getblockheader":        {},
+	"getblockstats":         {},
 	"getcfilter":            {},
 	"getcfilterheader":      {},
 	"getcurrentnet":         {},
@@ -309,7 +312,9 @@ var rpcLimited = map[string]struct{}{
 	"getdsproofscore":       {},
 	"getfinalizedblockhash": {},
 	"getheaders":            {},
+	"getindexinfo":          {},
 	"getinfo":               {},
+	"getmempoolentry":       {},
 	"getnettotals":          {},
 	"getnetworkhashps":      {},
 	"getrawmempool":         {},
@@ -2049,6 +2054,45 @@ func getDifficultyRatio(bits uint32, params *chaincfg.Params) float64 {
 	return diff
 }
 
+// chainWorkHex returns the chain work as BCHN writes it: 64 hexadecimal digits.
+func chainWorkHex(work *big.Int) string {
+	return fmt.Sprintf("%064x", work)
+}
+
+// blockIndexFields returns the median time past of the block with the passed
+// hash and the work of its chain, as BCHN reads them from its block index.
+func blockIndexFields(chain *blockchain.BlockChain, hash *chainhash.Hash) (int64, string, error) {
+	medianTime, err := chain.MedianTimeByHash(hash)
+	if err != nil {
+		return 0, "", err
+	}
+	work, err := chain.ChainWorkByHash(hash)
+	if err != nil {
+		return 0, "", err
+	}
+	return medianTime.Unix(), chainWorkHex(work), nil
+}
+
+// fetchBlockTxCount returns the number of transactions of the stored block
+// with the passed hash, which follows the header in the stored block, so that
+// the rest of the block isn't read.
+func fetchBlockTxCount(db database.DB, hash *chainhash.Hash) (uint64, error) {
+	var numTx uint64
+	err := db.View(func(dbTx database.Tx) error {
+		countBytes, err := dbTx.FetchBlockRegion(&database.BlockRegion{
+			Hash:   hash,
+			Offset: wire.MaxBlockHeaderPayload,
+			Len:    wire.MaxVarIntPayload,
+		})
+		if err != nil {
+			return err
+		}
+		numTx, err = wire.ReadVarInt(bytes.NewReader(countBytes), 0)
+		return err
+	})
+	return numTx, err
+}
+
 // handleGetBlock implements the getblock command.
 func handleGetBlock(s *rpcServer, cmd interface{}, closeNotifier <-chan struct{}) (interface{}, error) {
 	c := cmd.(*btcjson.GetBlockCmd)
@@ -2105,6 +2149,12 @@ func handleGetBlock(s *rpcServer, cmd interface{}, closeNotifier <-chan struct{}
 		nextHashString = nextHash.String()
 	}
 
+	medianTime, chainWork, err := blockIndexFields(s.cfg.Chain, hash)
+	if err != nil {
+		context := "Failed to obtain block index fields"
+		return nil, internalRPCError(err.Error(), context)
+	}
+
 	params := s.cfg.ChainParams
 	blockHeader := &blk.MsgBlock().Header
 	blockReply := btcjson.GetBlockVerboseResult{
@@ -2115,11 +2165,14 @@ func handleGetBlock(s *rpcServer, cmd interface{}, closeNotifier <-chan struct{}
 		PreviousHash:  blockHeader.PrevBlock.String(),
 		Nonce:         blockHeader.Nonce,
 		Time:          blockHeader.Timestamp.Unix(),
+		MedianTime:    medianTime,
 		Confirmations: int64(1 + best.Height - blockHeight),
 		Height:        int64(blockHeight),
 		Size:          int32(len(blkBytes)),
 		Bits:          strconv.FormatInt(int64(blockHeader.Bits), 16),
 		Difficulty:    getDifficultyRatio(blockHeader.Bits, params),
+		ChainWork:     chainWork,
+		NTx:           uint64(len(blk.Transactions())),
 		NextHash:      nextHashString,
 	}
 
@@ -2162,9 +2215,12 @@ func handleGetBlock(s *rpcServer, cmd interface{}, closeNotifier <-chan struct{}
 				MerkleRoot:    blockReply.MerkleRoot,
 				Tx:            rawTxns,
 				Time:          blockReply.Time,
+				MedianTime:    blockReply.MedianTime,
 				Nonce:         blockReply.Nonce,
 				Bits:          blockReply.Bits,
 				Difficulty:    blockReply.Difficulty,
+				ChainWork:     blockReply.ChainWork,
+				NTx:           blockReply.NTx,
 				PreviousHash:  blockReply.PreviousHash,
 				NextHash:      blockReply.NextHash,
 			}, nil
@@ -2253,31 +2309,68 @@ func addBlockPrevOuts(chainParams *chaincfg.Params,
 			len(stxos), numInputs)
 	}
 
+	form := prevOutsOmitted
+	if prevOuts {
+		form = prevOutsNested
+	}
 	var stxoIdx int
 	for i, tx := range txns[1:] {
-		msgTx := tx.MsgTx()
-		rawTxn := &rawTxns[i+1]
-		var totalIn int64
-		for j := range msgTx.TxIn {
-			stxo := &stxos[stxoIdx]
-			stxoIdx++
-
-			if prevOuts {
-				rawTxn.Vin[j].PrevOut = createPrevOutResult(
-					chainParams, stxo)
-			}
-			totalIn += stxo.Amount
-		}
-
-		var totalOut int64
-		for _, txOut := range msgTx.TxOut {
-			totalOut += txOut.Value
-		}
-		fee := bchutil.Amount(totalIn - totalOut).ToBCH()
-		rawTxn.Fee = &fee
+		numTxIns := len(tx.MsgTx().TxIn)
+		addTxPrevOuts(chainParams, &rawTxns[i+1], tx.MsgTx(),
+			stxos[stxoIdx:stxoIdx+numTxIns], form)
+		stxoIdx += numTxIns
 	}
 
 	return nil
+}
+
+// prevOutsForm is how the raw transaction result of a transaction gives the
+// outputs its inputs spend.
+type prevOutsForm int
+
+const (
+	// prevOutsOmitted gives none of them, as getblock does at verbosity 2.
+	prevOutsOmitted prevOutsForm = iota
+
+	// prevOutsNested gives each under the prevout of its input, with the
+	// height of its block and whether a coinbase created it, as getblock
+	// does at verbosity 3.
+	prevOutsNested
+
+	// prevOutsInline gives the value, script and token data of each in its
+	// input itself, as BCHN's getrawtransaction does at verbosity 2.
+	prevOutsInline
+)
+
+// addTxPrevOuts adds the fee of a transaction to its raw transaction result,
+// from stxos, the outputs its inputs spend in the order of its inputs, and
+// those outputs too in the given form.
+func addTxPrevOuts(chainParams *chaincfg.Params, rawTxn *btcjson.TxRawResult,
+	msgTx *wire.MsgTx, stxos []blockchain.SpentTxOut, form prevOutsForm) {
+
+	var totalIn int64
+	for j := range msgTx.TxIn {
+		stxo := &stxos[j]
+		switch form {
+		case prevOutsNested:
+			rawTxn.Vin[j].PrevOut = createPrevOutResult(chainParams,
+				stxo)
+		case prevOutsInline:
+			prevOut := createPrevOutResult(chainParams, stxo)
+			vin := &rawTxn.Vin[j]
+			vin.Value = &prevOut.Value
+			vin.ScriptPubKey = &prevOut.ScriptPubKey
+			vin.TokenData = prevOut.TokenData
+		}
+		totalIn += stxo.Amount
+	}
+
+	var totalOut int64
+	for _, txOut := range msgTx.TxOut {
+		totalOut += txOut.Value
+	}
+	fee := bchutil.Amount(totalIn - totalOut).ToBCH()
+	rawTxn.Fee = &fee
 }
 
 // softForkStatus converts a ThresholdState state into a human readable string
@@ -2306,26 +2399,49 @@ func handleGetBlockChainInfo(s *rpcServer, cmd interface{}, closeNotifier <-chan
 	params := s.cfg.ChainParams
 	chain := s.cfg.Chain
 	chainSnapshot := chain.BestSnapshot()
+	tipWork, err := chain.ChainWorkByHash(&chainSnapshot.Hash)
+	if err != nil {
+		context := "Failed to obtain the chain work"
+		return nil, internalRPCError(err.Error(), context)
+	}
 
-	// Estimate the verification (sync) progress of the node.
+	// The headers are counted to the best header, the tip's or that of a
+	// block whose header the chain keeps until the block arrives, as BCHN
+	// counts them.
+	headers := chain.BestHeader().Height
+
+	// Estimate the verification (sync) progress of the node, as the share
+	// of the best known chain it has, the sync peer's or that of the best
+	// header, so that a node without peers that has every block it knows
+	// of isn't reported as not having started.
 	syncHeight := s.cfg.SyncMgr.SyncHeight()
+	knownHeight := max(syncHeight, uint64(headers))
 	var verifyProgress float64
-	if syncHeight > 0 {
-		verifyProgress = math.Min(float64(chainSnapshot.Height)/float64(syncHeight), 1.0)
+	if knownHeight > 0 {
+		verifyProgress = math.Min(float64(chainSnapshot.Height)/float64(knownHeight), 1.0)
 	}
 
 	chainInfo := &btcjson.GetBlockChainInfoResult{
 		Chain:                params.Name,
 		Blocks:               chainSnapshot.Height,
-		Headers:              chainSnapshot.Height,
+		Headers:              headers,
 		BestBlockHash:        chainSnapshot.Hash.String(),
 		Difficulty:           getDifficultyRatio(chainSnapshot.Bits, params),
 		MedianTime:           chainSnapshot.MedianTime.Unix(),
-		Pruned:               false,
+		Pruned:               chain.PruneMode(),
 		Bip9SoftForks:        make(map[string]*btcjson.Bip9SoftForkDescription),
 		VerificationProgress: verifyProgress,
 		InitialBlockDownload: chain.IsInitialBlockDownload(),
+		ChainWork:            chainWorkHex(tipWork),
 		SyncHeight:           syncHeight,
+	}
+	if chainInfo.Pruned {
+		pruneHeight, err := chain.PruneHeight()
+		if err != nil {
+			context := "Failed to read the prune height"
+			return nil, internalRPCError(err.Error(), context)
+		}
+		chainInfo.PruneHeight = pruneHeight
 	}
 
 	// Next, populate the response with information describing the current
@@ -2486,6 +2602,21 @@ func handleGetBlockHeader(s *rpcServer, cmd interface{}, closeNotifier <-chan st
 		nextHashString = nextHash.String()
 	}
 
+	medianTime, chainWork, err := blockIndexFields(s.cfg.Chain, hash)
+	if err != nil {
+		context := "Failed to obtain block index fields"
+		return nil, internalRPCError(err.Error(), context)
+	}
+
+	// The number of transactions is read from the stored block.  It is 0
+	// when the block's data is not stored, as BCHN gives for a block it has
+	// only the header of, and so for a pruned block too, whose number BCHN
+	// still has.
+	numTx, err := fetchBlockTxCount(s.cfg.DB, hash)
+	if err != nil {
+		numTx = 0
+	}
+
 	params := s.cfg.ChainParams
 	blockHeaderReply := btcjson.GetBlockHeaderVerboseResult{
 		Hash:          c.Hash,
@@ -2498,8 +2629,11 @@ func handleGetBlockHeader(s *rpcServer, cmd interface{}, closeNotifier <-chan st
 		PreviousHash:  blockHeader.PrevBlock.String(),
 		Nonce:         uint64(blockHeader.Nonce),
 		Time:          blockHeader.Timestamp.Unix(),
+		MedianTime:    medianTime,
 		Bits:          strconv.FormatInt(int64(blockHeader.Bits), 16),
 		Difficulty:    getDifficultyRatio(blockHeader.Bits, params),
+		ChainWork:     chainWork,
+		NTx:           numTx,
 	}
 	return blockHeaderReply, nil
 }
@@ -3297,6 +3431,21 @@ func handleGetCFilterHeader(s *rpcServer, cmd interface{}, closeNotifier <-chan 
 	return hash.String(), nil
 }
 
+// handleGetChainTips implements the getchaintips command.
+func handleGetChainTips(s *rpcServer, cmd interface{}, closeNotifier <-chan struct{}) (interface{}, error) {
+	tips := s.cfg.Chain.ChainTips()
+	results := make([]btcjson.GetChainTipsResult, len(tips))
+	for i, tip := range tips {
+		results[i] = btcjson.GetChainTipsResult{
+			Height:    tip.Height,
+			Hash:      tip.Hash.String(),
+			BranchLen: tip.BranchLen,
+			Status:    tip.Status.String(),
+		}
+	}
+	return results, nil
+}
+
 // handleGetConnectionCount implements the getconnectioncount command.
 func handleGetConnectionCount(s *rpcServer, cmd interface{}, closeNotifier <-chan struct{}) (interface{}, error) {
 	return s.cfg.ConnMgr.ConnectedCount(), nil
@@ -3364,6 +3513,96 @@ func handleGetHeaders(s *rpcServer, cmd interface{}, closeNotifier <-chan struct
 	return hexBlockHeaders, nil
 }
 
+// handleGetIndexInfo implements the getindexinfo command.
+func handleGetIndexInfo(s *rpcServer, cmd interface{}, closeNotifier <-chan struct{}) (interface{}, error) {
+	c := cmd.(*btcjson.GetIndexInfoCmd)
+
+	// The indexes the node runs, each named as the option that enables or
+	// drops it.
+	type namedIndex struct {
+		name    string
+		indexer indexers.Indexer
+	}
+	var indexes []namedIndex
+	if s.cfg.TxIndex != nil {
+		indexes = append(indexes, namedIndex{"txindex", s.cfg.TxIndex})
+	}
+	if s.cfg.AddrIndex != nil {
+		indexes = append(indexes, namedIndex{"addrindex", s.cfg.AddrIndex})
+	}
+	if s.cfg.CfIndex != nil {
+		indexes = append(indexes, namedIndex{"cfindex", s.cfg.CfIndex})
+	}
+	if s.cfg.SlpIndex != nil {
+		indexes = append(indexes, namedIndex{"slpindex", s.cfg.SlpIndex})
+	}
+	if s.cfg.BcmrIndex != nil {
+		indexes = append(indexes, namedIndex{"bcmrindex", s.cfg.BcmrIndex})
+	}
+
+	// The chain moves the tip of each index along with its own, so an
+	// index is synced when its tip is the best block, which an index that
+	// starts after a later block isn't until the chain reaches that block.
+	// The BCMR index is synced once its walker has also walked behind every
+	// publication.  As in Bitcoin Cash Node, an empty name is no filter.
+	// The best block is read in the same transaction as the index tips,
+	// since the chain stores them together and updates its snapshot only
+	// after, so a block connected meanwhile doesn't make an index look
+	// ahead of the chain.
+	result := make(map[string]btcjson.GetIndexInfoResult)
+	err := s.cfg.DB.View(func(dbTx database.Tx) error {
+		bestHash, err := blockchain.DBFetchBestHash(dbTx)
+		if err != nil {
+			return err
+		}
+		for _, index := range indexes {
+			if c.IndexName != nil && *c.IndexName != "" &&
+				*c.IndexName != index.name {
+
+				continue
+			}
+			hash, height, err := indexers.FetchIndexTip(dbTx, index.indexer)
+			if err != nil {
+				return err
+			}
+			synced := hash.IsEqual(bestHash)
+			if bcmrIndex, ok := index.indexer.(*indexers.BcmrIndex); ok && synced {
+				pending, err := bcmrIndex.WalkPending(dbTx)
+				if err != nil {
+					return err
+				}
+				synced = !pending
+			}
+			result[index.name] = btcjson.GetIndexInfoResult{
+				Synced:          synced,
+				BestBlockHeight: height,
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, internalRPCError(err.Error(), "Failed to read the index tips")
+	}
+	return result, nil
+}
+
+// bchnNetworkName returns the name Bitcoin Cash Node gives the network of
+// the params in its messages, "main", "test", "test4", "chip" or "regtest".
+// A network BCHN doesn't run, such as simnet, keeps its own name.
+func bchnNetworkName(params *chaincfg.Params) string {
+	switch params.Name {
+	case chaincfg.MainNetParams.Name:
+		return "main"
+	case chaincfg.TestNet3Params.Name:
+		return "test"
+	case chaincfg.TestNet4Params.Name:
+		return "test4"
+	case chaincfg.ChipNetParams.Name:
+		return "chip"
+	}
+	return params.Name
+}
+
 // isTestNet returns whether the params are for a public test network, as
 // reported by the testnet field of getinfo and getmininginfo.  Regtest and
 // simnet are not public test networks.
@@ -3395,18 +3634,52 @@ func handleGetInfo(s *rpcServer, cmd interface{}, closeNotifier <-chan struct{})
 	return ret, nil
 }
 
+// handleGetMempoolEntry implements the getmempoolentry command.
+func handleGetMempoolEntry(s *rpcServer, cmd interface{}, closeNotifier <-chan struct{}) (interface{}, error) {
+	c := cmd.(*btcjson.GetMempoolEntryCmd)
+
+	txHash, err := chainhash.NewHashFromStr(c.TxID)
+	if err != nil {
+		return nil, rpcDecodeHexError(c.TxID)
+	}
+	entry, err := s.cfg.TxMemPool.MempoolEntry(txHash)
+	if err != nil {
+		return nil, &btcjson.RPCError{
+			Code:    btcjson.ErrRPCInvalidAddressOrKey,
+			Message: "Transaction not in mempool",
+		}
+	}
+
+	return entry, nil
+}
+
 // handleGetMempoolInfo implements the getmempoolinfo command.
 func handleGetMempoolInfo(s *rpcServer, cmd interface{}, closeNotifier <-chan struct{}) (interface{}, error) {
 	mempoolTxns := s.cfg.TxMemPool.TxDescs()
 
-	var numBytes int64
+	var numBytes, totalFee int64
 	for _, txD := range mempoolTxns {
 		numBytes += int64(txD.Tx.MsgTx().SerializeSize())
+		totalFee += txD.Fee
 	}
 
+	// bchd keeps no mempool on disk, so the mempool is loaded from the
+	// start, and the mempool has no size limit, so its minimum fee rate is
+	// the minimum relay fee rate.  BCHN's usage and maxmempool are left
+	// out, since bchd neither counts the memory its mempool uses nor limits
+	// it.  Bare multisig outputs of up to three keys are standard, and the
+	// data outputs of a transaction may hold MaxDataCarrierSize bytes in
+	// all, as BCHN's defaults allow.
+	minRelayTxFee := cfg.minRelayTxFee.ToBCH()
 	ret := &btcjson.GetMempoolInfoResult{
-		Size:  int64(len(mempoolTxns)),
-		Bytes: numBytes,
+		Loaded:             true,
+		Size:               int64(len(mempoolTxns)),
+		Bytes:              numBytes,
+		MempoolMinFee:      minRelayTxFee,
+		MinRelayTxFee:      minRelayTxFee,
+		PermitBareMultisig: true,
+		MaxDataCarrierSize: txscript.MaxDataCarrierSize,
+		TotalFee:           bchutil.Amount(totalFee).ToBCH(),
 	}
 
 	return ret, nil
@@ -3705,9 +3978,65 @@ func handleGetRawTransaction(s *rpcServer, cmd interface{}, closeNotifier <-chan
 		return nil, rpcDecodeHexError(c.Txid)
 	}
 
-	verbose := false
+	// The coinbase of the genesis block cannot be spent, so BCHN refuses it
+	// even when the genesis block is given.
+	if *txHash == s.cfg.ChainParams.GenesisBlock.Header.MerkleRoot {
+		return nil, &btcjson.RPCError{
+			Code: btcjson.ErrRPCInvalidAddressOrKey,
+			Message: "The genesis block coinbase is not considered an " +
+				"ordinary transaction and cannot be retrieved",
+		}
+	}
+
+	// As in BCHN, verbosity 1 gives the transaction as a JSON object, and
+	// verbosity 2 adds the outputs its inputs spend and its fee.
+	var verbosity btcjson.VerboseLevel
 	if c.Verbose != nil {
-		verbose = *c.Verbose != 0
+		verbosity = *c.Verbose
+	}
+	if verbosity < 0 || verbosity > 2 {
+		return nil, &btcjson.RPCError{
+			Code:    btcjson.ErrRPCInvalidAddressOrKey,
+			Message: fmt.Sprintf("Wrong verbosity level %d", verbosity),
+		}
+	}
+	verbose := verbosity != 0
+
+	// BCHN's patterns add the byte code patterns of the scripts, which bchd
+	// does not make, so they are refused rather than left out.
+	if c.Patterns != nil && *c.Patterns {
+		return nil, rpcInvalidError("Byte code patterns are not supported")
+	}
+
+	// With a block hash, only that block is searched, as in BCHN, so the
+	// transaction index is not needed.
+	if c.BlockHash != nil && *c.BlockHash != "" {
+		blkHash, err := dsProofQueryHash(*c.BlockHash, "parameter 3")
+		if err != nil {
+			return nil, err
+		}
+		if _, err := s.cfg.Chain.HeaderByHash(blkHash); err != nil {
+			return nil, &btcjson.RPCError{
+				Code:    btcjson.ErrRPCInvalidAddressOrKey,
+				Message: "Block hash not found",
+			}
+		}
+		blk, txIdx, err := fetchBlockTx(s, blkHash, txHash)
+		if err != nil {
+			return nil, &btcjson.RPCError{
+				Code:    btcjson.ErrRPCMisc,
+				Message: "Block not available",
+			}
+		}
+		if txIdx < 0 {
+			return nil, &btcjson.RPCError{
+				Code: btcjson.ErrRPCInvalidAddressOrKey,
+				Message: "No such transaction found in the provided " +
+					"block. Use gettransaction for wallet " +
+					"transactions.",
+			}
+		}
+		return blockTxRawResult(s, blk, txIdx, verbosity, true)
 	}
 
 	// Try to fetch the transaction from the memory pool and if that fails,
@@ -3734,6 +4063,17 @@ func handleGetRawTransaction(s *rpcServer, cmd interface{}, closeNotifier <-chan
 		}
 		if blockRegion == nil {
 			return nil, rpcNoTxInfoError(txHash)
+		}
+
+		// At verbosity 2 the outputs the inputs spend come from the
+		// spend journal of the transaction's block, which is read with
+		// the whole block.
+		if verbosity == 2 {
+			blk, txIdx, err := fetchBlockTx(s, blockRegion.Hash, txHash)
+			if err != nil || txIdx < 0 {
+				return nil, rpcNoTxInfoError(txHash)
+			}
+			return blockTxRawResult(s, blk, txIdx, verbosity, false)
 		}
 
 		// Load the raw transaction bytes from the database.
@@ -3811,7 +4151,151 @@ func handleGetRawTransaction(s *rpcServer, cmd interface{}, closeNotifier <-chan
 	if err != nil {
 		return nil, err
 	}
+
+	// At verbosity 2 the outputs the inputs of a mempool transaction spend
+	// come from the UTXO set and the mempool.
+	if verbosity == 2 && tx != nil {
+		if stxos := mempoolTxSpentOutputs(s.cfg.TxMemPool, tx); stxos != nil {
+			addTxPrevOuts(s.cfg.ChainParams, rawTxn, mtx, stxos,
+				prevOutsInline)
+		}
+	}
 	return *rawTxn, nil
+}
+
+// fetchBlockTx returns the stored block with the passed hash, whether it is in
+// the main chain or not, and the index in it of the transaction with the passed
+// hash, or -1 when the block does not hold that transaction.
+func fetchBlockTx(s *rpcServer, blkHash, txHash *chainhash.Hash) (*bchutil.Block, int, error) {
+	var blkBytes []byte
+	err := s.cfg.DB.View(func(dbTx database.Tx) error {
+		var err error
+		blkBytes, err = dbTx.FetchBlock(blkHash)
+		return err
+	})
+	if err != nil {
+		return nil, 0, err
+	}
+	blk, err := bchutil.NewBlockFromBytes(blkBytes)
+	if err != nil {
+		return nil, 0, err
+	}
+	for i, tx := range blk.Transactions() {
+		if tx.Hash().IsEqual(txHash) {
+			return blk, i, nil
+		}
+	}
+	return blk, -1, nil
+}
+
+// blockTxRawResult returns the getrawtransaction result for the transaction at
+// index txIdx of the passed block.  As in BCHN, the confirmations and times are
+// given only for a block in the main chain, and with blockGiven, when the block
+// was given with the command, whether it is in the main chain.  At verbosity 2
+// the outputs the inputs spend and the fee come from the spend journal of the
+// block, and are left out when the block has none, as a block off the main
+// chain has none.
+func blockTxRawResult(s *rpcServer, blk *bchutil.Block, txIdx int,
+	verbosity btcjson.VerboseLevel, blockGiven bool) (interface{}, error) {
+
+	txns := blk.Transactions()
+	mtx := txns[txIdx].MsgTx()
+	if verbosity == 0 {
+		mtxHex, err := messageToHex(mtx)
+		if err != nil {
+			return nil, err
+		}
+		return mtxHex, nil
+	}
+
+	blkHash := blk.Hash()
+	var blkHeader *wire.BlockHeader
+	blkHeight, err := s.cfg.Chain.BlockHeightByHash(blkHash)
+	inActiveChain := err == nil
+	if inActiveChain {
+		blkHeader = &blk.MsgBlock().Header
+	}
+	rawTxn, err := createTxRawResult(s.cfg.ChainParams, mtx,
+		txns[txIdx].Hash().String(), blkHeader, blkHash.String(),
+		blkHeight, s.cfg.Chain.BestSnapshot().Height)
+	if err != nil {
+		return nil, err
+	}
+	rawTxn.BlockHash = blkHash.String()
+	if blockGiven {
+		rawTxn.InActiveChain = &inActiveChain
+	}
+
+	if verbosity == 2 && txIdx > 0 {
+		// The journal holds the spent outputs of every input of the
+		// block but the coinbase, in order.
+		var first, numInputs int
+		for i, tx := range txns[1:] {
+			if i+1 == txIdx {
+				first = numInputs
+			}
+			numInputs += len(tx.MsgTx().TxIn)
+		}
+		stxos, err := s.cfg.Chain.FetchSpendJournal(blk)
+		if err == nil && len(stxos) != numInputs {
+			err = fmt.Errorf("got %d spent outputs for %d inputs",
+				len(stxos), numInputs)
+		}
+		if err != nil {
+			rpcsLog.Debugf("Omitting spent outputs and fee of "+
+				"transaction %v: %v", txns[txIdx].Hash(), err)
+		} else {
+			addTxPrevOuts(s.cfg.ChainParams, rawTxn, mtx,
+				stxos[first:first+len(mtx.TxIn)], prevOutsInline)
+		}
+	}
+
+	if !inActiveChain {
+		return sideChainTxRawResult{TxRawResult: *rawTxn}, nil
+	}
+	return *rawTxn, nil
+}
+
+// sideChainTxRawResult is the getrawtransaction result for a transaction in a
+// block off the main chain.  It gives confirmations as 0, as Bitcoin Cash
+// Node does, where TxRawResult leaves out a 0.
+type sideChainTxRawResult struct {
+	btcjson.TxRawResult
+	Confirmations uint64 `json:"confirmations"`
+}
+
+// mempoolTxSpentOutputs returns the outputs the inputs of the passed mempool
+// transaction spend, from the UTXO set and the mempool, in the form the spend
+// journal holds them, or nil when one is not found, as when the transaction
+// was mined meanwhile.
+func mempoolTxSpentOutputs(mp *mempool.TxPool, tx *bchutil.Tx) []blockchain.SpentTxOut {
+	view, err := mp.FetchInputUtxos(tx)
+	if err != nil {
+		return nil
+	}
+	txIns := tx.MsgTx().TxIn
+	stxos := make([]blockchain.SpentTxOut, len(txIns))
+	for i, txIn := range txIns {
+		entry := view.LookupEntry(txIn.PreviousOutPoint)
+		if entry == nil || entry.IsSpent() {
+			return nil
+		}
+
+		// The spend journal stores token data in front of the script.
+		pkScript := entry.PkScript()
+		if tokenData := entry.TokenData(); !tokenData.IsEmpty() {
+			buf := tokenData.TokenDataBuffer()
+			buf.Write(pkScript)
+			pkScript = buf.Bytes()
+		}
+		stxos[i] = blockchain.SpentTxOut{
+			Amount:     entry.Amount(),
+			PkScript:   pkScript,
+			Height:     entry.BlockHeight(),
+			IsCoinBase: entry.IsCoinBase(),
+		}
+	}
+	return stxos
 }
 
 // handleGetTxOut handles gettxout commands.
@@ -4144,21 +4628,8 @@ func handleVerifyTxOutProof(s *rpcServer, cmd interface{}, closeNotifier <-chan 
 	}
 
 	// The matches only count when the proof has as many transactions as
-	// the block.  The count follows the header in the stored block, and
-	// the check is skipped when the block data can't be read.
-	var numTx uint64
-	err = s.cfg.DB.View(func(dbTx database.Tx) error {
-		countBytes, err := dbTx.FetchBlockRegion(&database.BlockRegion{
-			Hash:   &blkHash,
-			Offset: wire.MaxBlockHeaderPayload,
-			Len:    wire.MaxVarIntPayload,
-		})
-		if err != nil {
-			return err
-		}
-		numTx, err = wire.ReadVarInt(bytes.NewReader(countBytes), 0)
-		return err
-	})
+	// the block.  The check is skipped when the block data can't be read.
+	numTx, err := fetchBlockTxCount(s.cfg.DB, &blkHash)
 	if err == nil && numTx != uint64(msg.Transactions) {
 		return []string{}, nil
 	}
@@ -4508,9 +4979,15 @@ func handleSearchRawTransactions(s *rpcServer, cmd interface{}, closeNotifier <-
 		}
 	}
 
+	// Only false or 0 and true or 1 are verbose levels here, which the type
+	// leaves to the command since getrawtransaction also takes 2.
+	c := cmd.(*btcjson.SearchRawTransactionsCmd)
+	if c.Verbose != nil && (*c.Verbose < 0 || *c.Verbose > 1) {
+		return nil, rpcInvalidError("Invalid verbose level %d", *c.Verbose)
+	}
+
 	// Override the flag for including extra previous output information in
 	// each input if needed.
-	c := cmd.(*btcjson.SearchRawTransactionsCmd)
 	vinExtra := false
 	if c.VinExtra != nil {
 		vinExtra = *c.VinExtra != 0
