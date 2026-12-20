@@ -98,6 +98,12 @@ var (
 		"time", "transactions/add", "prevblock", "coinbase/append",
 	}
 
+	// gbtMutableFieldsNoTime is gbtMutableFields without "time", used when
+	// mintime == maxtime and only one timestamp is valid for the template.
+	gbtMutableFieldsNoTime = []string{
+		"transactions/add", "prevblock", "coinbase/append",
+	}
+
 	// gbtCoinbaseAux describes additional data that miners should include
 	// in the coinbase signature script.  It is declared here to avoid the
 	// overhead of creating a new object on every invocation for constant
@@ -412,6 +418,7 @@ type gbtWorkState struct {
 	maxSigChecks  uint32
 	maxBlockSize  uint64
 	targetTime    int64
+	nextTicks     int64
 
 	// maxBlockTime returns the latest accepted time of a block on the
 	// passed block.  When it is nil, the limit before the upgrade to
@@ -3068,6 +3075,7 @@ func (state *gbtWorkState) updateBlockTemplate(s *rpcServer, useCoinbaseValue bo
 		state.maxSigChecks = template.MaxSigChecks
 		state.maxBlockSize = template.MaxBlockSize
 		state.targetTime = prevTicks.NextInterval
+		state.nextTicks = prevTicks.Ticks + prevTicks.NextInterval
 
 		rpcsLog.Debugf("Generated block template (timestamp %v, "+
 			"target %s, merkle root %s)",
@@ -3232,10 +3240,17 @@ func (state *gbtWorkState) blockTemplateResult(useCoinbaseValue bool, submitOld 
 	//  Omitting CoinbaseTxn -> coinbase, generation
 	targetDifficulty := fmt.Sprintf("%064x", blockchain.CompactToBig(header.Bits))
 	templateID := encodeTemplateID(state.prevHash, state.lastGenerated)
+	minTimeUnix := state.minTimestamp.Unix()
+	maxTimeUnix := maxTime.Unix()
+	mutable := gbtMutableFields
+	if minTimeUnix == maxTimeUnix {
+		mutable = gbtMutableFieldsNoTime
+	}
 	reply := btcjson.GetBlockTemplateResult{
 		Bits:          strconv.FormatInt(int64(header.Bits), 16),
 		CurTime:       header.Timestamp.Unix(),
 		Height:        int64(template.Height),
+		Ticks:         state.nextTicks,
 		TargetTime:    state.targetTime,
 		PreviousHash:  header.PrevBlock.String(),
 		SigOpLimit:    int64(template.MaxSigChecks),
@@ -3247,9 +3262,9 @@ func (state *gbtWorkState) blockTemplateResult(useCoinbaseValue bool, submitOld 
 		LongPollID:    templateID,
 		SubmitOld:     submitOld,
 		Target:        targetDifficulty,
-		MinTime:       state.minTimestamp.Unix(),
-		MaxTime:       maxTime.Unix(),
-		Mutable:       gbtMutableFields,
+		MinTime:       minTimeUnix,
+		MaxTime:       maxTimeUnix,
+		Mutable:       mutable,
 		NonceRange:    gbtNonceRange,
 		Capabilities:  gbtCapabilities,
 	}

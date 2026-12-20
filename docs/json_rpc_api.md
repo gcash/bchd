@@ -242,7 +242,7 @@ as in Bitcoin Cash Node:
   60-second block (`block_postactivation_height`,
   `block_postactivation_hash`) of the main chain, or null until they exist.
 - getmininginfo: `target_time` and `next_target_time`.
-- getblocktemplate: `target_time`, the target time of the block to be solved.
+- getblocktemplate: `ticks` (the ticks of the block to be solved), `target_time` (its target time), `maxtime` (latest accepted timestamp), and `"time"` omitted from `mutable` when `mintime == maxtime`.
 - getrawtransaction and gettxout: `confirmations_ticks`.
 
 <a name="MethodDetails" />

@@ -261,6 +261,7 @@ type GetBlockTemplateResult struct {
 	Bits          string                     `json:"bits"`
 	CurTime       int64                      `json:"curtime"`
 	Height        int64                      `json:"height"`
+	Ticks         int64                      `json:"ticks"`
 	TargetTime    int64                      `json:"target_time"`
 	PreviousHash  string                     `json:"previousblockhash"`
 	SigOpLimit    int64                      `json:"sigoplimit,omitempty"` // The sigchecks limit, under BCHN's name

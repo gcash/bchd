@@ -7,7 +7,9 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"slices"
 	"testing"
+	"time"
 
 	"github.com/gcash/bchd/blockchain"
 	"github.com/gcash/bchd/blockchain/indexers"
@@ -243,10 +245,14 @@ func TestChainInfoTickFields(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if tmpl.TargetTime != regime.nextTargetTime[tip] {
-				t.Errorf("%s: tip %d: getblocktemplate target_time "+
-					"%d, want %d", regime.name, tip,
-					tmpl.TargetTime, regime.nextTargetTime[tip])
+			wantNextTicks := regime.ticks[tip] + regime.nextTargetTime[tip]
+			if tmpl.TargetTime != regime.nextTargetTime[tip] ||
+				tmpl.Ticks != wantNextTicks {
+
+				t.Errorf("%s: tip %d: getblocktemplate ticks %d, "+
+					"target_time %d, want %d and %d", regime.name, tip,
+					tmpl.Ticks, tmpl.TargetTime, wantNextTicks,
+					regime.nextTargetTime[tip])
 			}
 		}
 	}
@@ -431,5 +437,58 @@ func TestUpgradeNetName(t *testing.T) {
 			t.Errorf("%s: got %q, want %q", test.params.Name, got,
 				test.want)
 		}
+	}
+}
+
+// TestGetBlockTemplateMutableTime ensures getblocktemplate includes "time" in
+// mutable when mintime < maxtime and omits it when mintime == maxtime (the
+// transition floor where only mtp_prev + 1 is valid).
+func TestGetBlockTemplateMutableTime(t *testing.T) {
+	regime := tickRegimes()[1] // 1-minute blocks active from genesis
+	s := newTickTestServer(t, regime)
+	mineTestBlock(t, s.cfg.Chain, nil)
+	best := s.cfg.Chain.BestSnapshot()
+
+	state := s.gbtWorkState
+	state.Lock()
+	defer state.Unlock()
+	if err := state.updateBlockTemplate(s, true); err != nil {
+		t.Fatal(err)
+	}
+	minTime := state.minTimestamp
+
+	// Normal case: maxTime > minTime, so "time" is mutable.
+	state.maxBlockTime = func(*chainhash.Hash) (time.Time, error) {
+		return minTime.Add(time.Minute), nil
+	}
+	tmpl, err := state.blockTemplateResult(true, nil)
+	if err != nil {
+		t.Fatalf("normal template: %v", err)
+	}
+	if !slices.Contains(tmpl.Mutable, "time") {
+		t.Fatalf("mintime %d < maxtime %d: mutable %v lacks \"time\"",
+			tmpl.MinTime, tmpl.MaxTime, tmpl.Mutable)
+	}
+	if tmpl.Ticks != best.Ticks+best.NextBlockInterval {
+		t.Fatalf("ticks %d, want %d", tmpl.Ticks,
+			best.Ticks+best.NextBlockInterval)
+	}
+
+	// Pinned-time case: maxTime == minTime, template timestamp at minTime.
+	state.template.Block.Header.Timestamp = minTime
+	state.maxBlockTime = func(*chainhash.Hash) (time.Time, error) {
+		return minTime, nil
+	}
+	tmpl, err = state.blockTemplateResult(true, nil)
+	if err != nil {
+		t.Fatalf("pinned template: %v", err)
+	}
+	if slices.Contains(tmpl.Mutable, "time") {
+		t.Fatalf("mintime == maxtime (%d): mutable %v still has \"time\"",
+			tmpl.MinTime, tmpl.Mutable)
+	}
+	if tmpl.CurTime != tmpl.MinTime || tmpl.MinTime != tmpl.MaxTime {
+		t.Fatalf("curtime %d, mintime %d, maxtime %d; want all %d",
+			tmpl.CurTime, tmpl.MinTime, tmpl.MaxTime, minTime.Unix())
 	}
 }
