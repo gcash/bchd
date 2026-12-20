@@ -1077,6 +1077,18 @@ func (a *AddrManager) AddLocalAddress(na *wire.NetAddressV2, priority AddressPri
 	return nil
 }
 
+// SetLocalServices updates the service flags advertised for every registered
+// local address.
+func (a *AddrManager) SetLocalServices(services wire.ServiceFlag) {
+	a.lamtx.Lock()
+	defer a.lamtx.Unlock()
+	for _, la := range a.localAddresses {
+		naCopy := *la.NA
+		naCopy.Services = services
+		la.NA = &naCopy
+	}
+}
+
 // getReachabilityFrom returns the relative reachability of the provided local
 // address to the provided remote address.
 func getReachabilityFrom(localAddr, remoteAddr *wire.NetAddressV2) int {
