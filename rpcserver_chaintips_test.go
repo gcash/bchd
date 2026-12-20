@@ -32,7 +32,9 @@ func TestGetChainTipsRPC(t *testing.T) {
 
 	// Each block pays a different amount below what it may, so that no
 	// two coinbases are the same.  A branch of two blocks takes over from
-	// a1, then its second block is invalidated, which makes b1 the tip.
+	// a1, p1 forks off genesis two blocks below b2 so deep-reorg parking
+	// parks it, then b2 is invalidated, which makes b1 the tip, and c1
+	// forks off genesis one block below b1 (valid-headers, not parked).
 	a1 := solvedBlock(t, chain, 0, nil)
 	process(a1)
 	b1 := solvedBlock(t, chain, -1, genesis)
@@ -43,11 +45,13 @@ func TestGetChainTipsRPC(t *testing.T) {
 		msg.Header.Timestamp = b1.MsgBlock().Header.Timestamp.Add(time.Second)
 	})
 	process(b2)
-	c1 := solvedBlock(t, chain, -3, genesis)
-	process(c1)
+	p1 := solvedBlock(t, chain, -5, genesis)
+	process(p1)
 	if err := chain.InvalidateBlock(b2.Hash()); err != nil {
 		t.Fatal(err)
 	}
+	c1 := solvedBlock(t, chain, -3, genesis)
+	process(c1)
 	d2 := solvedBlock(t, chain, -4, nil)
 	header := d2.MsgBlock().Header
 	if _, _, err := chain.ProcessBlockHeaders([]*wire.BlockHeader{&header},
@@ -68,6 +72,7 @@ func TestGetChainTipsRPC(t *testing.T) {
 		{Height: 1, Hash: b1.Hash().String(), BranchLen: 0, Status: "active"},
 		{Height: 1, Hash: a1.Hash().String(), BranchLen: 1, Status: "valid-fork"},
 		{Height: 1, Hash: c1.Hash().String(), BranchLen: 1, Status: "valid-headers"},
+		{Height: 1, Hash: p1.Hash().String(), BranchLen: 1, Status: "parked"},
 	} {
 		want[tip.Hash] = tip
 	}

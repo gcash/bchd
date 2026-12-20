@@ -576,6 +576,7 @@ var helpDescsEnUS = map[string]string{
 		"'valid-fork' for a branch off it whose blocks were all fully validated, " +
 		"'valid-headers' for one whose blocks the node has but has not all fully validated, " +
 		"'headers-only' for one whose valid headers the node has but not every block, " +
+		"'parked' for one with a parked block, " +
 		"'invalid' for one with a block known to be invalid",
 
 	// GetConnectionCountCmd help.

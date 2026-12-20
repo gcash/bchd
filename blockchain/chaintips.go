@@ -36,6 +36,10 @@ const (
 	// has the valid headers of, but not every block.
 	ChainTipHeadersOnly
 
+	// ChainTipParked is the status of the tip of a branch with a parked
+	// block.
+	ChainTipParked
+
 	// ChainTipInvalid is the status of the tip of a branch with a block
 	// known to be invalid.
 	ChainTipInvalid
@@ -47,6 +51,7 @@ var chainTipStatusStrings = map[ChainTipStatus]string{
 	ChainTipValidFork:    "valid-fork",
 	ChainTipValidHeaders: "valid-headers",
 	ChainTipHeadersOnly:  "headers-only",
+	ChainTipParked:       "parked",
 	ChainTipInvalid:      "invalid",
 }
 
@@ -84,6 +89,8 @@ type ChainTip struct {
 //     (statusValidateFailed or statusInvalidAncestor), BCHN's
 //     BLOCK_FAILED_MASK, or the tip is a kept header whose chain has such a
 //     block.
+//   - parked: the block or an ancestor between it and the main chain is parked
+//     (statusParked), BCHN's isOnParkedChain().
 //   - headers-only: the tip is a kept header, which BCHN keeps in its block
 //     index without data and BCHD in the header tree, or a block without data
 //     (no statusDataStored), as a fastsync header is; BCHN's
@@ -94,8 +101,7 @@ type ChainTip struct {
 //     block index once its header passed the checks BCHN's
 //     BlockValidity::TREE stands for.
 //
-// BCHN's "parked" never applies, as BCHD doesn't park blocks, nor does its
-// "unknown".
+// BCHN's "unknown" never applies.
 //
 // This function is safe for concurrent access.
 func (b *BlockChain) ChainTips() []ChainTip {
@@ -133,6 +139,14 @@ func (b *BlockChain) ChainTips() []ChainTip {
 			Status:    status,
 		})
 	}
+	onParkedChain := func(node *blockNode) bool {
+		for n := node; n != nil && !b.bestChain.contains(n); n = n.parent {
+			if side[n].Parked() {
+				return true
+			}
+		}
+		return false
+	}
 	for node, status := range side {
 		if _, ok := builtOn[node]; ok {
 			continue
@@ -140,6 +154,8 @@ func (b *BlockChain) ChainTips() []ChainTip {
 		switch {
 		case status.KnownInvalid():
 			addTip(node, ChainTipInvalid)
+		case onParkedChain(node):
+			addTip(node, ChainTipParked)
 		case !status.HaveData():
 			addTip(node, ChainTipHeadersOnly)
 		case status.KnownValid():
@@ -152,9 +168,12 @@ func (b *BlockChain) ChainTips() []ChainTip {
 		if _, ok := builtOn[e.node]; ok {
 			continue
 		}
-		if b.headerChainInvalid(e.node) {
+		switch {
+		case b.headerChainInvalid(e.node):
 			addTip(e.node, ChainTipInvalid)
-		} else {
+		case onParkedChain(e.node):
+			addTip(e.node, ChainTipParked)
+		default:
 			addTip(e.node, ChainTipHeadersOnly)
 		}
 	}
