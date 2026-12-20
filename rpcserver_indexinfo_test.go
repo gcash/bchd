@@ -25,14 +25,15 @@ import (
 const indexInfoSlpStart = 1000
 
 // newIndexInfoTestServer returns an RPC server of a regtest chain that keeps a
-// transaction, a committed filter, an SLP and a BCMR index, the SLP index
-// starting after a block at height indexInfoSlpStart.
+// transaction, a committed filter, a script filter, an SLP and a BCMR index,
+// the SLP index starting after a block at height indexInfoSlpStart.
 func newIndexInfoTestServer(t *testing.T) *rpcServer {
 	t.Helper()
 	db := newRPCTestDB(t)
 	params := &chaincfg.RegressionNetParams
 	txIndex := indexers.NewTxIndex(db)
 	cfIndex := indexers.NewCfIndex(db, params)
+	scriptFilterIndex := indexers.NewScriptFilterIndex(db, params)
 	slpIndex := indexers.NewSlpIndex(db, &indexers.SlpConfig{
 		StartHash:    &chainhash.Hash{1},
 		StartHeight:  indexInfoSlpStart,
@@ -49,20 +50,21 @@ func newIndexInfoTestServer(t *testing.T) *rpcServer {
 		UtxoCacheMaxSize:   1 << 20,
 		ExcessiveBlockSize: 32000000,
 		IndexManager: indexers.NewManager(db, []indexers.Indexer{
-			txIndex, cfIndex, slpIndex, bcmrIndex,
+			txIndex, cfIndex, scriptFilterIndex, slpIndex, bcmrIndex,
 		}),
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
 	return &rpcServer{cfg: rpcserverConfig{
-		ChainParams: params,
-		Chain:       chain,
-		DB:          db,
-		TxIndex:     txIndex,
-		CfIndex:     cfIndex,
-		SlpIndex:    slpIndex,
-		BcmrIndex:   bcmrIndex,
+		ChainParams:       params,
+		Chain:             chain,
+		DB:                db,
+		TxIndex:           txIndex,
+		CfIndex:           cfIndex,
+		ScriptFilterIndex: scriptFilterIndex,
+		SlpIndex:          slpIndex,
+		BcmrIndex:         bcmrIndex,
 	}}
 }
 
@@ -106,10 +108,11 @@ func TestGetIndexInfo(t *testing.T) {
 	height := chain.BestSnapshot().Height
 
 	all := map[string]btcjson.GetIndexInfoResult{
-		"txindex":   {Synced: true, BestBlockHeight: height},
-		"cfindex":   {Synced: true, BestBlockHeight: height},
-		"slpindex":  {Synced: false, BestBlockHeight: indexInfoSlpStart},
-		"bcmrindex": {Synced: false, BestBlockHeight: height},
+		"txindex":           {Synced: true, BestBlockHeight: height},
+		"cfindex":           {Synced: true, BestBlockHeight: height},
+		"scriptfilterindex": {Synced: true, BestBlockHeight: height},
+		"slpindex":          {Synced: false, BestBlockHeight: indexInfoSlpStart},
+		"bcmrindex":         {Synced: false, BestBlockHeight: height},
 	}
 	tests := []struct {
 		name *string
@@ -119,6 +122,9 @@ func TestGetIndexInfo(t *testing.T) {
 		{btcjson.String(""), all},
 		{btcjson.String("txindex"), map[string]btcjson.GetIndexInfoResult{
 			"txindex": all["txindex"],
+		}},
+		{btcjson.String("scriptfilterindex"), map[string]btcjson.GetIndexInfoResult{
+			"scriptfilterindex": all["scriptfilterindex"],
 		}},
 		{btcjson.String("slpindex"), map[string]btcjson.GetIndexInfoResult{
 			"slpindex": all["slpindex"],

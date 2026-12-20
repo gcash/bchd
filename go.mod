@@ -9,7 +9,7 @@ require (
 	github.com/dchest/siphash v1.2.3
 	github.com/decred/dcrd/dcrec/secp256k1/v4 v4.4.1
 	github.com/gcash/bchlog v0.0.0-20261027020323-7b5704c0a60f
-	github.com/gcash/bchutil v0.0.0-20261028060706-e320ade87427
+	github.com/gcash/bchutil v0.0.0-20261210230352-e43f02b7a5ee
 	github.com/gcash/goleveldb v1.1.0
 	github.com/gcash/goslp v1.0.0
 	github.com/golang/glog v1.2.5
