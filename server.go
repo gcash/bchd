@@ -343,6 +343,9 @@ type server struct {
 	// scriptFilterIndex serves the script filter type, beside cfIndex.
 	scriptFilterIndex *indexers.ScriptFilterIndex
 
+	// rpaFilterIndex serves the input prefix filter type.
+	rpaFilterIndex *indexers.RPAFilterIndex
+
 	// The fee estimator keeps track of how long transactions are left in
 	// the mempool before they are mined into blocks.
 	feeEstimator *mempool.FeeEstimator
@@ -359,7 +362,13 @@ type server struct {
 	// build.
 	mempoolFilterBytes   []byte
 	mempoolFilterChanges uint64
-	mempoolFilterMtx     sync.Mutex
+
+	// mempoolRPAFilterBytes caches the input prefix filter (type 2) of the
+	// mempool that getcfmempool serves, as built when the mempool's change
+	// count was mempoolRPAFilterChanges.  Guarded by mempoolFilterMtx.
+	mempoolRPAFilterBytes   []byte
+	mempoolRPAFilterChanges uint64
+	mempoolFilterMtx        sync.Mutex
 
 	// scriptLeaves keeps the leaves of the block last asked about, so a
 	// peer that settles a disagreement over that block's script filter
@@ -950,6 +959,9 @@ func (sp *serverPeer) OnGetCFMemPool(_ *peer.Peer, msg *wire.MsgGetCFMempool) {
 	case msg.FilterType == wire.GCSFilterScripts && sp.server.mpFilters != nil:
 		filterBytes, err = sp.server.mempoolScriptFilter()
 
+	case msg.FilterType == wire.GCSFilterInputPrefix && !cfg.NoRPAFilters && !cfg.NoCFilters:
+		filterBytes, err = sp.server.mempoolRPAFilter()
+
 	default:
 		peerLog.Debugf("Mempool filter request for unknown filter: %v",
 			msg.FilterType)
@@ -961,7 +973,35 @@ func (sp *serverPeer) OnGetCFMemPool(_ *peer.Peer, msg *wire.MsgGetCFMempool) {
 	}
 	zeroHash := &chainhash.Hash{}
 	resp := wire.NewMsgCFilter(msg.FilterType, zeroHash, filterBytes)
-	sp.QueueMessage(resp, nil)
+	done := make(chan struct{}, 1)
+	sp.QueueMessage(resp, done)
+	<-done
+}
+
+// mempoolRPAFilter returns the input prefix filter (type 2) of the mempool,
+// serialized, which getcfmempool serves.  It builds the filter only when the
+// mempool changed since it was last built.  Callers must not modify the bytes.
+func (s *server) mempoolRPAFilter() ([]byte, error) {
+	s.mempoolFilterMtx.Lock()
+	defer s.mempoolFilterMtx.Unlock()
+
+	changes := s.txMemPool.Changes()
+	if s.mempoolRPAFilterBytes != nil && s.mempoolRPAFilterChanges == changes {
+		return s.mempoolRPAFilterBytes, nil
+	}
+
+	txDescs := s.txMemPool.TxDescs()
+	txs := make([]*wire.MsgTx, len(txDescs))
+	for i, txDesc := range txDescs {
+		txs[i] = txDesc.Tx.MsgTx()
+	}
+	filterBytes, err := builder.EncodeRPAFilter(builder.RPAValues(txs))
+	if err != nil {
+		return nil, err
+	}
+	s.mempoolRPAFilterBytes = filterBytes
+	s.mempoolRPAFilterChanges = changes
+	return filterBytes, nil
 }
 
 // mempoolFilter returns the regular filter of the mempool, serialized, which
@@ -1721,6 +1761,14 @@ func scriptFiltersWanted(cfg *config) bool {
 	return !cfg.NoScriptFilters && !cfg.NoCFilters && !cfg.FastSync && !cfg.Prune
 }
 
+// rpaFiltersWanted reports whether the node keeps the input prefix filter
+// index. It does by default, beside the committed filter index, unless that
+// index is off or the node keeps no old blocks: the index is built for every
+// block from genesis.
+func rpaFiltersWanted(cfg *config) bool {
+	return !cfg.NoRPAFilters && !cfg.NoCFilters && !cfg.FastSync && !cfg.Prune
+}
+
 // filterIndexFor returns the index that serves a filter type, or nil when this
 // node does not maintain it.
 func (s *server) filterIndexFor(filterType wire.FilterType) filterIndex {
@@ -1732,6 +1780,10 @@ func (s *server) filterIndexFor(filterType wire.FilterType) filterIndex {
 	case wire.GCSFilterScripts:
 		if s.scriptFilterIndex != nil {
 			return s.scriptFilterIndex
+		}
+	case wire.GCSFilterInputPrefix:
+		if s.rpaFilterIndex != nil {
+			return s.rpaFilterIndex
 		}
 	}
 	return nil
@@ -4758,6 +4810,16 @@ func newServer(listenAddrs, agentBlacklist, agentWhitelist []string, db database
 			indexes = append(indexes, s.scriptFilterIndex)
 		}
 	}
+	if rpaFiltersWanted(cfg) {
+		if prunedDB {
+			indxLog.Info("Input prefix filter index is disabled: the chain was " +
+				"pruned or fast synced before")
+		} else {
+			indxLog.Info("Input prefix filter index is enabled")
+			s.rpaFilterIndex = indexers.NewRPAFilterIndex(db, chainParams)
+			indexes = append(indexes, s.rpaFilterIndex)
+		}
+	}
 
 	// Create an index manager if any of the optional indexes are enabled.
 	var indexManager blockchain.IndexManager
@@ -5015,6 +5077,7 @@ func newServer(listenAddrs, agentBlacklist, agentWhitelist []string, db database
 			RPCAuthTimeout: cfg.RPCAuthTimeout,
 
 			ScriptFilterIndex: s.scriptFilterIndex,
+			RPAFilterIndex:    s.rpaFilterIndex,
 		})
 		if err != nil {
 			return nil, err

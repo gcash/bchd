@@ -527,13 +527,13 @@ var helpDescsEnUS = map[string]string{
 
 	// GetCFilterCmd help.
 	"getcfilter--synopsis":  "Returns a block's committed filter given its hash.",
-	"getcfilter-filtertype": "The type of filter to return (0=regular)",
+	"getcfilter-filtertype": "The type of filter to return (0=regular, 1=script, 2=input prefix)",
 	"getcfilter-hash":       "The hash of the block",
 	"getcfilter--result0":   "The block's committed filter",
 
 	// GetCFilterHeaderCmd help.
 	"getcfilterheader--synopsis":  "Returns a block's compact filter header given its hash.",
-	"getcfilterheader-filtertype": "The type of filter header to return (0=regular)",
+	"getcfilterheader-filtertype": "The type of filter header to return (0=regular, 1=script, 2=input prefix)",
 	"getcfilterheader-hash":       "The hash of the block",
 	"getcfilterheader--result0":   "The block's gcs filter header",
 
@@ -657,7 +657,7 @@ var helpDescsEnUS = map[string]string{
 	"getheaders--result0":      "Serialized block headers of all located blocks, limited to some arbitrary maximum number of hashes (currently 2000, which matches the wire protocol headers message, but this is not guaranteed)",
 
 	// GetIndexInfoCmd help.
-	"getindexinfo--synopsis":       "Returns the status of one or all of the indexes the node runs: txindex, addrindex, cfindex, scriptfilterindex, slpindex and bcmrindex, each named as the option that enables or drops it.",
+	"getindexinfo--synopsis":       "Returns the status of one or all of the indexes the node runs: txindex, addrindex, cfindex, scriptfilterindex, rpafilterindex, slpindex and bcmrindex, each named as the option that enables or drops it.",
 	"getindexinfo-indexname":       "Only the index of this name, or none if the node doesn't run it; an empty name lists all of them",
 	"getindexinfo--result0--desc":  "The status of each index, keyed by its name",
 	"getindexinfo--result0--key":   "The name of the index",
