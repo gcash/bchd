@@ -657,7 +657,7 @@ var helpDescsEnUS = map[string]string{
 	"getheaders--result0":      "Serialized block headers of all located blocks, limited to some arbitrary maximum number of hashes (currently 2000, which matches the wire protocol headers message, but this is not guaranteed)",
 
 	// GetIndexInfoCmd help.
-	"getindexinfo--synopsis":       "Returns the status of one or all of the indexes the node runs: txindex, addrindex, cfindex, slpindex and bcmrindex, each named as the option that enables or drops it.",
+	"getindexinfo--synopsis":       "Returns the status of one or all of the indexes the node runs: txindex, addrindex, cfindex, scriptfilterindex, slpindex and bcmrindex, each named as the option that enables or drops it.",
 	"getindexinfo-indexname":       "Only the index of this name, or none if the node doesn't run it; an empty name lists all of them",
 	"getindexinfo--result0--desc":  "The status of each index, keyed by its name",
 	"getindexinfo--result0--key":   "The name of the index",

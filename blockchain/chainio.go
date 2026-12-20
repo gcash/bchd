@@ -1321,6 +1321,18 @@ func dbFetchBlockchainType(dbTx database.Tx) []byte {
 	return dbTx.Metadata().Get(blockchainTypeKeyName)
 }
 
+// IsPrunedDB reports whether the blockchain database was ever run in prune or
+// fast sync mode.
+func IsPrunedDB(db database.DB) (bool, error) {
+	var pruned bool
+	err := db.View(func(dbTx database.Tx) error {
+		pruned = bytes.Equal(dbFetchBlockchainType(dbTx),
+			prunedBlockchainEntryValue)
+		return nil
+	})
+	return pruned, err
+}
+
 // dbPutPruneHeight uses an existing database transaction to
 // update the prune height.
 func dbPutPruneHeight(dbTx database.Tx, height uint32) error {
