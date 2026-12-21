@@ -41,21 +41,27 @@ type upgrade2027Block struct {
 	height int32
 }
 
-// nextBlockSubsidy returns the subsidy of the block after the one with the
-// passed hash and height on the node's best chain.
-func (h *Harness) nextBlockSubsidy(prevHash *chainhash.Hash,
-	prevHeight int32) (int64, error) {
+// TickSchedule returns the tick schedule for the block after the one with the
+// passed hash and height on the node's best chain, for use with CreateBlock.
+func (h *Harness) TickSchedule(prevHash *chainhash.Hash,
+	prevHeight int32) (blockchain.TickSchedule, error) {
+
+	h.Lock()
+	defer h.Unlock()
+	return h.tickScheduleLocked(prevHash, prevHeight)
+}
+
+// tickScheduleLocked returns the tick schedule for the block after the one
+// with the passed hash and height.  It must be called with h.Lock held.
+func (h *Harness) tickScheduleLocked(prevHash *chainhash.Hash,
+	prevHeight int32) (blockchain.TickSchedule, error) {
 
 	activation, err := h.upgrade2027Height(prevHash, prevHeight)
 	if err != nil {
-		return 0, err
+		return blockchain.TickSchedule{}, err
 	}
-	interval := int64(600)
-	if activation >= 0 {
-		interval = 60
-	}
-	ticks := heightToTicks(activation, prevHeight+1)
-	return blockchain.CalcBlockSubsidy(ticks, interval, h.ActiveNet), nil
+	return blockchain.NewTickSchedule(prevHeight+1, activation,
+		activation >= 0), nil
 }
 
 // heightToTicks returns the ticks of the block at the passed height on a
@@ -132,13 +138,21 @@ func (h *Harness) upgrade2027Height(prevHash *chainhash.Hash,
 	if h.upgrade2027Time >= Upgrade2027Never {
 		return -1, nil
 	}
-	if b := h.upgrade2027Block; b != nil && b.height <= prevHeight {
-		hash, err := h.Node.GetBlockHash(int64(b.height))
-		if err != nil {
-			return 0, err
-		}
-		if *hash == b.hash {
-			return b.height, nil
+	onMainChain := false
+	if mainHash, err := h.Node.GetBlockHash(int64(prevHeight)); err == nil &&
+		*mainHash == *prevHash {
+
+		onMainChain = true
+	}
+	if onMainChain {
+		if b := h.upgrade2027Block; b != nil && b.height <= prevHeight {
+			hash, err := h.Node.GetBlockHash(int64(b.height))
+			if err != nil {
+				return 0, err
+			}
+			if *hash == b.hash {
+				return b.height, nil
+			}
 		}
 	}
 
@@ -171,7 +185,7 @@ func (h *Harness) upgrade2027Height(prevHash *chainhash.Hash,
 		activation = prevHeight - int32(i)
 		i++
 	}
-	if activation >= 0 {
+	if activation >= 0 && onMainChain {
 		h.upgrade2027Block = &upgrade2027Block{
 			hash:   hashes[prevHeight-activation],
 			height: activation,

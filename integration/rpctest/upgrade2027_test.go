@@ -7,6 +7,11 @@ package rpctest
 import (
 	"slices"
 	"testing"
+	"time"
+
+	"github.com/gcash/bchd/blockchain"
+	"github.com/gcash/bchd/chaincfg"
+	"github.com/gcash/bchutil"
 )
 
 // TestUpgrade2027DefaultArg checks that a harness passes the never activating
@@ -104,6 +109,40 @@ func TestUpgrade2027ArgTime(t *testing.T) {
 	for _, test := range tests {
 		if got := upgrade2027ArgTime(test.args); got != test.want {
 			t.Errorf("%q: got %d, want %d", test.args, got, test.want)
+		}
+	}
+}
+
+// TestCreateBlockTickScheduleSubsidy ensures CreateBlock pays the 600-tick
+// subsidy with a zero schedule or at/before activation and the 60-tick subsidy
+// after activation.
+func TestCreateBlockTickScheduleSubsidy(t *testing.T) {
+	params := &chaincfg.RegressionNetParams
+	addr, err := bchutil.NewAddressPubKeyHash(make([]byte, 20), params)
+	if err != nil {
+		t.Fatal(err)
+	}
+	prev := bchutil.NewBlock(params.GenesisBlock)
+	prev.SetHeight(4)
+
+	tests := []struct {
+		name     string
+		schedule blockchain.TickSchedule
+		want     int64
+	}{
+		{"zero schedule", blockchain.TickSchedule{}, 5000000000},
+		{"at activation block", blockchain.NewTickSchedule(5, 5, true), 5000000000},
+		{"after activation block", blockchain.NewTickSchedule(5, 4, true), 500000000},
+	}
+	for _, test := range tests {
+		blk, err := CreateBlock(prev, nil, 4, time.Unix(1700000000, 0),
+			addr, nil, params, test.schedule)
+		if err != nil {
+			t.Fatalf("%s: CreateBlock: %v", test.name, err)
+		}
+		if got := blk.Transactions()[0].MsgTx().TxOut[0].Value; got != test.want {
+			t.Errorf("%s: coinbase value %d, want %d", test.name, got,
+				test.want)
 		}
 	}
 }

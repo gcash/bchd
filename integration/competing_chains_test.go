@@ -55,9 +55,13 @@ func TestCompetingChains(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	sched, err := h1.TickSchedule(mined[17], 18)
+	if err != nil {
+		t.Fatal(err)
+	}
 	fork, err := rpctest.CreateBlock(parentBlock, nil, parent.Header.Version,
 		parent.Header.Timestamp.Add(time.Second), addr, nil,
-		&chaincfg.SimNetParams)
+		&chaincfg.SimNetParams, sched)
 	if err != nil {
 		t.Fatal(err)
 	}

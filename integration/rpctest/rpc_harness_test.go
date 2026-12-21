@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/gcash/bchd/blockchain"
 	"github.com/gcash/bchd/chaincfg"
 	"github.com/gcash/bchd/chaincfg/chainhash"
 	"github.com/gcash/bchd/txscript"
@@ -36,10 +37,12 @@ func coinbaseSubsidies(t *testing.T, h *Harness, height int32) bchutil.Amount {
 		if err != nil {
 			t.Fatalf("unable to get block hash: %v", err)
 		}
-		subsidy, err := h.nextBlockSubsidy(hash, prevHeight)
+		sched, err := h.TickSchedule(hash, prevHeight)
 		if err != nil {
-			t.Fatalf("unable to get subsidy: %v", err)
+			t.Fatalf("unable to get tick schedule: %v", err)
 		}
+		subsidy := blockchain.CalcBlockSubsidy(sched.NextBlockTicks(),
+			sched.BlockInterval(prevHeight+1), h.ActiveNet)
 		total += bchutil.Amount(subsidy)
 	}
 	return total

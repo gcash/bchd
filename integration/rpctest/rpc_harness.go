@@ -15,10 +15,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/gcash/bchd/blockchain"
 	"github.com/gcash/bchd/chaincfg"
 	"github.com/gcash/bchd/chaincfg/chainhash"
 	"github.com/gcash/bchd/rpcclient"
-	"github.com/gcash/bchd/txscript"
 	"github.com/gcash/bchd/wire"
 	"github.com/gcash/bchutil"
 )
@@ -550,23 +550,17 @@ func (h *Harness) GenerateAndSubmitBlockWithCustomCoinbaseOutputs(
 	prevBlock := bchutil.NewBlock(mBlock)
 	prevBlock.SetHeight(prevBlockHeight)
 
-	// Pay the wallet the subsidy of the node's tick schedule, which
-	// CreateBlock does not know.
+	var schedule blockchain.TickSchedule
 	if len(mineTo) == 0 {
-		subsidy, err := h.nextBlockSubsidy(prevBlockHash, prevBlockHeight)
+		schedule, err = h.tickScheduleLocked(prevBlockHash, prevBlockHeight)
 		if err != nil {
 			return nil, err
 		}
-		pkScript, err := txscript.PayToAddrScript(h.wallet.coinbaseAddr)
-		if err != nil {
-			return nil, err
-		}
-		mineTo = []wire.TxOut{{Value: subsidy, PkScript: pkScript}}
 	}
 
 	// Create a new block including the specified transactions
 	newBlock, err := CreateBlock(prevBlock, txns, blockVersion,
-		blockTime, h.wallet.coinbaseAddr, mineTo, h.ActiveNet)
+		blockTime, h.wallet.coinbaseAddr, mineTo, h.ActiveNet, schedule)
 	if err != nil {
 		return nil, err
 	}
