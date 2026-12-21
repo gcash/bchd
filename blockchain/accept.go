@@ -86,7 +86,9 @@ func (b *BlockChain) maybeAcceptBlock(block *bchutil.Block, prevHash *chainhash.
 				b.upgrade2027ActivationTime)
 		}
 		newNode.status = statusDataStored
-		newNode.received = uint32(time.Now().Unix())
+		if newNode.received == 0 {
+			newNode.received = uint32(time.Now().Unix())
+		}
 
 		// A block whose chain would take more than one block off the
 		// main chain is parked, as in Bitcoin Cash Node, so that its

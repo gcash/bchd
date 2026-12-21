@@ -103,6 +103,7 @@ func (b *BlockChain) parkedChainUsable(node, fork *blockNode, attachNodes *list.
 	log.Infof("Unpark chain up to block %v as it has accumulated enough "+
 		"PoW", node.hash)
 	b.unparkNodes(attachNodes)
+	b.refreshBestParked()
 	return true
 }
 
@@ -120,15 +121,38 @@ func (b *BlockChain) onParkedChain(node *blockNode) bool {
 }
 
 // noteParked makes the node the tip of the best parked chain if it is on a
-// parked chain and has more work than the one before.
+// valid parked chain and has more work than the one before (or replaces a
+// stale bestParked that is no longer parked or valid).
 //
 // This function MUST be called with the chain state lock held (for writes).
 func (b *BlockChain) noteParked(node *blockNode) {
-	if !b.onParkedChain(node) {
+	if !b.onParkedChain(node) || b.index.NodeStatus(node).KnownInvalid() {
 		return
 	}
-	if b.bestParked == nil || node.workSum.Cmp(b.bestParked.workSum) > 0 {
+	if b.bestParked == nil || !b.onParkedChain(b.bestParked) ||
+		b.index.NodeStatus(b.bestParked).KnownInvalid() ||
+		node.workSum.Cmp(b.bestParked.workSum) > 0 {
+
 		b.bestParked = node
+	}
+}
+
+// refreshBestParked recomputes bestParked from the known tips above the main
+// chain when the recorded bestParked is no longer valid and parked.
+//
+// This function MUST be called with the chain state lock held (for writes).
+func (b *BlockChain) refreshBestParked() {
+	if b.bestParked == nil {
+		return
+	}
+	if b.onParkedChain(b.bestParked) &&
+		!b.index.NodeStatus(b.bestParked).KnownInvalid() {
+
+		return
+	}
+	b.bestParked = nil
+	for _, n := range b.index.tipsAbove(b.bestChain.Tip()) {
+		b.noteParked(n)
 	}
 }
 
@@ -262,11 +286,12 @@ func (b *BlockChain) UnparkBlock(hash *chainhash.Hash) error {
 	for _, n := range descendants {
 		unpark(n)
 	}
+	b.refreshBestParked()
 	b.chainLock.Unlock()
 	log.Debugf("Unparked block %v (height %d) and the blocks built on it",
 		node.hash, node.height)
 
-	err := b.reorganizeToBest(append([]*blockNode{node}, descendants...))
+	err := b.reorganizeToBestKnown()
 
 	if writeErr := b.index.flushToDB(); writeErr != nil {
 		log.Warnf("Error flushing block index changes to disk: %v", writeErr)

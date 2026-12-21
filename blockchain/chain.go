@@ -1361,6 +1361,7 @@ func (b *BlockChain) reorganizeChain(detachNodes, attachNodes *list.List) error 
 					dn := de.Value.(*blockNode)
 					b.index.SetStatusFlags(dn, statusInvalidAncestor)
 				}
+				b.refreshBestParked()
 			}
 			return err
 		}
@@ -2223,6 +2224,7 @@ func (b *BlockChain) invalidateBlock(hash *chainhash.Hash) error {
 		b.index.SetStatusFlags(n, statusInvalidAncestor)
 		b.index.UnsetStatusFlags(n, statusValid)
 	}
+	b.refreshBestParked()
 	b.chainLock.Unlock()
 
 	// Another chain can have more work than the main chain now.
@@ -2307,7 +2309,7 @@ func (b *BlockChain) reconsiderBlock(hash *chainhash.Hash) error {
 
 	// Processing the block connects at most that block, and the blocks
 	// built on it can make a better chain.
-	err = b.reorganizeToBest(b.index.descendants(firstNode))
+	err = b.reorganizeToBestKnown()
 
 	if writeErr := b.index.flushToDB(); writeErr != nil {
 		log.Warnf("Error flushing block index changes to disk: %v", writeErr)
@@ -3218,6 +3220,22 @@ func New(config *Config) (*BlockChain, error) {
 				log.Errorf("fast sync UTXO set failed: %v", err)
 			}
 		}()
+	} else if len(b.index.tipsAbove(b.bestChain.Tip())) > 0 {
+		// Re-evaluate stored side chains (for example a parked chain
+		// that now qualifies for automatic unparking under the current
+		// flags), as Bitcoin Cash Node's startup ActivateBestChain does.
+		if err := b.reorganizeToBestKnown(); err != nil {
+			return nil, err
+		}
+		if writeErr := b.index.flushToDB(); writeErr != nil {
+			log.Warnf("Error flushing block index changes to disk: %v", writeErr)
+		}
+		b.chainLock.Lock()
+		b.bestParked = nil
+		for _, n := range b.index.tipsAbove(b.bestChain.Tip()) {
+			b.noteParked(n)
+		}
+		b.chainLock.Unlock()
 	}
 
 	if b.maxReorgTicks < 0 {

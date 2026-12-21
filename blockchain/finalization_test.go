@@ -703,3 +703,34 @@ func TestMaxReorgTicks(t *testing.T) {
 		t.Fatalf("maxReorgTicks=180 finalized height %v, want %d", got, want.height)
 	}
 }
+
+// TestFindBlockToFinalizeBackwardClockStep ensures a backward wall-clock step
+// between two blocks does not prevent finalizing an older-received descendant,
+// matching Bitcoin Cash Node's downward scan from the candidate.
+func TestFindBlockToFinalizeBackwardClockStep(t *testing.T) {
+	chain := newFakeChain(&chaincfg.RegressionNetParams)
+	chain.maxReorgTicks = DefaultMaxReorgTicks
+	chain.finalizationDelay = time.Hour
+	now := int64(1700010000)
+	chain.startTime = now - 7200
+
+	node := chain.bestChain.Genesis()
+	nodes := []*blockNode{node}
+	for i := 1; i <= 15; i++ {
+		node = newFakeNode(node, 1, chain.chainParams.PowLimitBits,
+			time.Unix(1700000000+int64(i)*600, 0))
+		node.received = uint32(now - 5000 + int64(i)*10)
+		chain.bestChain.SetTip(node)
+		nodes = append(nodes, node)
+	}
+	// Simulate a backward wall-clock step: height 3 got a newer receive
+	// time than height 4 and 5 (not yet aged), while height 5 has aged.
+	nodes[3].received = uint32(now - 100)
+	nodes[4].received = uint32(now - 4000)
+	nodes[5].received = uint32(now - 4000)
+
+	got := chain.findBlockToFinalize(chain.bestChain.Tip(), now)
+	if got != nodes[5] {
+		t.Fatalf("backward clock step: finalized %v, want height 5", got)
+	}
+}

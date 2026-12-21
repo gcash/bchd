@@ -846,3 +846,91 @@ func TestBestParkedHeight(t *testing.T) {
 		t.Fatalf("best parked height %d once connected", height)
 	}
 }
+
+// TestUnparkBlockSiblingAndInvalidFallback ensures UnparkBlock switches to a
+// higher-work sibling branch under an unparked ancestor and falls back to the
+// best valid candidate when a higher-work candidate fails validation, matching
+// Bitcoin Cash Node's ActivateBestChain.
+func TestUnparkBlockSiblingAndInvalidFallback(t *testing.T) {
+	noUnparking := func(c *Config) { c.NoAutomaticUnparking = true }
+
+	// Case 1: unparking A5 clears statusParked on ancestor A3, making a
+	// higher-work sibling branch A3 -> B4 -> B5 -> B6 (whose own blocks do
+	// not carry statusParked) the best chain.
+	noAutoOrDeep := func(c *Config) {
+		c.NoAutomaticUnparking = true
+		c.NoParkDeepReorg = true
+	}
+	p := newParkingTest(t, upgrade2027Never, 10, noAutoOrDeep)
+	branchA := p.mine(p.main[8], 1) // height 9 (below tip 10, not parked)
+	if err := p.chain.ParkBlock(branchA[0].Hash()); err != nil {
+		t.Fatal(err)
+	}
+	branchA = append(branchA, p.mine(branchA[0], 2)...) // heights 10, 11
+	branchB := p.mine(branchA[0], 3)                    // heights 10, 11, 12 (more work than branchA)
+	p.requireTip(p.main[10], "parked branches")
+	if err := p.chain.UnparkBlock(last(branchA).Hash()); err != nil {
+		t.Fatal(err)
+	}
+	p.requireTip(last(branchB), "higher-work sibling under unparked ancestor")
+	p.requireNoParkedMainChain()
+
+	// Case 2: unparking a branch whose highest-work tip is invalid falls
+	// back to the valid parent block rather than aborting with an error.
+	p = newParkingTest(t, upgrade2027Never, 10, noUnparking)
+	branch := p.mine(p.main[8], 3) // heights 9, 10, 11 (more work than main[10])
+	height := p.node(last(branch)).height
+	bad := procTestBlock(t, last(branch).MsgBlock(), height,
+		childSubsidy(p.chain, last(branch))+1, p.params.PowLimitBits, nil)
+	if _, _, err := p.chain.ProcessBlock(bad, BFNone); err != nil {
+		t.Fatalf("ProcessBlock(bad parked tip): %v", err)
+	}
+	p.requireTip(p.main[10], "parked branch with invalid tip")
+	if err := p.chain.UnparkBlock(branch[0].Hash()); err != nil {
+		t.Fatalf("UnparkBlock should fall back past invalid tip: %v", err)
+	}
+	p.requireTip(last(branch), "valid ancestor of invalid unparked tip")
+	p.requireNoParkedMainChain()
+}
+
+// TestBestParkedHeightAfterInvalidation ensures invalidating the recorded
+// bestParked chain does not permanently poison BestParkedHeight when another
+// valid parked chain exists.
+func TestBestParkedHeightAfterInvalidation(t *testing.T) {
+	noUnparking := func(c *Config) { c.NoAutomaticUnparking = true }
+	p := newParkingTest(t, upgrade2027Never, 10, noUnparking)
+	tall := p.mine(p.main[8], 5)    // height 13
+	shorter := p.mine(p.main[7], 5) // height 12
+	if height := p.chain.BestParkedHeight(); height != 13 {
+		t.Fatalf("best parked height %d, want 13", height)
+	}
+	if err := p.chain.InvalidateBlock(tall[0].Hash()); err != nil {
+		t.Fatal(err)
+	}
+	if height := p.chain.BestParkedHeight(); height != 12 {
+		t.Fatalf("best parked height after invalidating taller parked chain: %d, want 12",
+			height)
+	}
+	if err := p.chain.UnparkBlock(shorter[0].Hash()); err != nil {
+		t.Fatal(err)
+	}
+	p.requireTip(last(shorter), "unparked second parked chain")
+	if height := p.chain.BestParkedHeight(); height != -1 {
+		t.Fatalf("best parked height after unparking: %d, want -1", height)
+	}
+}
+
+// TestParkingRestartAutoUnpark ensures restarting with automatic unparking
+// enabled immediately switches to a parked chain that already has enough work.
+func TestParkingRestartAutoUnpark(t *testing.T) {
+	noUnparking := func(c *Config) { c.NoAutomaticUnparking = true }
+	p := newParkingTest(t, upgrade2027Never, 10, noUnparking)
+	// Fork 2 deep needs > 11 blocks (i.e. 4 blocks on top of main[8]).
+	branch := p.mine(p.main[8], 4)
+	p.requireTip(p.main[10], "parked while automatic unparking is off")
+
+	// Restart with automatic unparking enabled: chain switches immediately.
+	p.reopen(nil)
+	p.requireTip(last(branch), "auto-unparked on restart")
+	p.requireNoParkedMainChain()
+}

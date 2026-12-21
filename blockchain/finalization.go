@@ -56,29 +56,21 @@ func (b *BlockChain) findBlockToFinalize(tip *blockNode, now int64) *blockNode {
 	}
 
 	candidate := b.bestChain.nodeByTickDepth(b.maxReorgTicks)
-	if candidate == nil || candidate == b.finalizedNode {
+	if candidate == nil ||
+		(b.finalizedNode != nil && candidate.height <= b.finalizedNode.height) {
+
 		return nil
 	}
-	if known(candidate) {
-		return candidate
-	}
 
-	// A block is only accepted after its parent, so receive times don't
-	// decrease along the chain.  Scan up from the finalized block rather
-	// than down from the candidate, which can be far during a sync.
-	height := int32(0)
-	if b.finalizedNode != nil {
-		height = b.finalizedNode.height + 1
-	}
-	var found *blockNode
-	for ; height < candidate.height; height++ {
-		node := b.bestChain.nodeByHeight(height)
-		if !known(node) {
-			break
+	// Walk down from the candidate to the finalized block, as Bitcoin Cash
+	// Node does, so a backward wall-clock step between two blocks does not
+	// stop an older block behind it from being finalized.
+	for node := candidate; node != nil && node != b.finalizedNode; node = node.parent {
+		if known(node) {
+			return node
 		}
-		found = node
 	}
-	return found
+	return nil
 }
 
 // maybeFinalize finalizes the block found by findBlockToFinalize for the new
@@ -181,7 +173,7 @@ func (b *BlockChain) FinalizeBlock(hash *chainhash.Hash) error {
 	// The blocks built on it can make a better chain, whose parked blocks
 	// are unparked at once, as in Bitcoin Cash Node, since the main chain
 	// then has no work past the fork.
-	err = b.reorganizeToBest(b.index.descendants(node))
+	err = b.reorganizeToBestKnown()
 
 	if writeErr := b.index.flushToDB(); writeErr != nil {
 		log.Warnf("Error flushing block index changes to disk: %v", writeErr)
@@ -261,12 +253,15 @@ func (b *BlockChain) finalizeBlock(node *blockNode) (bool, error) {
 			b.index.SetStatusFlags(n, oldStatus[i]&statusValid)
 		}
 
+		b.refreshBestParked()
+
 		// The reorganization can have written the marks.
 		if writeErr := b.index.flushToDB(); writeErr != nil {
 			log.Warnf("Error flushing block index changes to disk: %v", writeErr)
 		}
 		return false, err
 	}
+	b.refreshBestParked()
 	if err := b.index.flushToDB(); err != nil {
 		log.Warnf("Error flushing block index changes to disk: %v", err)
 	}

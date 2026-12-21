@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"math/big"
 	"slices"
+	"time"
 
 	"github.com/gcash/bchd/chaincfg/chainhash"
 	"github.com/gcash/bchd/wire"
@@ -435,6 +436,7 @@ func (b *BlockChain) processBlockHeader(header *wire.BlockHeader, peerID int32, 
 	}
 
 	node := newBlockNode(header, prevNode, b.upgrade2027ActivationTime)
+	node.received = uint32(time.Now().Unix())
 	if !b.headers.add(node, peerID, b.bestChain.Tip().workSum) {
 		return nil, false, errHeaderTreeFull
 	}
