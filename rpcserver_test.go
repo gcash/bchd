@@ -400,8 +400,9 @@ func getBlockTestReply(blk *bchutil.Block) btcjson.GetBlockVerboseResult {
 func getBlockTestTxns(t *testing.T, blk *bchutil.Block) []btcjson.TxRawResult {
 	t.Helper()
 
+	confirmationsTicks := int64(getBlockTestBestHeight-blk.Height()+1) * 600
 	rawTxns, err := createBlockTxRawResults(&chaincfg.MainNetParams, blk,
-		blk.Hash().String(), getBlockTestBestHeight)
+		blk.Hash().String(), getBlockTestBestHeight, confirmationsTicks)
 	if err != nil {
 		t.Fatalf("unable to create transaction results: %v", err)
 	}

@@ -2228,7 +2228,7 @@ func handleGetBlock(s *rpcServer, cmd interface{}, closeNotifier <-chan struct{}
 		blockReply.Tx = txNames
 	} else {
 		rawTxns, err := createBlockTxRawResults(params, blk,
-			hash.String(), best.Height)
+			hash.String(), best.Height, blockReply.ConfirmationsTicks)
 		if err != nil {
 			return nil, err
 		}
@@ -2282,7 +2282,8 @@ func handleGetBlock(s *rpcServer, cmd interface{}, closeNotifier <-chan struct{}
 // createBlockTxRawResults returns the raw transaction JSON objects for all of
 // the transactions in the passed block, which must have its height set.
 func createBlockTxRawResults(chainParams *chaincfg.Params, blk *bchutil.Block,
-	blkHash string, chainHeight int32) ([]btcjson.TxRawResult, error) {
+	blkHash string, chainHeight int32,
+	confirmationsTicks int64) ([]btcjson.TxRawResult, error) {
 
 	blockHeader := &blk.MsgBlock().Header
 	txns := blk.Transactions()
@@ -2294,6 +2295,7 @@ func createBlockTxRawResults(chainParams *chaincfg.Params, blk *bchutil.Block,
 		if err != nil {
 			return nil, err
 		}
+		rawTxn.ConfirmationsTicks = confirmationsTicks
 		rawTxns[i] = *rawTxn
 	}
 
@@ -3828,7 +3830,13 @@ func handleGetIndexInfo(s *rpcServer, cmd interface{}, closeNotifier <-chan stru
 	// since the chain stores them together and updates its snapshot only
 	// after, so a block connected meanwhile doesn't make an index look
 	// ahead of the chain.
-	result := make(map[string]btcjson.GetIndexInfoResult)
+	type indexTip struct {
+		name   string
+		hash   *chainhash.Hash
+		height int32
+		synced bool
+	}
+	var tips []indexTip
 	err := s.cfg.DB.View(func(dbTx database.Tx) error {
 		bestHash, err := blockchain.DBFetchBestHash(dbTx)
 		if err != nil {
@@ -3852,20 +3860,29 @@ func handleGetIndexInfo(s *rpcServer, cmd interface{}, closeNotifier <-chan stru
 				}
 				synced = !pending
 			}
-			var bestTicks int64
-			if ticks, err := s.cfg.Chain.BlockTicksByHash(hash); err == nil {
-				bestTicks = ticks.Ticks
-			}
-			result[index.name] = btcjson.GetIndexInfoResult{
-				Synced:          synced,
-				BestBlockHeight: height,
-				BestBlockTicks:  bestTicks,
-			}
+			tips = append(tips, indexTip{
+				name:   index.name,
+				hash:   hash,
+				height: height,
+				synced: synced,
+			})
 		}
 		return nil
 	})
 	if err != nil {
 		return nil, internalRPCError(err.Error(), "Failed to read the index tips")
+	}
+	result := make(map[string]btcjson.GetIndexInfoResult, len(tips))
+	for _, tip := range tips {
+		var bestTicks int64
+		if ticks, err := s.cfg.Chain.BlockTicksByHash(tip.hash); err == nil {
+			bestTicks = ticks.Ticks
+		}
+		result[tip.name] = btcjson.GetIndexInfoResult{
+			Synced:          tip.synced,
+			BestBlockHeight: tip.height,
+			BestBlockTicks:  bestTicks,
+		}
 	}
 	return result, nil
 }
