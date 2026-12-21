@@ -55,8 +55,7 @@ func (n *interopNode) mustCall(t *testing.T, result any, method string,
 	}
 }
 
-// interopHeader holds fields of getblockheader.  Both nodes report all but
-// the median time past, which only BCHN reports.
+// interopHeader holds fields of getblockheader that both nodes report.
 type interopHeader struct {
 	Hash           string `json:"hash"`
 	Height         int32  `json:"height"`
@@ -777,8 +776,6 @@ func TestBCHNInterop(t *testing.T) {
 			n.mustCall(t, &hash, "getblockhash", height)
 			n.mustCall(t, &headers[i], "getblockheader", hash)
 		}
-		// bchd's getblockheader has no mediantime.
-		headers[0].MedianTime = 0
 		if headers[0] != headers[1] {
 			t.Fatalf("block %d: BCHN %+v, bchd %+v", height,
 				headers[0], headers[1])
