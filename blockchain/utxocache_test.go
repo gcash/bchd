@@ -9,6 +9,7 @@ import (
 	"runtime"
 	"slices"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -18,6 +19,7 @@ import (
 	"github.com/gcash/bchd/database"
 	"github.com/gcash/bchd/txscript"
 	"github.com/gcash/bchd/wire"
+	"github.com/gcash/bchlog"
 	"github.com/gcash/bchutil"
 )
 
@@ -1159,4 +1161,222 @@ func TestAllocSize(t *testing.T) {
 			t.Errorf("allocSize(%d) = %d, want %d", n, got, want)
 		}
 	}
+}
+
+// TestUtxoViewpointPruneClearsFlags verifies that UtxoViewpoint.prune clears
+// both tfModified and tfFresh idempotently instead of toggling tfModified back
+// on or leaving tfFresh set on repeated commits of the same view.
+func TestUtxoViewpointPruneClearsFlags(t *testing.T) {
+	view := NewUtxoViewpoint()
+	op := wire.OutPoint{Hash: chainhash.Hash{1}, Index: 0}
+	view.entries[op] = &UtxoEntry{
+		amount:      1000,
+		pkScript:    opTrueScript,
+		blockHeight: 1,
+		packedFlags: tfModified | tfFresh,
+	}
+
+	view.prune()
+	e := view.LookupEntry(op)
+	if e == nil {
+		t.Fatal("unspent entry was unexpectedly removed by prune")
+	}
+	if e.isModified() || e.isFresh() {
+		t.Fatalf("after first prune: modified=%v fresh=%v, want false false",
+			e.isModified(), e.isFresh())
+	}
+
+	// A second prune on the untouched entry must leave both flags cleared.
+	view.prune()
+	e = view.LookupEntry(op)
+	if e == nil {
+		t.Fatal("unspent entry was unexpectedly removed by second prune")
+	}
+	if e.isModified() || e.isFresh() {
+		t.Fatalf("after second prune: modified=%v fresh=%v, want false false",
+			e.isModified(), e.isFresh())
+	}
+}
+
+// TestUtxoCache_MultiBlockReorgNoOverwriteWarning ensures that multi-block
+// reorganizations (which reuse a single UtxoViewpoint across multiple
+// Commit/prune calls) do not trigger false "attempted to overwrite existing
+// unspent entry" warnings and leave the UTXO cache and flushed DB consistent.
+func TestUtxoCache_MultiBlockReorgNoOverwriteWarning(t *testing.T) {
+	chain, params, tearDown := utxoCacheTestChain("TestUtxoCache_MultiBlockReorgNoOverwriteWarning")
+	defer tearDown()
+	chain.parkDeepReorg = false
+
+	var logBuf bytes.Buffer
+	backend := bchlog.NewBackend(&logBuf)
+	logger := backend.Logger("CHAN")
+	logger.SetLevel(bchlog.LevelWarn)
+	oldLog := log
+	UseLogger(logger)
+	t.Cleanup(func() { UseLogger(oldLog) })
+
+	// addBranchBlock builds a block like addBlock but tags the coinbase so
+	// competing branches at the same height produce distinct coinbase txids.
+	addBranchBlock := func(prev *bchutil.Block, tag int64, spends []*spendableOut) (*bchutil.Block, []*spendableOut) {
+		t.Helper()
+		blockHeight := prev.Height() + 1
+		txns := make([]*wire.MsgTx, 0, 1+len(spends))
+
+		coinbaseScript, err := txscript.NewScriptBuilder().
+			AddInt64(int64(blockHeight)).
+			AddInt64(tag).Script()
+		if err != nil {
+			t.Fatal(err)
+		}
+		cb := wire.NewMsgTx(1)
+		cb.AddTxIn(&wire.TxIn{
+			PreviousOutPoint: *wire.NewOutPoint(&chainhash.Hash{}, wire.MaxPrevOutIndex),
+			Sequence:         wire.MaxTxInSequenceNum,
+			SignatureScript:  coinbaseScript,
+		})
+		cb.AddTxOut(&wire.TxOut{
+			Value:    legacySubsidy(blockHeight, chain.chainParams),
+			PkScript: opTrueScript,
+		})
+		if size := cb.SerializeSize(); size < MagneticAnomalyMinTransactionSize {
+			cb.TxIn[0].SignatureScript = append(cb.TxIn[0].SignatureScript,
+				make([]byte, MagneticAnomalyMinTransactionSize-size)...)
+		}
+		txns = append(txns, cb)
+
+		for _, spend := range spends {
+			spendTx := wire.NewMsgTx(1)
+			spendTx.AddTxIn(&wire.TxIn{
+				PreviousOutPoint: spend.prevOut,
+				Sequence:         wire.MaxTxInSequenceNum,
+			})
+			spendTx.AddTxOut(wire.NewTxOut(int64(spend.amount-lowFee),
+				opTrueScript, wire.TokenData{}))
+			spendTx.AddTxOut(wire.NewTxOut(0, uniqueOpReturnScript(), wire.TokenData{}))
+			cb.TxOut[0].Value += int64(lowFee)
+			txns = append(txns, spendTx)
+		}
+		slices.SortFunc(txns[1:], func(a, b *wire.MsgTx) int {
+			ha, hb := a.TxHash(), b.TxHash()
+			return ha.Compare(&hb)
+		})
+		outs := make([]*spendableOut, len(txns))
+		utilTxns := make([]*bchutil.Tx, len(txns))
+		for i, tx := range txns {
+			out := makeSpendableOutForTx(tx, 0)
+			outs[i] = &out
+			utilTxns[i] = bchutil.NewTx(tx)
+		}
+		merkles := BuildMerkleTreeStore(utilTxns)
+		ts := prev.MsgBlock().Header.Timestamp.Add(time.Duration(1+tag) * time.Second)
+		if blockHeight == 1 {
+			ts = time.Unix(time.Now().Unix(), 0)
+		}
+		block := bchutil.NewBlock(&wire.MsgBlock{
+			Header: wire.BlockHeader{
+				Version:    1,
+				PrevBlock:  *prev.Hash(),
+				MerkleRoot: *merkles[len(merkles)-1],
+				Bits:       chain.chainParams.PowLimitBits,
+				Timestamp:  ts,
+			},
+			Transactions: txns,
+		})
+		block.SetHeight(blockHeight)
+		if !solveBlock(&block.MsgBlock().Header) {
+			t.Fatalf("unable to solve block at height %d", blockHeight)
+		}
+		if _, _, err := chain.ProcessBlock(block, BFNone); err != nil {
+			t.Fatalf("ProcessBlock(%d, tag=%d): %v", blockHeight, tag, err)
+		}
+		return block, outs
+	}
+
+	// Build a common prefix (height 1..2) and flush to DB so the reorg
+	// exercises both flushed and cached entries.
+	genesis := bchutil.NewBlock(params.GenesisBlock)
+	base1, base1Outs := addBranchBlock(genesis, 1, nil)
+	base2, base2Outs := addBranchBlock(base1, 1, nil)
+	if err := chain.FlushCachedState(FlushRequired); err != nil {
+		t.Fatalf("FlushCachedState: %v", err)
+	}
+
+	// Branch A: 2 blocks (heights 3..4) spending base1Outs[0] in A1 and
+	// base2Outs[0] in A2.
+	a1, a1Outs := addBranchBlock(base2, 10, base1Outs)
+	a2, a2Outs := addBranchBlock(a1, 10, base2Outs)
+	if got := chain.BestSnapshot().Hash; got != *a2.Hash() {
+		t.Fatalf("expected tip at a2, got %v", got)
+	}
+
+	// Branch B: 3 blocks (heights 3..5) from base2, causing a 2-block detach
+	// and 3-block attach (5 Commit/prune calls on the same UtxoViewpoint).
+	b1, b1Outs := addBranchBlock(base2, 20, base1Outs)
+	b2, b2Outs := addBranchBlock(b1, 20, nil)
+	b3, b3Outs := addBranchBlock(b2, 20, nil)
+	if got := chain.BestSnapshot().Hash; got != *b3.Hash() {
+		t.Fatalf("expected tip at b3 after 2->3 reorg, got %v", got)
+	}
+
+	// Branch C: 4 blocks (heights 3..6) from base2, causing a 3-block detach
+	// and 4-block attach (7 Commit/prune calls on the same UtxoViewpoint).
+	c1, c1Outs := addBranchBlock(base2, 30, nil)
+	c2, c2Outs := addBranchBlock(c1, 30, base2Outs)
+	c3, c3Outs := addBranchBlock(c2, 30, nil)
+	c4, c4Outs := addBranchBlock(c3, 30, nil)
+	if got := chain.BestSnapshot().Hash; got != *c4.Hash() {
+		t.Fatalf("expected tip at c4 after 3->4 reorg, got %v", got)
+	}
+
+	if warnings := logBuf.String(); strings.Contains(warnings, "attempted to overwrite existing unspent entry") {
+		t.Fatalf("unexpected UTXO cache overwrite warning(s) during multi-block reorg:\n%s", warnings)
+	}
+
+	// Verify expected UTXO presence both before and after flushing to disk:
+	// - base1Outs[0] was restored when disconnecting branch B (not spent on C)
+	// - base2Outs[0] was spent on C2
+	// - branch A & B outputs are absent
+	// - branch C outputs are present
+	checkUtxos := func(stage string) {
+		t.Helper()
+		wantPresent := []wire.OutPoint{
+			base1Outs[0].prevOut,
+			c1Outs[0].prevOut,
+			c2Outs[0].prevOut,
+			c3Outs[0].prevOut,
+			c4Outs[0].prevOut,
+		}
+		for _, op := range wantPresent {
+			e, err := chain.FetchUtxoEntry(op)
+			if err != nil {
+				t.Fatalf("%s: FetchUtxoEntry(%v): %v", stage, op, err)
+			}
+			if e == nil || e.IsSpent() {
+				t.Errorf("%s: expected outpoint %v to be unspent", stage, op)
+			}
+		}
+		wantAbsent := []wire.OutPoint{
+			base2Outs[0].prevOut,
+			a1Outs[0].prevOut,
+			a2Outs[0].prevOut,
+			b1Outs[0].prevOut,
+			b2Outs[0].prevOut,
+			b3Outs[0].prevOut,
+		}
+		for _, op := range wantAbsent {
+			e, err := chain.FetchUtxoEntry(op)
+			if err != nil {
+				t.Fatalf("%s: FetchUtxoEntry(%v): %v", stage, op, err)
+			}
+			if e != nil && !e.IsSpent() {
+				t.Errorf("%s: expected outpoint %v to be spent/absent", stage, op)
+			}
+		}
+	}
+
+	checkUtxos("cached")
+	if err := chain.FlushCachedState(FlushRequired); err != nil {
+		t.Fatalf("FlushCachedState post-reorg: %v", err)
+	}
+	checkUtxos("flushed")
 }
