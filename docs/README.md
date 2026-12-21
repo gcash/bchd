@@ -129,11 +129,12 @@ delay, two hours by default, and blocks loaded from disk at startup count as
 first seen at startup. Nothing is finalized while the chain has less than the
 minimum chain work either. The finalized block is kept in memory only, so a
 restart clears it until the finalization delay has passed again. Both values
-can be changed, and a negative `--maxreorgdepth` turns finalization off:
+can be changed, and a negative `--maxreorgticks` turns finalization off
+(`--maxreorgdepth` is kept as a legacy alias in 600-tick units):
 
 ```
 [Application Options]
-maxreorgdepth=10
+maxreorgticks=6000
 finalizationdelay=7200
 ```
 
@@ -152,7 +153,7 @@ the other chain, do one of the following:
 2. Restart the node. This clears the finalized block until the finalization
    delay has passed again, so the node can switch to the other chain if it
    has more work. To turn finalization off entirely, start it with
-   `--maxreorgdepth=-1`.
+   `--maxreorgticks=-1` (or `--maxreorgdepth=-1`).
 
 `finalizeblock` refuses a block that conflicts with the finalized block, so
 it can only be used to switch to the other chain once finalization has moved

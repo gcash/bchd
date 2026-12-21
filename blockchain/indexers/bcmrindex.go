@@ -89,10 +89,11 @@ var (
 
 // BcmrUndoDepth is the number of the latest blocks whose undo records the
 // index keeps, the deepest reorganization it can follow.  bchd rejects a
-// reorganization below the blocks it finalized, --maxreorgdepth deep, 10 by
-// default, so it refuses a deeper --maxreorgdepth with the index.  A deeper
-// reorganization while finalization is off, or before it finalized a block,
-// fails and asks for the index to be rebuilt.
+// reorganization below the blocks it finalized (--maxreorgticks, 6000 ticks by
+// default), so it refuses a finalization depth above BcmrUndoDepth 1-minute
+// blocks (60,000 ticks) with the index.  A deeper reorganization while
+// finalization is off, or before it finalized a block, fails and asks for the
+// index to be rebuilt.
 const BcmrUndoDepth = 1000
 
 // bcmrUndoDepth is BcmrUndoDepth, which tests lower.

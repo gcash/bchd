@@ -161,7 +161,8 @@ type config struct {
 	SimNet                  bool          `long:"simnet" description:"Use the simulation test network"`
 	AddCheckpoints          []string      `long:"addcheckpoint" description:"Add a custom checkpoint.  Format: '<height>:<hash>'"`
 	DisableCheckpoints      bool          `long:"nocheckpoints" description:"Disable built-in checkpoints.  Don't do this unless you know what you're doing."`
-	MaxReorgDepth           int32         `long:"maxreorgdepth" description:"Depth at which main chain blocks are finalized, so that blocks forking the chain below them are rejected (-1 to disable)"`
+	MaxReorgTicks           *int64        `long:"maxreorgticks" description:"Depth in block ticks (seconds) at which main chain blocks are finalized, so that blocks forking the chain below them are rejected (-1 to disable, default: 6000)"`
+	MaxReorgDepth           *int32        `long:"maxreorgdepth" description:"Alias for --maxreorgticks in 600-tick (10-minute) units (-1 to disable); cannot be combined with --maxreorgticks"`
 	FinalizationDelay       int64         `long:"finalizationdelay" description:"Time in seconds a block must have been known, and the node running, before the block can be finalized"`
 	NoParkDeepReorg         bool          `long:"noparkdeepreorg" description:"Do not park a block that would cause a reorganization deeper than one block; such blocks are connected by most work alone"`
 	NoAutomaticUnparking    bool          `long:"noautomaticunparking" description:"Do not unpark a parked chain when it gains enough proof of work; it can then only be unparked with unparkblock"`
@@ -230,6 +231,7 @@ type config struct {
 	miningAddrs             []bchutil.Address
 	minRelayTxFee           bchutil.Amount
 	maxTxFee                bchutil.Amount
+	maxReorgTicks           int64
 	whitelists              []*net.IPNet
 	scanTxOutSetAllowNets   []*net.IPNet
 }
@@ -494,7 +496,6 @@ func loadConfig() (*config, []string, error) {
 		SlpCacheMaxSize:         defaultSlpCacheMaxSize,
 		SlpGraphSearch:          defaultSlpGraphSearch,
 		PruneDepth:              defaultPruneDepth,
-		MaxReorgDepth:           blockchain.DefaultMaxReorgDepth,
 		FinalizationDelay:       int64(blockchain.DefaultFinalizationDelay / time.Second),
 		TargetOutboundPeers:     defaultTargetOutboundPeers,
 		DBCacheSize:             defaultDBCacheSize,
@@ -691,11 +692,57 @@ func loadConfig() (*config, []string, error) {
 		return nil, nil, err
 	}
 
-	// The BCMR index can undo only its latest blocks, so the chain mustn't
-	// finalize blocks deeper than that.
-	if cfg.BcmrIndex && cfg.MaxReorgDepth > indexers.BcmrUndoDepth {
-		str := "%s: bcmrindex can not be used with a maxreorgdepth above %d"
-		err := fmt.Errorf(str, funcName, indexers.BcmrUndoDepth)
+	// Resolve finalization depth in ticks.  --maxreorgticks and its legacy
+	// 600-tick alias --maxreorgdepth cannot both be set.  Zero would
+	// finalize the tip itself and is refused; any negative value disables
+	// finalization.
+	if cfg.MaxReorgTicks != nil && cfg.MaxReorgDepth != nil {
+		str := "%s: maxreorgticks and maxreorgdepth can not both be set"
+		err := fmt.Errorf(str, funcName)
+		fmt.Fprintln(os.Stderr, err)
+		fmt.Fprintln(os.Stderr, usageMessage)
+		return nil, nil, err
+	}
+	switch {
+	case cfg.MaxReorgTicks != nil:
+		if *cfg.MaxReorgTicks == 0 {
+			str := "%s: The maxreorgticks option must be negative to " +
+				"disable finalization or at least 1 -- parsed [%d]"
+			err := fmt.Errorf(str, funcName, *cfg.MaxReorgTicks)
+			fmt.Fprintln(os.Stderr, err)
+			fmt.Fprintln(os.Stderr, usageMessage)
+			return nil, nil, err
+		}
+		cfg.maxReorgTicks = *cfg.MaxReorgTicks
+	case cfg.MaxReorgDepth != nil:
+		if *cfg.MaxReorgDepth == 0 {
+			str := "%s: The maxreorgdepth option must be negative to " +
+				"disable finalization or at least 1 -- parsed [%d]"
+			err := fmt.Errorf(str, funcName, *cfg.MaxReorgDepth)
+			fmt.Fprintln(os.Stderr, err)
+			fmt.Fprintln(os.Stderr, usageMessage)
+			return nil, nil, err
+		}
+		if *cfg.MaxReorgDepth < 0 {
+			cfg.maxReorgTicks = -1
+		} else {
+			cfg.maxReorgTicks = int64(*cfg.MaxReorgDepth) *
+				blockchain.LegacyBlockInterval
+		}
+	default:
+		cfg.maxReorgTicks = blockchain.DefaultMaxReorgTicks
+	}
+
+	// The BCMR index can undo only its latest BcmrUndoDepth blocks, which
+	// is 60 ticks per block after the May 2027 upgrade, so the chain
+	// mustn't finalize blocks deeper than that in ticks.
+	const maxBcmrReorgTicks = int64(indexers.BcmrUndoDepth) *
+		blockchain.Upgrade2027BlockInterval
+	if cfg.BcmrIndex && cfg.maxReorgTicks > maxBcmrReorgTicks {
+		str := "%s: bcmrindex can not be used with a finalization depth " +
+			"above %d ticks (%d blocks after the 1-minute block upgrade)"
+		err := fmt.Errorf(str, funcName, maxBcmrReorgTicks,
+			indexers.BcmrUndoDepth)
 		fmt.Fprintln(os.Stderr, err)
 		fmt.Fprintln(os.Stderr, usageMessage)
 		return nil, nil, err
@@ -828,17 +875,6 @@ func loadConfig() (*config, []string, error) {
 		str := "%s: The grpcmaxfilterentries option may not be less " +
 			"than 0 -- parsed [%d]"
 		err := fmt.Errorf(str, funcName, cfg.GrpcMaxFilterEntries)
-		fmt.Fprintln(os.Stderr, err)
-		fmt.Fprintln(os.Stderr, usageMessage)
-		return nil, nil, err
-	}
-
-	// Zero would finalize the tip itself and is the chain configuration's
-	// default, so it is refused.  Any negative depth disables finalization.
-	if cfg.MaxReorgDepth == 0 {
-		str := "%s: The maxreorgdepth option must be negative to " +
-			"disable finalization or at least 1 -- parsed [%d]"
-		err := fmt.Errorf(str, funcName, cfg.MaxReorgDepth)
 		fmt.Fprintln(os.Stderr, err)
 		fmt.Fprintln(os.Stderr, usageMessage)
 		return nil, nil, err

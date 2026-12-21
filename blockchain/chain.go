@@ -207,7 +207,7 @@ type BlockChain struct {
 	// finalizedNode is the main chain block below which the chain can no
 	// longer be reorged.  It is protected by the chain lock.
 	finalizedNode     *blockNode
-	maxReorgDepth     int32
+	maxReorgTicks     int64
 	finalizationDelay time.Duration
 	startTime         int64
 
@@ -2885,10 +2885,16 @@ type Config struct {
 	// the UTXO set in fast sync mode.
 	Proxy string
 
-	// MaxReorgDepth is the depth below the tip at which main chain blocks
-	// are finalized, so that blocks forking the chain before them are
-	// rejected.  Zero selects DefaultMaxReorgDepth and a negative value
+	// MaxReorgTicks is the depth in block ticks (seconds) below the tip at
+	// which main chain blocks are finalized, so that blocks forking the
+	// chain before them are rejected.  Zero falls back to MaxReorgDepth
+	// (or DefaultMaxReorgTicks when both are zero) and a negative value
 	// disables finalization.
+	MaxReorgTicks int64
+
+	// MaxReorgDepth is the legacy alias for MaxReorgTicks in 600-tick
+	// units, used when MaxReorgTicks is zero.  Zero selects
+	// DefaultMaxReorgTicks and a negative value disables finalization.
 	MaxReorgDepth int32
 
 	// FinalizationDelay is how long the node must have been running, and
@@ -3019,14 +3025,21 @@ func New(config *Config) (*BlockChain, error) {
 		fastSyncDataDir:     config.FastSyncDataDir,
 		fastSyncDone:        make(chan struct{}),
 		shutdownRequest:     make(chan struct{}),
-		maxReorgDepth:       config.MaxReorgDepth,
+		maxReorgTicks:       config.MaxReorgTicks,
 		finalizationDelay:   config.FinalizationDelay,
 		startTime:           time.Now().Unix(),
 		parkDeepReorg:       !config.NoParkDeepReorg,
 		automaticUnparking:  !config.NoAutomaticUnparking,
 	}
-	if b.maxReorgDepth == 0 {
-		b.maxReorgDepth = DefaultMaxReorgDepth
+	if b.maxReorgTicks == 0 {
+		switch {
+		case config.MaxReorgDepth < 0:
+			b.maxReorgTicks = -1
+		case config.MaxReorgDepth > 0:
+			b.maxReorgTicks = int64(config.MaxReorgDepth) * legacyBlockInterval
+		default:
+			b.maxReorgTicks = DefaultMaxReorgTicks
+		}
 	}
 	if b.finalizationDelay == 0 {
 		b.finalizationDelay = DefaultFinalizationDelay
@@ -3207,12 +3220,12 @@ func New(config *Config) (*BlockChain, error) {
 		}()
 	}
 
-	if b.maxReorgDepth < 0 {
+	if b.maxReorgTicks < 0 {
 		log.Info("Block finalization is disabled")
 	} else {
-		log.Infof("Blocks %d deep are finalized once known for %v, and "+
-			"blocks forking the chain below them are rejected",
-			b.maxReorgDepth, b.finalizationDelay)
+		log.Infof("Blocks %d ticks deep are finalized once known for %v, "+
+			"and blocks forking the chain below them are rejected",
+			b.maxReorgTicks, b.finalizationDelay)
 	}
 	switch {
 	case b.parkDeepReorg && b.automaticUnparking:

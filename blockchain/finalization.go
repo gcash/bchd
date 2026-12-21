@@ -12,11 +12,15 @@ import (
 )
 
 const (
-	// DefaultMaxReorgDepth is the default depth below the tip at which
-	// main chain blocks are finalized, so they can no longer be reorged.
-	// It counts 600-tick blocks, so it is 100 blocks once blocks are 60
-	// ticks apart.
+	// DefaultMaxReorgDepth is the default depth below the tip, in 600-tick
+	// blocks, at which main chain blocks are finalized.
 	DefaultMaxReorgDepth = 10
+
+	// DefaultMaxReorgTicks is the default depth below the tip, in block
+	// ticks (seconds), at which main chain blocks are finalized, so they
+	// can no longer be reorged: 6,000 ticks (10 legacy 10-minute blocks,
+	// or 100 1-minute blocks after the May 2027 upgrade).
+	DefaultMaxReorgTicks = DefaultMaxReorgDepth * legacyBlockInterval
 
 	// DefaultFinalizationDelay is the default time a block must have been
 	// known, and the node running, before the block can be finalized.
@@ -25,13 +29,13 @@ const (
 
 // findBlockToFinalize returns the block to finalize at time now, in Unix
 // seconds, with tip as the main chain tip, or nil.  This is the newest block
-// that is at least maxReorgDepth*600 ticks below the tip and has been known for
+// that is at least maxReorgTicks ticks below the tip and has been known for
 // the finalization delay.  Blocks loaded from disk count as known since startup.
 // Nothing is finalized while the tip has less than the minimum chain work.
 //
 // This function MUST be called with the chain state lock held (for reads).
 func (b *BlockChain) findBlockToFinalize(tip *blockNode, now int64) *blockNode {
-	if b.maxReorgDepth < 0 {
+	if b.maxReorgTicks < 0 {
 		return nil
 	}
 
@@ -51,8 +55,7 @@ func (b *BlockChain) findBlockToFinalize(tip *blockNode, now int64) *blockNode {
 		return now >= int64(n.received)+delay
 	}
 
-	depth := int64(b.maxReorgDepth) * legacyBlockInterval
-	candidate := b.bestChain.nodeByTickDepth(depth)
+	candidate := b.bestChain.nodeByTickDepth(b.maxReorgTicks)
 	if candidate == nil || candidate == b.finalizedNode {
 		return nil
 	}

@@ -174,16 +174,22 @@ func TestFinalizationOptions(t *testing.T) {
 
 	tests := []struct {
 		args  []string
-		depth int32
+		ticks int64
 		delay int64
 		ok    bool
 	}{
-		{[]string{"bchd"}, 10, 7200, true},
+		{[]string{"bchd"}, 6000, 7200, true},
+		{[]string{"bchd", "--maxreorgticks=-1"}, -1, 7200, true},
+		{[]string{"bchd", "--maxreorgticks=-5"}, -5, 7200, true},
+		{[]string{"bchd", "--maxreorgticks=180", "--finalizationdelay=0"}, 180, 0, true},
+		{[]string{"bchd", "--maxreorgticks=60000"}, 60000, 7200, true},
+		{[]string{"bchd", "--maxreorgticks=0"}, 0, 0, false},
 		{[]string{"bchd", "--maxreorgdepth=-1"}, -1, 7200, true},
-		{[]string{"bchd", "--maxreorgdepth=-5"}, -5, 7200, true},
-		{[]string{"bchd", "--maxreorgdepth=100", "--finalizationdelay=0"}, 100, 0, true},
-		{[]string{"bchd", "--finalizationdelay=-60"}, 10, -60, true},
+		{[]string{"bchd", "--maxreorgdepth=-5"}, -1, 7200, true},
+		{[]string{"bchd", "--maxreorgdepth=100", "--finalizationdelay=0"}, 60000, 0, true},
+		{[]string{"bchd", "--finalizationdelay=-60"}, 6000, -60, true},
 		{[]string{"bchd", "--maxreorgdepth=0"}, 0, 0, false},
+		{[]string{"bchd", "--maxreorgticks=6000", "--maxreorgdepth=10"}, 0, 0, false},
 	}
 	for _, test := range tests {
 		os.Args = append([]string{test.args[0],
@@ -199,11 +205,11 @@ func TestFinalizationOptions(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%v: %v", test.args, err)
 		}
-		if cfg.MaxReorgDepth != test.depth ||
+		if cfg.maxReorgTicks != test.ticks ||
 			cfg.FinalizationDelay != test.delay {
 
-			t.Errorf("%v: depth %d delay %d, want %d %d", test.args,
-				cfg.MaxReorgDepth, cfg.FinalizationDelay, test.depth,
+			t.Errorf("%v: ticks %d delay %d, want %d %d", test.args,
+				cfg.maxReorgTicks, cfg.FinalizationDelay, test.ticks,
 				test.delay)
 		}
 	}
@@ -267,7 +273,8 @@ func TestUpgrade2027ActivationTime(t *testing.T) {
 
 // TestBcmrIndexOptions checks the options that --bcmrindex can't be used
 // with: those that keep no blocks from before CashTokens activated, and a
-// --maxreorgdepth deeper than the index can undo.
+// finalization depth deeper than the index can undo (1,000 1-minute blocks =
+// 60,000 ticks).
 func TestBcmrIndexOptions(t *testing.T) {
 	// Keep the config file, data and logs out of the home directory.
 	tmpDir := t.TempDir()
@@ -278,9 +285,12 @@ func TestBcmrIndexOptions(t *testing.T) {
 		ok   bool
 	}{
 		{[]string{"--bcmrindex"}, true},
-		{[]string{"--bcmrindex", "--maxreorgdepth=1000"}, true},
+		{[]string{"--bcmrindex", "--maxreorgticks=60000"}, true},
+		{[]string{"--bcmrindex", "--maxreorgticks=-1"}, true},
+		{[]string{"--bcmrindex", "--maxreorgticks=60001"}, false},
+		{[]string{"--bcmrindex", "--maxreorgdepth=100"}, true},
 		{[]string{"--bcmrindex", "--maxreorgdepth=-1"}, true},
-		{[]string{"--bcmrindex", "--maxreorgdepth=1001"}, false},
+		{[]string{"--bcmrindex", "--maxreorgdepth=101"}, false},
 		{[]string{"--bcmrindex", "--prune"}, false},
 		{[]string{"--bcmrindex", "--fastsync"}, false},
 	}

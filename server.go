@@ -4861,7 +4861,7 @@ func newServer(listenAddrs, agentBlacklist, agentWhitelist []string, db database
 		Prune:              cfg.Prune,
 		PruneDepth:         cfg.PruneDepth,
 		ReIndexChainState:  cfg.ReIndexChainState,
-		MaxReorgDepth:      cfg.MaxReorgDepth,
+		MaxReorgTicks:      cfg.maxReorgTicks,
 		FinalizationDelay:  finalizationDelay,
 		FastSync:           cfg.FastSync,
 		FastSyncDataDir:    cfg.DataDir,

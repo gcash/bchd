@@ -182,7 +182,7 @@ func TestFinalizationDelay(t *testing.T) {
 
 	// A negative depth disables finalization.
 	chain.finalizedNode = nil
-	chain.maxReorgDepth = -1
+	chain.maxReorgTicks = -1
 	chain.maybeFinalize(tip, time.Now().Unix())
 	if chain.finalizedNode != nil {
 		t.Fatal("finalized a block with finalization disabled")
@@ -247,7 +247,7 @@ func TestReconsiderBeforeFinalized(t *testing.T) {
 // recent blocks lie between it and the tip, as during a sync.
 func TestFindBlockToFinalizeLongChain(t *testing.T) {
 	chain := newFakeChain(&chaincfg.RegressionNetParams)
-	chain.maxReorgDepth = DefaultMaxReorgDepth
+	chain.maxReorgTicks = DefaultMaxReorgTicks
 	chain.finalizationDelay = time.Hour
 	now := time.Now().Unix()
 	chain.startTime = now - 2*3600
@@ -264,7 +264,7 @@ func TestFindBlockToFinalizeLongChain(t *testing.T) {
 	tip := chain.bestChain.Tip()
 
 	// The reference walks down from the candidate.
-	want := tip.Ancestor(tip.height - chain.maxReorgDepth)
+	want := tip.Ancestor(tip.height - DefaultMaxReorgDepth)
 	for now < int64(want.received)+3600 {
 		want = want.parent
 	}
@@ -278,7 +278,7 @@ func TestFindBlockToFinalizeLongChain(t *testing.T) {
 
 	// Nothing is finalized while disabled.
 	chain.finalizedNode = nil
-	chain.maxReorgDepth = -1
+	chain.maxReorgTicks = -1
 	chain.maybeFinalize(tip, now)
 	if chain.finalizedNode != nil {
 		t.Fatal("finalized a block with finalization disabled")
@@ -415,7 +415,11 @@ func tickFinalizationChain(depth int32, delay time.Duration, now int64) *BlockCh
 	params := chaincfg.RegressionNetParams
 	params.MinimumChainWork = nil
 	chain := newFakeChain(&params)
-	chain.maxReorgDepth = depth
+	if depth < 0 {
+		chain.maxReorgTicks = -1
+	} else {
+		chain.maxReorgTicks = int64(depth) * legacyBlockInterval
+	}
 	chain.finalizationDelay = delay
 	chain.startTime = now - int64(delay/time.Second)
 	return chain
@@ -678,5 +682,24 @@ func TestFinalizationVectors(t *testing.T) {
 				t.Fatalf("finalized %v, want height %d", got, want)
 			}
 		})
+	}
+}
+
+// TestMaxReorgTicks ensures fine-grained tick depths (not multiples of 600)
+// finalize at the exact tick threshold after activation.
+func TestMaxReorgTicks(t *testing.T) {
+	now := time.Now().Unix()
+	activation := uint64(1700000000)
+	nodes := tickTestChain(nil, regularGaps(30), activation)
+	tip := nodes[len(nodes)-1]
+
+	chain := tickFinalizationChain(0, time.Hour, now)
+	chain.maxReorgTicks = 180 // 3 one-minute blocks
+	chain.bestChain = newChainView(tip)
+
+	got := chain.findBlockToFinalize(tip, now)
+	want := nodes[len(nodes)-4] // 3 * 60 = 180 ticks below tip
+	if got != want {
+		t.Fatalf("maxReorgTicks=180 finalized height %v, want %d", got, want.height)
 	}
 }
