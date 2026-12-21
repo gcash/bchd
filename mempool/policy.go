@@ -404,7 +404,12 @@ func checkTransactionStandard(tx *bchutil.Tx, blockTicks int64,
 	return nil
 }
 
-func CheckTransactionStandard(tx *bchutil.Tx, blockTicks int64, medianTimePast time.Time, dustRelayFee bchutil.Amount,
+// CheckTransactionStandardTicks performs a series of checks on a transaction
+// to ensure it is a "standard" transaction, comparing height-based lock times
+// against blockTicks (the ticks of the next block).  It was renamed from
+// CheckTransactionStandard so callers passing a block height as an untyped
+// constant fail to compile rather than silently passing heights as ticks.
+func CheckTransactionStandardTicks(tx *bchutil.Tx, blockTicks int64, medianTimePast time.Time, dustRelayFee bchutil.Amount,
 	maxTxVersion int32, upgrade9Active bool, upgrade12Active bool) error {
 	return checkTransactionStandard(tx, blockTicks, medianTimePast, dustRelayFee, maxTxVersion, upgrade9Active, upgrade12Active)
 }
