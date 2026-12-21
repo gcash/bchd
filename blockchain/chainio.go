@@ -1408,6 +1408,11 @@ func (b *BlockChain) checkUpgrade2027Time() error {
 		if ok && stored == effective {
 			return nil
 		}
+		if !ok && len(b.index.index) > 1 && b.upgrade2027TimeReached(effective) {
+			return fmt.Errorf("the database already has blocks past "+
+				"upgrade 2027 activation time %d validated without "+
+				"it -- use a fresh data directory", effective)
+		}
 		if ok && b.upgrade2027TimeReached(min(stored, effective)) {
 			hint := fmt.Sprintf("start bchd with "+
 				"--upgrade2027activationtime=%d", stored)

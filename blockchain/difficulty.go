@@ -362,9 +362,26 @@ func calcAsertTarget(anchorTarget *big.Int, anchorInterval, nextInterval,
 	target.Mul(target, new(big.Int).Add(bigRadix, factor))
 
 	// if shifts < 0: target >>= -shifts else: target <<= shifts
-	if shifts.Cmp(big.NewInt(0)) < 0 {
+	// Guard against extreme shifts from external callers: a right shift of
+	// 257+ bits clears any 256-bit target to 0 (clamped to 1), and a left
+	// shift of 256+ bits guarantees BitLen > 256 after Rsh(rbits), so
+	// clamping early avoids huge big.Int allocations while remaining exact.
+	if shifts.Sign() < 0 {
+		if shifts.Cmp(big.NewInt(-257)) <= 0 {
+			return big.NewInt(1)
+		}
 		target = target.Rsh(target, uint(-shifts.Int64()))
 	} else {
+		if shifts.Cmp(big.NewInt(256)) >= 0 {
+			if anchorInterval >= nextInterval {
+				return new(big.Int).Set(powLimit)
+			}
+			target = new(big.Int).Quo(powLimit, big.NewInt(nextInterval/anchorInterval))
+			if target.Sign() == 0 {
+				return big.NewInt(1)
+			}
+			return target
+		}
 		target = target.Lsh(target, uint(shifts.Int64()))
 	}
 

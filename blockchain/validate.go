@@ -730,7 +730,10 @@ func (b *BlockChain) CheckBlockHeaderContext(header *wire.BlockHeader) error {
 
 	flags := BFNone
 
-	err := checkBlockHeaderSanity(header, b.chainParams.PowLimit, b.timeSource, flags)
+	// The future-time check runs last in checkBlockHeaderContext so a
+	// header that is otherwise invalid is not exempted from peer
+	// penalization by ErrTimeTooNew.
+	err := checkBlockHeaderSanity(header, b.chainParams.PowLimit, nil, flags)
 	if err != nil {
 		return err
 	}
@@ -770,7 +773,9 @@ func (b *BlockChain) CheckBlockForRelay(block *bchutil.Block) error {
 	block.SetHeight(prevNode.height + 1)
 
 	// The sanity checks need no chain state, so they run without the lock.
-	err := checkBlockSanity(block, b.chainParams.PowLimit, b.timeSource, flags)
+	// Future-time validation is deferred to checkBlockContext so invalid
+	// blocks are not exempted from peer penalization by ErrTimeTooNew.
+	err := checkBlockSanity(block, b.chainParams.PowLimit, nil, flags)
 	if err != nil {
 		return err
 	}
@@ -1625,7 +1630,7 @@ func (b *BlockChain) CheckConnectBlockTemplate(block *bchutil.Block) error {
 		flags |= BFUpgrade9
 	}
 
-	err := checkBlockSanity(block, b.chainParams.PowLimit, b.timeSource, flags)
+	err := checkBlockSanity(block, b.chainParams.PowLimit, nil, flags)
 	if err != nil {
 		return err
 	}

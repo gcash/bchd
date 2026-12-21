@@ -170,7 +170,7 @@ func (b *BlockChain) processOrphans(hash *chainhash.Hash, flags BehaviorFlags) e
 				orphanFlags |= BFUnrequested
 			}
 			err := checkBlockSanity(orphan.block, b.chainParams.PowLimit,
-				b.timeSource, orphanFlags)
+				nil, orphanFlags)
 			if err == nil {
 				_, err = b.maybeAcceptBlock(orphan.block, prevHash,
 					prevNode, orphanFlags)
@@ -292,7 +292,10 @@ func (b *BlockChain) processBlock(block *bchutil.Block, flags BehaviorFlags) (bo
 	flags = b.heightFlags(block.Height(), flags)
 
 	// Perform preliminary sanity checks on the block and its transactions.
-	err := checkBlockSanity(block, b.chainParams.PowLimit, b.timeSource, flags)
+	// Future-time validation is deferred to checkBlockHeaderContext (or to
+	// the orphan path below) so invalid blocks stamped far in the future
+	// are rejected for their actual rule error rather than ErrTimeTooNew.
+	err := checkBlockSanity(block, b.chainParams.PowLimit, nil, flags)
 	if err != nil {
 		return false, false, err
 	}
@@ -303,6 +306,13 @@ func (b *BlockChain) processBlock(block *bchutil.Block, flags BehaviorFlags) (bo
 		return false, false, err
 	}
 	if !prevHashExists {
+		// Reject orphans stamped beyond the legacy 2-hour future limit
+		// after body sanity checks so they cannot fill the orphan pool
+		// without masking invalid-block errors.
+		if err := checkBlockHeaderSanity(&block.MsgBlock().Header,
+			b.chainParams.PowLimit, b.timeSource, flags); err != nil {
+			return false, false, err
+		}
 		if err := b.addOrphanBlock(block, flags); err != nil {
 			return false, false, err
 		}

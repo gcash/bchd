@@ -6,7 +6,9 @@ package blockchain
 
 import (
 	"encoding/json"
+	"errors"
 	"math"
+	"math/big"
 	"math/rand"
 	"os"
 	"path/filepath"
@@ -850,7 +852,8 @@ func TestUpgrade2027TimeStored(t *testing.T) {
 		t.Fatal("an override did not replace the stored time")
 	}
 
-	// A database without a stored time takes the one in effect.
+	// A database without a stored time refuses an activation time that its
+	// existing blocks already passed, and otherwise takes the one in effect.
 	db, err = database.Open(testDbType, dir, chaincfg.RegressionNetParams.Net)
 	if err != nil {
 		t.Fatalf("failed to open database: %v", err)
@@ -861,6 +864,9 @@ func TestUpgrade2027TimeStored(t *testing.T) {
 	db.Close()
 	if err != nil {
 		t.Fatalf("delete activation time: %v", err)
+	}
+	if _, err := reopen(dir, &reached, false); err == nil {
+		t.Fatal("opened pre-upgrade database whose blocks already passed effective time")
 	}
 	if _, err := reopen(dir, &later, false); err != nil {
 		t.Fatalf("failed to open without a stored time: %v", err)
@@ -965,5 +971,112 @@ func TestUpgrade2027ActivationNodeSibling(t *testing.T) {
 	}
 	if got := b.upgrade2027ActivationNode(actC); got != actC {
 		t.Fatalf("delayed actC: got %v, want %v", got, actC)
+	}
+}
+
+// TestFutureTimeCheckedAfterInvalidBlockRules ensures non-headers entry points
+// (CheckBlockHeaderContext, CheckBlockForRelay, ProcessBlock) reject an invalid
+// block stamped > now + 7200s with its actual consensus error rather than
+// ErrTimeTooNew, while a valid orphan stamped > now + 7200s still returns
+// ErrTimeTooNew.
+func TestFutureTimeCheckedAfterInvalidBlockRules(t *testing.T) {
+	dir := filepath.Join(t.TempDir(), "db")
+	chain, db, err := openTicksTestChain(t, dir, nil)
+	if err != nil {
+		t.Fatalf("openTicksTestChain: %v", err)
+	}
+	defer db.Close()
+
+	params := chain.chainParams
+	genesis := params.GenesisBlock
+	farFuture := time.Now().Add(4 * time.Hour).Truncate(time.Second)
+
+	// Invalid block (bad merkle root) stamped > 2 hours in the future.
+	badBlk := procTestBlock(t, genesis, 0,
+		CalcBlockSubsidy(LegacyBlockInterval, LegacyBlockInterval, params),
+		params.PowLimitBits, nil)
+	badBlk.MsgBlock().Header.Timestamp = farFuture
+	badBlk.MsgBlock().Header.MerkleRoot[0] ^= 0xff
+	// Re-solve PoW so header sanity PoW passes.
+	for checkProofOfWork(&badBlk.MsgBlock().Header, params.PowLimit, BFNone) != nil {
+		badBlk.MsgBlock().Header.Nonce++
+	}
+	if err := chain.CheckBlockForRelay(badBlk); err == nil {
+		t.Fatal("CheckBlockForRelay accepted bad merkle root")
+	} else {
+		var rerr RuleError
+		if !errors.As(err, &rerr) || rerr.ErrorCode != ErrBadMerkleRoot {
+			t.Fatalf("CheckBlockForRelay: got %v, want ErrBadMerkleRoot", err)
+		}
+	}
+	if _, _, err := chain.ProcessBlock(badBlk, BFNone); err == nil {
+		t.Fatal("ProcessBlock accepted bad merkle root")
+	} else {
+		var rerr RuleError
+		if !errors.As(err, &rerr) || rerr.ErrorCode != ErrBadMerkleRoot {
+			t.Fatalf("ProcessBlock: got %v, want ErrBadMerkleRoot", err)
+		}
+	}
+
+	// Header with unknown parent stamped > 2 hours in the future:
+	// ErrPreviousBlockUnknown precedes ErrTimeTooNew, matching ProcessBlockHeaders.
+	unknownHdr := badBlk.MsgBlock().Header
+	unknownHdr.PrevBlock[0] ^= 0xff
+	for checkProofOfWork(&unknownHdr, params.PowLimit, BFNone) != nil {
+		unknownHdr.Nonce++
+	}
+	if err := chain.CheckBlockHeaderContext(&unknownHdr); err == nil {
+		t.Fatal("CheckBlockHeaderContext accepted unknown parent")
+	} else {
+		var rerr RuleError
+		if !errors.As(err, &rerr) || rerr.ErrorCode != ErrPreviousBlockUnknown {
+			t.Fatalf("CheckBlockHeaderContext: got %v, want ErrPreviousBlockUnknown", err)
+		}
+	}
+
+	// A sanity-valid orphan stamped > 2 hours in the future is still
+	// rejected with ErrTimeTooNew rather than admitted to the orphan pool.
+	orphanBlk := procTestBlock(t, genesis, 0,
+		CalcBlockSubsidy(LegacyBlockInterval, LegacyBlockInterval, params),
+		params.PowLimitBits, nil)
+	orphanBlk.MsgBlock().Header.Timestamp = farFuture
+	orphanBlk.MsgBlock().Header.PrevBlock[0] ^= 0xff
+	for checkProofOfWork(&orphanBlk.MsgBlock().Header, params.PowLimit, BFNone) != nil {
+		orphanBlk.MsgBlock().Header.Nonce++
+	}
+	if _, _, err := chain.ProcessBlock(orphanBlk, BFNone); err == nil {
+		t.Fatal("ProcessBlock accepted far-future orphan")
+	} else {
+		var rerr RuleError
+		if !errors.As(err, &rerr) || rerr.ErrorCode != ErrTimeTooNew {
+			t.Fatalf("ProcessBlock(far-future orphan): got %v, want ErrTimeTooNew", err)
+		}
+	}
+}
+
+// TestCalcAsertTargetExtremeShifts ensures CalcAsertTarget handles extreme
+// positive and negative exponents without excessive allocation and clamps
+// accurately.
+func TestCalcAsertTargetExtremeShifts(t *testing.T) {
+	powLimit := chaincfg.MainNetParams.PowLimit
+	anchor := new(big.Int).Rsh(powLimit, 10)
+	const halfLife = int64(2 * 24 * 3600)
+
+	// Extreme positive tDelta (shifts >> 256): clamps to powLimit when
+	// anchorInterval >= nextInterval, and powLimit/(next/anchor) when <.
+	got := CalcAsertTarget(anchor, 600, 60, 1<<50, 0, halfLife, powLimit)
+	if got.Cmp(powLimit) != 0 {
+		t.Fatalf("extreme positive (600->60): got %x, want powLimit", got)
+	}
+	gotDiv := CalcAsertTarget(anchor, 60, 600, 1<<50, 0, halfLife, powLimit)
+	wantDiv := new(big.Int).Quo(powLimit, big.NewInt(10))
+	if gotDiv.Cmp(wantDiv) != 0 {
+		t.Fatalf("extreme positive (60->600): got %x, want %x", gotDiv, wantDiv)
+	}
+
+	// Extreme negative tDelta (shifts << -257): clamps to 1.
+	gotNeg := CalcAsertTarget(anchor, 600, 600, -(1 << 50), 0, halfLife, powLimit)
+	if gotNeg.Cmp(big.NewInt(1)) != 0 {
+		t.Fatalf("extreme negative: got %v, want 1", gotNeg)
 	}
 }
