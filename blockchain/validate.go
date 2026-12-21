@@ -497,20 +497,22 @@ func checkBlockHeaderSanity(header *wire.BlockHeader, powLimit *big.Int, timeSou
 	return nil
 }
 
-// maxBlockTime returns the latest timestamp of a block on prevNode that is
-// accepted when the clock reads now.  It is now plus 2 hours before the upgrade
-// to 1-minute blocks, and now plus 12 minutes after it.  When the median time
-// past of prevNode is already beyond that, only the earliest timestamp it
-// allows is accepted, so the chain can be extended and its lead shrinks, but
-// never one beyond now plus 2 hours.
-func maxBlockTime(prevNode *blockNode, now time.Time) time.Time {
+// CalcMaxBlockTime returns the latest timestamp accepted for a block when the
+// clock reads now, given the parent's median time past and whether the May
+// 2027 upgrade to 1-minute blocks applies to the block.  It is now plus 2
+// hours before the upgrade, and now plus 12 minutes after it.  When
+// prevMedianTime is already beyond that limit after the upgrade, only the
+// earliest timestamp it allows (prevMedianTime + 1s) is accepted so the chain
+// can still be extended while its lead shrinks, capped at now plus 2 hours.
+// prevMedianTime is only read when upgrade2027Active is true.
+func CalcMaxBlockTime(now, prevMedianTime time.Time, upgrade2027Active bool) time.Time {
 	now = time.Unix(now.Unix(), 0)
 	legacyLimit := now.Add(MaxTimeOffsetSeconds * time.Second)
-	if !isUpgrade2027Active(prevNode) {
+	if !upgrade2027Active {
 		return legacyLimit
 	}
 	limit := now.Add(Upgrade2027MaxTimeOffsetSeconds * time.Second)
-	medianTime := prevNode.CalcPastMedianTime()
+	medianTime := time.Unix(prevMedianTime.Unix(), 0)
 	if medianTime.After(limit) {
 		earliest := medianTime.Add(time.Second)
 		if earliest.After(legacyLimit) {
@@ -519,6 +521,15 @@ func maxBlockTime(prevNode *blockNode, now time.Time) time.Time {
 		return earliest
 	}
 	return limit
+}
+
+// maxBlockTime returns the latest timestamp of a block on prevNode that is
+// accepted when the clock reads now.
+func maxBlockTime(prevNode *blockNode, now time.Time) time.Time {
+	if !isUpgrade2027Active(prevNode) {
+		return CalcMaxBlockTime(now, time.Time{}, false)
+	}
+	return CalcMaxBlockTime(now, prevNode.CalcPastMedianTime(), true)
 }
 
 // MaxBlockTime returns the latest timestamp of a block on the block with the

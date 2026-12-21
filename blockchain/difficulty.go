@@ -318,11 +318,23 @@ func (b *BlockChain) calcAsertRequiredDifficulty(lastNode *blockNode, anchorBloc
 	return BigToCompact(target), nil
 }
 
-// calcAsertTarget returns the ASERT target for a block with the passed
-// target interval, given the target and interval of the anchor block, the
-// time since the parent of the anchor block and the ticks since the anchor
-// block, both up to the parent of the block.  The result is between 1 and
-// powLimit.
+// CalcAsertTarget computes the next ASERT proof-of-work target for a block
+// with target interval nextInterval (in ticks), given the anchor block's
+// target and interval (anchorTarget, anchorInterval), the elapsed seconds
+// since the anchor block's parent (tDelta), the ticks since the anchor block
+// up to the block's parent (tickDelta >= 0), the half-life in seconds
+// (halfLife > 0), and the network proof-of-work limit (powLimit).  Callers
+// must pass non-nil anchorTarget and powLimit, and positive anchorInterval,
+// nextInterval, and halfLife.  The returned target is clamped to [1, powLimit].
+func CalcAsertTarget(anchorTarget *big.Int, anchorInterval, nextInterval,
+	tDelta, tickDelta, halfLife int64, powLimit *big.Int) *big.Int {
+
+	return calcAsertTarget(anchorTarget, anchorInterval, nextInterval,
+		tDelta, tickDelta, halfLife, powLimit)
+}
+
+// calcAsertTarget implements the ASERT target computation exported by
+// CalcAsertTarget.
 func calcAsertTarget(anchorTarget *big.Int, anchorInterval, nextInterval,
 	tDelta, tickDelta, halfLife int64, powLimit *big.Int) *big.Int {
 

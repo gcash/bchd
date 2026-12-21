@@ -7,6 +7,8 @@ package blockchain
 import (
 	"encoding/json"
 	"errors"
+	"math"
+	"math/big"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -152,5 +154,51 @@ func TestFTLHeaderContext(t *testing.T) {
 			t.Errorf("%s: version 1 gave %v, want %v", test.name, err,
 				ErrBlockVersionTooOld)
 		}
+	}
+}
+
+// TestExportedUpgrade2027Helpers pins the signatures and basic behavior of the
+// pure helpers exported for light clients (neutrino).
+func TestExportedUpgrade2027Helpers(t *testing.T) {
+	if LegacyBlockInterval != 600 || Upgrade2027BlockInterval != 60 {
+		t.Fatalf("intervals %d, %d, want 600, 60",
+			LegacyBlockInterval, Upgrade2027BlockInterval)
+	}
+
+	if Upgrade2027Active(100, 101) || !Upgrade2027Active(100, 100) ||
+		Upgrade2027Active(math.MaxInt64, math.MaxUint64) {
+
+		t.Fatal("Upgrade2027Active mismatch")
+	}
+
+	// CalcMaxBlockTime must ignore prevMedianTime when inactive, and honor
+	// the 12-minute limit, MTP+1 floor, and 2-hour cap when active.
+	now := time.Unix(1800000000, 500_000_000)
+	farFuture := now.Add(10 * time.Hour)
+	if got := CalcMaxBlockTime(now, farFuture, false).Unix(); got != 1800000000+MaxTimeOffsetSeconds {
+		t.Fatalf("inactive CalcMaxBlockTime: got %d, want %d", got, 1800000000+MaxTimeOffsetSeconds)
+	}
+	if got := CalcMaxBlockTime(now, time.Unix(1800000000, 0), true).Unix(); got != 1800000000+Upgrade2027MaxTimeOffsetSeconds {
+		t.Fatalf("active normal CalcMaxBlockTime: got %d, want %d", got, 1800000000+Upgrade2027MaxTimeOffsetSeconds)
+	}
+	if got := CalcMaxBlockTime(now, time.Unix(1800001000, 999_000_000), true).Unix(); got != 1800001001 {
+		t.Fatalf("active MTP+1 CalcMaxBlockTime: got %d, want 1800001001", got)
+	}
+	if got := CalcMaxBlockTime(now, farFuture, true).Unix(); got != 1800000000+MaxTimeOffsetSeconds {
+		t.Fatalf("active 2h-cap CalcMaxBlockTime: got %d, want %d", got, 1800000000+MaxTimeOffsetSeconds)
+	}
+
+	// CalcAsertTarget delegates to calcAsertTarget and scales target by 10x
+	// when nextInterval drops from 600 to 60 with anchorTarget well below powLimit.
+	powLimit := chaincfg.MainNetParams.PowLimit
+	anchor := new(big.Int).Rsh(powLimit, 10)
+	const halfLife = 2 * 24 * 3600
+	t600 := CalcAsertTarget(anchor, LegacyBlockInterval, LegacyBlockInterval,
+		600, 0, halfLife, powLimit)
+	t60 := CalcAsertTarget(anchor, LegacyBlockInterval, Upgrade2027BlockInterval,
+		600, 0, halfLife, powLimit)
+	want := new(big.Int).Mul(t600, big.NewInt(10))
+	if t60.Cmp(want) != 0 {
+		t.Fatalf("CalcAsertTarget 60s = %x, want 10x 600s (%x)", t60, want)
 	}
 }

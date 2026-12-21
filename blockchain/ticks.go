@@ -20,15 +20,29 @@ const (
 	// block after the upgrade 2027 activation block.
 	upgrade2027BlockInterval = 60
 
+	// LegacyBlockInterval is the target interval, in ticks (seconds), of
+	// every block up to and including the upgrade 2027 activation block.
+	LegacyBlockInterval = legacyBlockInterval
+
+	// Upgrade2027BlockInterval is the target interval, in ticks (seconds),
+	// of every block after the upgrade 2027 activation block.
+	Upgrade2027BlockInterval = upgrade2027BlockInterval
+
 	// mempoolHeight is the height of coins that are still in the mempool.
 	mempoolHeight = 0x7fffffff
 )
 
+// Upgrade2027Active returns whether the upgrade to 1-minute blocks applies to
+// the children of a block with the passed median time past (in Unix seconds).
+func Upgrade2027Active(medianTime int64, activationTime uint64) bool {
+	return activationTime <= math.MaxInt64 &&
+		medianTime >= int64(activationTime)
+}
+
 // upgrade2027Active returns whether the upgrade to 1-minute blocks applies to
 // the children of a block with the passed median time past.
 func upgrade2027Active(medianTime int64, activationTime uint64) bool {
-	return activationTime <= math.MaxInt64 &&
-		medianTime >= int64(activationTime)
+	return Upgrade2027Active(medianTime, activationTime)
 }
 
 // isUpgrade2027Active returns whether the upgrade to 1-minute blocks applies
