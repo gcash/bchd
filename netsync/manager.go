@@ -1076,28 +1076,13 @@ func (sm *SyncManager) handleBlockMsg(bmsg *blockMsg) {
 
 	// Request the parents for the orphan block from the peer that sent it.
 	if isOrphan {
-		// We've just received an orphan block from a peer. In order
-		// to update the height of the peer, we try to extract the
-		// block height from the scriptSig of the coinbase transaction.
-		// Extraction is only attempted if the block's version is
-		// high enough (ver 2+).
-		header := &bmsg.block.MsgBlock().Header
-		if blockchain.ShouldHaveSerializedBlockHeight(header) {
-			coinbaseTx := bmsg.block.Transactions()[0]
-			cbHeight, err := blockchain.ExtractCoinbaseHeight(coinbaseTx)
-			if err != nil {
-				log.Warnf("Unable to extract height from "+
-					"coinbase tx: %v", err)
-			} else {
-				log.Debugf("Extracted height of %v from "+
-					"orphan block", cbHeight)
-				heightUpdate = cbHeight
-				blkHashUpdate = blockHash
-			}
-		}
-
 		// While current, the headers leading to the orphan are
 		// requested, so its chain is fetched once it has enough work.
+		// Leave the peer's height alone until the chain accepts the
+		// block: as in handleHeaders, raising a sync peer's height
+		// above this node's makes the chain not current and stops
+		// headers-based fetching while the missing parents are still
+		// being downloaded.
 		orphanRoot := sm.chain.GetOrphanRoot(blockHash)
 		locator, err := sm.chain.LatestBlockLocator()
 		if err != nil {
@@ -1106,6 +1091,24 @@ func (sm *SyncManager) handleBlockMsg(bmsg *blockMsg) {
 		} else if sm.current() {
 			_ = peer.PushGetHeadersMsg(locator, orphanRoot)
 		} else {
+			// We've just received an orphan block while not current.
+			// In order to update the height of the peer, try to
+			// extract the block height from the scriptSig of the
+			// coinbase transaction (ver 2+).
+			header := &bmsg.block.MsgBlock().Header
+			if blockchain.ShouldHaveSerializedBlockHeight(header) {
+				coinbaseTx := bmsg.block.Transactions()[0]
+				cbHeight, err := blockchain.ExtractCoinbaseHeight(coinbaseTx)
+				if err != nil {
+					log.Warnf("Unable to extract height from "+
+						"coinbase tx: %v", err)
+				} else {
+					log.Debugf("Extracted height of %v from "+
+						"orphan block", cbHeight)
+					heightUpdate = cbHeight
+					blkHashUpdate = blockHash
+				}
+			}
 			_ = peer.PushGetBlocksMsg(locator, orphanRoot)
 		}
 	} else {

@@ -750,3 +750,41 @@ func TestBestHeaderFollowed(t *testing.T) {
 		t.Fatal("the block of the first chain was requested")
 	}
 }
+
+// TestOrphanWhileCurrentKeepsHeadersFetch ensures an orphan block received
+// from the sync peer while the chain is current does not raise the peer's
+// height above the tip.  Raising it makes current() false and disables
+// headers-based block fetching right after getheaders was sent for the
+// orphan's parents.
+func TestOrphanWhileCurrentKeepsHeadersFetch(t *testing.T) {
+	h := newRequestTestHarness(t)
+	a := h.peer(1)
+	h.sm.syncPeer.Store(a)
+	h.sm.syncPeerState = &syncPeerState{lastBlockTime: time.Now()}
+	bestBefore := h.sm.chain.BestSnapshot().Height
+	a.UpdateLastBlockHeight(bestBefore)
+	if !h.sm.current() {
+		t.Fatal("sync manager should start current")
+	}
+
+	blocks := h.chainOn(h.tip, bestBefore+1, 4, 0)
+	orphan := blocks[2]
+	h.sm.requestBlock(a, h.sm.peerStates[a], orphan.Hash(), true)
+	h.sm.handleBlockMsg(&blockMsg{block: orphan, peer: a})
+
+	if got := a.LastBlock(); got != bestBefore {
+		t.Fatalf("sync peer height raised to %d on orphan while current, "+
+			"want %d", got, bestBefore)
+	}
+	if !h.sm.current() {
+		t.Fatal("chain stopped being current after orphan block")
+	}
+	h.waitGetHeaders(a, *orphan.Hash())
+
+	// Subsequent headers from the sync peer continue to be handled in
+	// headers-first current mode and fetch the missing parent blocks.
+	h.announce(a, headersOf(blocks)...)
+	if !h.requested(*blocks[0].Hash()) {
+		t.Fatal("missing parent block was not requested after headers reply")
+	}
+}
