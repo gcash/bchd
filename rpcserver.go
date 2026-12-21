@@ -3708,10 +3708,12 @@ func handleGetChainTips(s *rpcServer, cmd interface{}, closeNotifier <-chan stru
 	results := make([]btcjson.GetChainTipsResult, len(tips))
 	for i, tip := range tips {
 		results[i] = btcjson.GetChainTipsResult{
-			Height:    tip.Height,
-			Hash:      tip.Hash.String(),
-			BranchLen: tip.BranchLen,
-			Status:    tip.Status.String(),
+			Height:         tip.Height,
+			Ticks:          tip.Ticks,
+			Hash:           tip.Hash.String(),
+			BranchLen:      tip.BranchLen,
+			BranchLenTicks: tip.BranchLenTicks,
+			Status:         tip.Status.String(),
 		}
 	}
 	return results, nil
@@ -3850,9 +3852,14 @@ func handleGetIndexInfo(s *rpcServer, cmd interface{}, closeNotifier <-chan stru
 				}
 				synced = !pending
 			}
+			var bestTicks int64
+			if ticks, err := s.cfg.Chain.BlockTicksByHash(hash); err == nil {
+				bestTicks = ticks.Ticks
+			}
 			result[index.name] = btcjson.GetIndexInfoResult{
 				Synced:          synced,
 				BestBlockHeight: height,
+				BestBlockTicks:  bestTicks,
 			}
 		}
 		return nil
@@ -3984,6 +3991,7 @@ func handleGetMiningInfo(s *rpcServer, cmd interface{}, closeNotifier <-chan str
 	best := s.cfg.Chain.BestSnapshot()
 	result := btcjson.GetMiningInfoResult{
 		Blocks:           int64(best.Height),
+		BlocksTicks:      best.Ticks,
 		CurrentBlockSize: best.BlockSize,
 		CurrentBlockTx:   best.NumTxns,
 		Difficulty:       getDifficultyRatio(best.Bits, s.cfg.ChainParams),

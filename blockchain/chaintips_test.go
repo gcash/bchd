@@ -57,8 +57,14 @@ func TestChainTips(t *testing.T) {
 		return sideNodeAt(parent, 11*time.Minute, status)
 	}
 	tip := func(node *blockNode, branchLen int32, status ChainTipStatus) ChainTip {
-		return ChainTip{Hash: node.hash, Height: node.height,
-			BranchLen: branchLen, Status: status}
+		return ChainTip{
+			Hash:           node.hash,
+			Height:         node.height,
+			Ticks:          node.ticks,
+			BranchLen:      branchLen,
+			BranchLenTicks: int64(branchLen) * legacyBlockInterval,
+			Status:         status,
+		}
 	}
 	checkChainTips(t, chain, tip(nodes[5], 0, ChainTipActive))
 
@@ -102,12 +108,12 @@ func TestChainTips(t *testing.T) {
 		tip(parkedChild, 2, ChainTipParked),
 		tip(parkedInvalid, 2, ChainTipInvalid),
 		tip(noData, 1, ChainTipHeadersOnly),
-		ChainTip{Hash: hashOf(onTip), Height: 6, BranchLen: 1,
-			Status: ChainTipHeadersOnly},
-		ChainTip{Hash: hashOf(onParked), Height: 5, BranchLen: 2,
-			Status: ChainTipParked},
-		ChainTip{Hash: hashOf(kept2), Height: 5, BranchLen: 3,
-			Status: ChainTipInvalid},
+		ChainTip{Hash: hashOf(onTip), Height: 6, Ticks: 3600, BranchLen: 1,
+			BranchLenTicks: 600, Status: ChainTipHeadersOnly},
+		ChainTip{Hash: hashOf(onParked), Height: 5, Ticks: 3000, BranchLen: 2,
+			BranchLenTicks: 1200, Status: ChainTipParked},
+		ChainTip{Hash: hashOf(kept2), Height: 5, Ticks: 3000, BranchLen: 3,
+			BranchLenTicks: 1800, Status: ChainTipInvalid},
 	)
 }
 

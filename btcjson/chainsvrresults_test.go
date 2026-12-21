@@ -169,18 +169,21 @@ func TestChainSvrCustomResults(t *testing.T) {
 			result: []btcjson.GetChainTipsResult{
 				{
 					Height: 2,
+					Ticks:  1200,
 					Hash:   "0f9188f13cb7b2c71f2a335e3a4fc328bf5beb436012afca590b1a11466e2206",
 					Status: "active",
 				},
 				{
-					Height:    2,
-					Hash:      "1f9188f13cb7b2c71f2a335e3a4fc328bf5beb436012afca590b1a11466e2206",
-					BranchLen: 1,
-					Status:    "valid-fork",
+					Height:         2,
+					Ticks:          1200,
+					Hash:           "1f9188f13cb7b2c71f2a335e3a4fc328bf5beb436012afca590b1a11466e2206",
+					BranchLen:      1,
+					BranchLenTicks: 600,
+					Status:         "valid-fork",
 				},
 			},
-			expected: `[{"height":2,"hash":"0f9188f13cb7b2c71f2a335e3a4fc328bf5beb436012afca590b1a11466e2206","branchlen":0,"status":"active"},` +
-				`{"height":2,"hash":"1f9188f13cb7b2c71f2a335e3a4fc328bf5beb436012afca590b1a11466e2206","branchlen":1,"status":"valid-fork"}]`,
+			expected: `[{"height":2,"ticks":1200,"hash":"0f9188f13cb7b2c71f2a335e3a4fc328bf5beb436012afca590b1a11466e2206","branchlen":0,"branchlen_ticks":0,"status":"active"},` +
+				`{"height":2,"ticks":1200,"hash":"1f9188f13cb7b2c71f2a335e3a4fc328bf5beb436012afca590b1a11466e2206","branchlen":1,"branchlen_ticks":600,"status":"valid-fork"}]`,
 		},
 		{
 			name: "testmempoolaccept allowed",
@@ -233,10 +236,10 @@ func TestChainSvrCustomResults(t *testing.T) {
 		{
 			name: "getindexinfo",
 			result: map[string]btcjson.GetIndexInfoResult{
-				"txindex":   {Synced: true, BestBlockHeight: 812345},
-				"bcmrindex": {Synced: false, BestBlockHeight: 0},
+				"txindex":   {Synced: true, BestBlockHeight: 812345, BestBlockTicks: 487407000},
+				"bcmrindex": {Synced: false, BestBlockHeight: 0, BestBlockTicks: 0},
 			},
-			expected: `{"bcmrindex":{"synced":false,"best_block_height":0},"txindex":{"synced":true,"best_block_height":812345}}`,
+			expected: `{"bcmrindex":{"synced":false,"best_block_height":0,"best_block_ticks":0},"txindex":{"synced":true,"best_block_height":812345,"best_block_ticks":487407000}}`,
 		},
 		{
 			name:     "getindexinfo without indexes",
@@ -252,6 +255,7 @@ func TestChainSvrCustomResults(t *testing.T) {
 				BlockHash:          "123",
 				FeeRatePercentiles: []float64{0.0000001, 0.0000001, 0.00000029, 0.00000029, 0.00000029},
 				Height:             103,
+				Ticks:              61800,
 				Ins:                3,
 				MaxFee:             0.00003,
 				MaxFeeRate:         0.00000029,
@@ -265,6 +269,8 @@ func TestChainSvrCustomResults(t *testing.T) {
 				Outs:               4,
 				Subsidy:            50,
 				Time:               1700000600,
+				TargetTime:         600,
+				NextTargetTime:     600,
 				TotalOut:           149.99996,
 				TotalSize:          197,
 				TotalFee:           0.00004,
@@ -274,10 +280,11 @@ func TestChainSvrCustomResults(t *testing.T) {
 			},
 			expected: `{"avgfee":0.00002,"avgfeerate":2e-7,"avgtxsize":98,` +
 				`"blockhash":"123","feerate_percentiles":[1e-7,1e-7,2.9e-7,2.9e-7,2.9e-7],` +
-				`"height":103,"ins":3,"maxfee":0.00003,"maxfeerate":2.9e-7,` +
+				`"height":103,"ticks":61800,"ins":3,"maxfee":0.00003,"maxfeerate":2.9e-7,` +
 				`"maxtxsize":102,"medianfee":0.00002,"mediantime":1700000000,` +
 				`"mediantxsize":98,"minfee":0.00001,"minfeerate":1e-7,` +
 				`"mintxsize":95,"outs":4,"subsidy":50,"time":1700000600,` +
+				`"target_time":600,"next_target_time":600,` +
 				`"total_out":149.99996,"total_size":197,"totalfee":0.00004,` +
 				`"txs":3,"utxo_increase":1,"utxo_size_inc":75}`,
 		},

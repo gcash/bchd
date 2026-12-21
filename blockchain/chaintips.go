@@ -68,10 +68,16 @@ func (s ChainTipStatus) String() string {
 type ChainTip struct {
 	Hash   chainhash.Hash
 	Height int32
+	Ticks  int64
 
 	// BranchLen is the number of blocks from where the tip's branch forks
 	// off the main chain to the tip, zero for the tip of the main chain.
 	BranchLen int32
+
+	// BranchLenTicks is the length of the branch in ticks from where it
+	// forks off the main chain to the tip, zero for the tip of the main
+	// chain.
+	BranchLenTicks int64
 
 	Status ChainTipStatus
 }
@@ -129,14 +135,16 @@ func (b *BlockChain) ChainTips() []ChainTip {
 
 	tip := b.bestChain.tip()
 	tips := []ChainTip{{Hash: tip.hash, Height: tip.height,
-		Status: ChainTipActive}}
+		Ticks: tip.ticks, Status: ChainTipActive}}
 	addTip := func(node *blockNode, status ChainTipStatus) {
 		fork := b.bestChain.findFork(node)
 		tips = append(tips, ChainTip{
-			Hash:      node.hash,
-			Height:    node.height,
-			BranchLen: node.height - fork.height,
-			Status:    status,
+			Hash:           node.hash,
+			Height:         node.height,
+			Ticks:          node.ticks,
+			BranchLen:      node.height - fork.height,
+			BranchLenTicks: node.ticks - fork.ticks,
+			Status:         status,
 		})
 	}
 	onParkedChain := func(node *blockNode) bool {

@@ -471,6 +471,7 @@ var helpDescsEnUS = map[string]string{
 	"getblockstatsresult-blockhash":           "The block hash (to check for potential reorgs)",
 	"getblockstatsresult-feerate_percentiles": "Fee rates at the 10th, 25th, 50th, 75th and 90th percentile of the size of the transactions, in BCH per byte",
 	"getblockstatsresult-height":              "The height of the block",
+	"getblockstatsresult-ticks":               "The ticks (seconds) of the block: the sum of the target intervals of the blocks up to and including it",
 	"getblockstatsresult-ins":                 "The number of inputs, the coinbase's not counted",
 	"getblockstatsresult-maxfee":              "Maximum fee in the block",
 	"getblockstatsresult-maxfeerate":          "Maximum fee rate, in BCH per byte",
@@ -484,6 +485,8 @@ var helpDescsEnUS = map[string]string{
 	"getblockstatsresult-outs":                "The number of outputs",
 	"getblockstatsresult-subsidy":             "The block subsidy",
 	"getblockstatsresult-time":                "The block time",
+	"getblockstatsresult-target_time":         "The target time in seconds for this block",
+	"getblockstatsresult-next_target_time":    "The target time in seconds for the next block",
 	"getblockstatsresult-total_out":           "Total amount in all outputs, the coinbase's (the subsidy and fees) not counted",
 	"getblockstatsresult-total_size":          "Total size of all transactions but the coinbase",
 	"getblockstatsresult-totalfee":            "The fee total",
@@ -570,9 +573,11 @@ var helpDescsEnUS = map[string]string{
 	"getchaintips--synopsis": "Returns every tip of the block tree, as in Bitcoin Cash Node: the tip of the main chain, and each block or header off the main chain that nothing builds on, the highest first.",
 
 	// GetChainTipsResult help.
-	"getchaintipsresult-height":    "The height of the tip",
-	"getchaintipsresult-hash":      "The hash of the tip",
-	"getchaintipsresult-branchlen": "The number of blocks from where the tip's branch forks off the main chain to the tip, zero for the main chain",
+	"getchaintipsresult-height":          "The height of the tip",
+	"getchaintipsresult-ticks":           "The ticks (seconds) of the tip: the sum of the target intervals of the blocks up to and including it",
+	"getchaintipsresult-hash":            "The hash of the tip",
+	"getchaintipsresult-branchlen":       "The number of blocks from where the tip's branch forks off the main chain to the tip, zero for the main chain",
+	"getchaintipsresult-branchlen_ticks": "The length of the branch in ticks (seconds) from where it forks off the main chain to the tip, zero for the main chain",
 	"getchaintipsresult-status": "The status of the branch: 'active' for the tip of the main chain, " +
 		"'valid-fork' for a branch off it whose blocks were all fully validated, " +
 		"'valid-headers' for one whose blocks the node has but has not all fully validated, " +
@@ -696,6 +701,7 @@ var helpDescsEnUS = map[string]string{
 	// GetIndexInfoResult help.
 	"getindexinforesult-synced":            "Whether the index has indexed the best block of the chain, and for the BCMR index whether its walker has also walked behind every publication",
 	"getindexinforesult-best_block_height": "The height of the latest block the index has indexed, or, for an index that starts after a later block, that block's height until the chain reaches it",
+	"getindexinforesult-best_block_ticks":  "The ticks (seconds) of the latest block the index has indexed, or 0 until the chain reaches an index that starts after a later block",
 
 	// GetInfoCmd help.
 	"getinfo--synopsis": "Returns a JSON object containing various state info.",
@@ -720,6 +726,7 @@ var helpDescsEnUS = map[string]string{
 
 	// GetMiningInfoResult help.
 	"getmininginforesult-blocks":           "Height of the latest best block",
+	"getmininginforesult-blocks_ticks":     "The ticks (seconds) of the latest best block: the sum of the target intervals of the blocks up to and including it",
 	"getmininginforesult-currentblocksize": "Size of the latest best block",
 	"getmininginforesult-currentblocktx":   "Number of transactions in the latest best block",
 	"getmininginforesult-difficulty":       "Current target difficulty",

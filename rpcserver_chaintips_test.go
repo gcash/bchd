@@ -67,12 +67,12 @@ func TestGetChainTipsRPC(t *testing.T) {
 	got := res.([]btcjson.GetChainTipsResult)
 	want := map[string]btcjson.GetChainTipsResult{}
 	for _, tip := range []btcjson.GetChainTipsResult{
-		{Height: 2, Hash: b2.Hash().String(), BranchLen: 1, Status: "invalid"},
-		{Height: 2, Hash: d2.Hash().String(), BranchLen: 1, Status: "headers-only"},
-		{Height: 1, Hash: b1.Hash().String(), BranchLen: 0, Status: "active"},
-		{Height: 1, Hash: a1.Hash().String(), BranchLen: 1, Status: "valid-fork"},
-		{Height: 1, Hash: c1.Hash().String(), BranchLen: 1, Status: "valid-headers"},
-		{Height: 1, Hash: p1.Hash().String(), BranchLen: 1, Status: "parked"},
+		{Height: 2, Ticks: 1200, Hash: b2.Hash().String(), BranchLen: 1, BranchLenTicks: 600, Status: "invalid"},
+		{Height: 2, Ticks: 1200, Hash: d2.Hash().String(), BranchLen: 1, BranchLenTicks: 600, Status: "headers-only"},
+		{Height: 1, Ticks: 600, Hash: b1.Hash().String(), BranchLen: 0, BranchLenTicks: 0, Status: "active"},
+		{Height: 1, Ticks: 600, Hash: a1.Hash().String(), BranchLen: 1, BranchLenTicks: 600, Status: "valid-fork"},
+		{Height: 1, Ticks: 600, Hash: c1.Hash().String(), BranchLen: 1, BranchLenTicks: 600, Status: "valid-headers"},
+		{Height: 1, Ticks: 600, Hash: p1.Hash().String(), BranchLen: 1, BranchLenTicks: 600, Status: "parked"},
 	} {
 		want[tip.Hash] = tip
 	}

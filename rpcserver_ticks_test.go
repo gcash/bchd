@@ -224,14 +224,57 @@ func TestChainInfoTickFields(t *testing.T) {
 				t.Fatal(err)
 			}
 			mi := res.(*btcjson.GetMiningInfoResult)
-			if mi.TargetTime != regime.targetTime[tip] ||
+			if mi.BlocksTicks != regime.ticks[tip] ||
+				mi.TargetTime != regime.targetTime[tip] ||
 				mi.NextTargetTime != regime.nextTargetTime[tip] {
 
-				t.Errorf("%s: tip %d: getmininginfo target_time %d, "+
-					"next_target_time %d, want %d and %d",
-					regime.name, tip, mi.TargetTime,
-					mi.NextTargetTime, regime.targetTime[tip],
-					regime.nextTargetTime[tip])
+				t.Errorf("%s: tip %d: getmininginfo blocks_ticks %d, "+
+					"target_time %d, next_target_time %d, want %d, %d and %d",
+					regime.name, tip, mi.BlocksTicks, mi.TargetTime,
+					mi.NextTargetTime, regime.ticks[tip],
+					regime.targetTime[tip], regime.nextTargetTime[tip])
+			}
+
+			// Verify getblockstats, getchaintips and getindexinfo tick fields
+			// across both pre- and post-activation regimes.
+			bsRes, err := handleGetBlockStats(s, btcjson.NewGetBlockStatsCmd(
+				btcjson.HashOrHeight{Value: int(tip)}, nil), nil)
+			if err != nil {
+				t.Fatalf("%s: tip %d: getblockstats: %v", regime.name, tip, err)
+			}
+			bs := bsRes.(*btcjson.GetBlockStatsResult)
+			if bs.Ticks != regime.ticks[tip] ||
+				bs.TargetTime != regime.targetTime[tip] ||
+				bs.NextTargetTime != regime.nextTargetTime[tip] {
+
+				t.Errorf("%s: tip %d: getblockstats ticks %d, target_time %d, "+
+					"next_target_time %d, want %d, %d and %d",
+					regime.name, tip, bs.Ticks, bs.TargetTime,
+					bs.NextTargetTime, regime.ticks[tip],
+					regime.targetTime[tip], regime.nextTargetTime[tip])
+			}
+
+			ctRes, err := handleGetChainTips(s, btcjson.NewGetChainTipsCmd(), nil)
+			if err != nil {
+				t.Fatalf("%s: tip %d: getchaintips: %v", regime.name, tip, err)
+			}
+			tips := ctRes.([]btcjson.GetChainTipsResult)
+			if len(tips) == 0 || tips[0].Ticks != regime.ticks[tip] ||
+				tips[0].BranchLenTicks != 0 {
+
+				t.Errorf("%s: tip %d: getchaintips got %+v, want active ticks %d",
+					regime.name, tip, tips, regime.ticks[tip])
+			}
+
+			iiRes, err := handleGetIndexInfo(s, btcjson.NewGetIndexInfoCmd(nil), nil)
+			if err != nil {
+				t.Fatalf("%s: tip %d: getindexinfo: %v", regime.name, tip, err)
+			}
+			txIdxInfo := iiRes.(map[string]btcjson.GetIndexInfoResult)["txindex"]
+			if txIdxInfo.BestBlockTicks != regime.ticks[tip] {
+				t.Errorf("%s: tip %d: getindexinfo txindex best_block_ticks %d, "+
+					"want %d", regime.name, tip, txIdxInfo.BestBlockTicks,
+					regime.ticks[tip])
 			}
 
 			state := s.gbtWorkState

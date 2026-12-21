@@ -109,6 +109,7 @@ type GetBlockStatsResult struct {
 	BlockHash          string    `json:"blockhash"`
 	FeeRatePercentiles []float64 `json:"feerate_percentiles"`
 	Height             int64     `json:"height"`
+	Ticks              int64     `json:"ticks"`
 	Ins                int64     `json:"ins"`
 	MaxFee             float64   `json:"maxfee"`
 	MaxFeeRate         float64   `json:"maxfeerate"`
@@ -122,6 +123,8 @@ type GetBlockStatsResult struct {
 	Outs               int64     `json:"outs"`
 	Subsidy            float64   `json:"subsidy"`
 	Time               int64     `json:"time"`
+	TargetTime         int64     `json:"target_time"`
+	NextTargetTime     int64     `json:"next_target_time"`
 	TotalOut           float64   `json:"total_out"`
 	TotalSize          int64     `json:"total_size"`
 	TotalFee           float64   `json:"totalfee"`
@@ -228,10 +231,12 @@ type UpgradeStatus struct {
 // GetChainTipsResult models each tip of the block tree the getchaintips
 // command returns.
 type GetChainTipsResult struct {
-	Height    int32  `json:"height"`
-	Hash      string `json:"hash"`
-	BranchLen int32  `json:"branchlen"`
-	Status    string `json:"status"`
+	Height         int32  `json:"height"`
+	Ticks          int64  `json:"ticks"`
+	Hash           string `json:"hash"`
+	BranchLen      int32  `json:"branchlen"`
+	BranchLenTicks int64  `json:"branchlen_ticks"`
+	Status         string `json:"status"`
 }
 
 // GetBlockTemplateResultTx models the transactions field of the
@@ -364,6 +369,7 @@ type GetDSProofResult struct {
 type GetIndexInfoResult struct {
 	Synced          bool  `json:"synced"`
 	BestBlockHeight int32 `json:"best_block_height"`
+	BestBlockTicks  int64 `json:"best_block_ticks"`
 }
 
 // GetMempoolInfoResult models the data returned from the getmempoolinfo
@@ -757,6 +763,7 @@ type Vout struct {
 // GetMiningInfoResult models the data from the getmininginfo command.
 type GetMiningInfoResult struct {
 	Blocks           int64   `json:"blocks"`
+	BlocksTicks      int64   `json:"blocks_ticks"`
 	CurrentBlockSize uint64  `json:"currentblocksize"`
 	CurrentBlockTx   uint64  `json:"currentblocktx"`
 	Difficulty       float64 `json:"difficulty"`
