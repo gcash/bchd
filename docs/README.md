@@ -22,7 +22,8 @@
    2. [JSON-RPC Reference](#JSONRPCReference)
    3. [gRPC API Reference](#GRPCReference)
    4. [Changelog](#Changelog)
-   5. [The gcash Bitcoin Cash-related Go Packages](#GoPackages)
+   5. [Release Checklist](#ReleaseChecklist)
+   6. [The gcash Bitcoin Cash-related Go Packages](#GoPackages)
 
 <a name="About" />
 
@@ -397,6 +398,10 @@ information.
 <a name="Changelog" />
 
 - [Changelog](https://github.com/gcash/bchd/tree/master/CHANGELOG.md)
+
+<a name="ReleaseChecklist" />
+
+- [Release Checklist](https://github.com/gcash/bchd/tree/master/docs/release_checklist.md)
 
 <a name="GoPackages" />
 
