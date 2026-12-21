@@ -46,6 +46,10 @@ type TxDesc struct {
 	// pool.
 	Height int32
 
+	// Ticks is the ticks (seconds) of the best block when the entry was
+	// added to the source pool.
+	Ticks int64
+
 	// Fee is the total fee the transaction associated with the entry pays.
 	Fee int64
 

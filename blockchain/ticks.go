@@ -240,6 +240,40 @@ func (b *BlockChain) BlockTicksByHash(hash *chainhash.Hash) (BlockTicks, error) 
 	}, nil
 }
 
+// BlockTicksAndConfirmationsByHash returns the tick metadata for the block or
+// kept header with the passed hash together with its confirmations in blocks
+// and ticks against the current main chain tip, read atomically under one lock.
+// If the block is not in the main chain, both confirmation counts are 0.
+//
+// This function is safe for concurrent access.
+func (b *BlockChain) BlockTicksAndConfirmationsByHash(hash *chainhash.Hash) (BlockTicks, int32, int64, error) {
+	b.chainLock.RLock()
+	defer b.chainLock.RUnlock()
+
+	node := b.index.LookupNode(hash)
+	if node == nil {
+		node = b.headers.lookup(hash)
+	}
+	if node == nil {
+		return BlockTicks{}, 0, 0, fmt.Errorf("block %s is not known", hash)
+	}
+	ticks := BlockTicks{
+		Ticks:        node.ticks,
+		Interval:     blockInterval(node),
+		NextInterval: int64(node.nextInterval),
+	}
+	if !b.bestChain.Contains(node) {
+		return ticks, 0, 0, nil
+	}
+	tip := b.bestChain.Tip()
+	confirmations := tip.height - node.height + 1
+	var confirmationsTicks int64
+	if tip.ticks >= ticks.Ticks {
+		confirmationsTicks = tip.ticks - ticks.Ticks + ticks.Interval
+	}
+	return ticks, confirmations, confirmationsTicks, nil
+}
+
 // Upgrade2027ActivationBlock returns the hash and height of the upgrade 2027
 // activation block of the main chain: the last 600-tick block.  It returns
 // false when the upgrade has not activated on the main chain.

@@ -1105,6 +1105,11 @@
           "type": "string",
           "format": "byte",
           "description": "The serialized transaction, for the links in authchain."
+        },
+        "ticks": {
+          "type": "string",
+          "format": "int64",
+          "description": "The ticks (seconds) of the link's block, or 0 while it is in the\nmempool."
         }
       },
       "description": "A link of the authchain."
@@ -1543,6 +1548,26 @@
           "type": "string",
           "format": "int64",
           "description": "The median block time of the latest 11 block timestamps."
+        },
+        "ticks": {
+          "type": "string",
+          "format": "int64",
+          "description": "The ticks (seconds) of the block: the sum of the target block intervals\nup to and including it."
+        },
+        "confirmations_ticks": {
+          "type": "string",
+          "format": "int64",
+          "description": "The confirmations in ticks (seconds): the sum of the target intervals of\nthe block and of the blocks after it up to the tip, or 0 if not in the\nmain chain."
+        },
+        "target_time": {
+          "type": "string",
+          "format": "int64",
+          "description": "The target block interval in seconds of this block (600 or 60)."
+        },
+        "next_target_time": {
+          "type": "string",
+          "format": "int64",
+          "description": "The target block interval in seconds of the next block (600 or 60)."
         }
       },
       "description": "Identification.",
@@ -1648,6 +1673,11 @@
         "best_height": {
           "type": "integer",
           "format": "int32"
+        },
+        "best_ticks": {
+          "type": "string",
+          "format": "int64",
+          "description": "The ticks (seconds) of the best block at the time of the check."
         }
       }
     },
@@ -1999,6 +2029,21 @@
         "bcmr_index": {
           "type": "boolean",
           "description": "When `bcmr_index` is true, the node has the BCMR index enabled and may\nbe used with GetBcmrIdentity."
+        },
+        "best_ticks": {
+          "type": "string",
+          "format": "int64",
+          "description": "The ticks (seconds) of the best block on the longest chain: the sum of\nthe target block intervals up to and including it."
+        },
+        "target_time": {
+          "type": "string",
+          "format": "int64",
+          "description": "The target block interval in seconds of the best block (600 or 60)."
+        },
+        "next_target_time": {
+          "type": "string",
+          "format": "int64",
+          "description": "The target block interval in seconds of the next block (600 or 60)."
         }
       }
     },
@@ -2516,6 +2561,11 @@
         },
         "cash_token": {
           "$ref": "#/definitions/pbCashToken"
+        },
+        "block_ticks": {
+          "type": "string",
+          "format": "int64",
+          "description": "The ticks (seconds) of the block containing the transaction creating the\noutput, or -1 if the output is unconfirmed in the mempool."
         }
       }
     },
@@ -2549,6 +2599,11 @@
           "type": "number",
           "format": "double",
           "description": "Deprecated, always 0."
+        },
+        "added_ticks": {
+          "type": "string",
+          "format": "int64",
+          "description": "The ticks (seconds) of the best block when the transaction was added to\nthe pool."
         }
       }
     },
@@ -2947,6 +3002,16 @@
         },
         "slp_transaction_info": {
           "$ref": "#/definitions/pbSlpTransactionInfo"
+        },
+        "confirmations_ticks": {
+          "type": "string",
+          "format": "int64",
+          "description": "The confirmations in ticks (seconds): the sum of the target intervals of\nthe transaction's block and of the blocks after it up to the tip, or 0\nif unconfirmed."
+        },
+        "block_ticks": {
+          "type": "string",
+          "format": "int64",
+          "description": "The ticks (seconds) of the block containing the transaction, or 0 if\nunconfirmed."
         }
       }
     },
@@ -3056,6 +3121,11 @@
         },
         "cash_token": {
           "$ref": "#/definitions/pbCashToken"
+        },
+        "block_ticks": {
+          "type": "string",
+          "format": "int64",
+          "description": "The ticks (seconds) of the block containing the UTXO, or -1 if the\noutput is unconfirmed in the mempool."
         }
       }
     },

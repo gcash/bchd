@@ -707,9 +707,16 @@ type GetBlockchainInfoResponse struct {
 	SlpGraphsearch bool `protobuf:"varint,9,opt,name=slp_graphsearch,json=slpGraphsearch,proto3" json:"slp_graphsearch,omitempty"`
 	// When `bcmr_index` is true, the node has the BCMR index enabled and may
 	// be used with GetBcmrIdentity.
-	BcmrIndex     bool `protobuf:"varint,10,opt,name=bcmr_index,json=bcmrIndex,proto3" json:"bcmr_index,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	BcmrIndex bool `protobuf:"varint,10,opt,name=bcmr_index,json=bcmrIndex,proto3" json:"bcmr_index,omitempty"`
+	// The ticks (seconds) of the best block on the longest chain: the sum of
+	// the target block intervals up to and including it.
+	BestTicks int64 `protobuf:"varint,11,opt,name=best_ticks,json=bestTicks,proto3" json:"best_ticks,omitempty"`
+	// The target block interval in seconds of the best block (600 or 60).
+	TargetTime int64 `protobuf:"varint,12,opt,name=target_time,json=targetTime,proto3" json:"target_time,omitempty"`
+	// The target block interval in seconds of the next block (600 or 60).
+	NextTargetTime int64 `protobuf:"varint,13,opt,name=next_target_time,json=nextTargetTime,proto3" json:"next_target_time,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
 }
 
 func (x *GetBlockchainInfoResponse) Reset() {
@@ -810,6 +817,27 @@ func (x *GetBlockchainInfoResponse) GetBcmrIndex() bool {
 		return x.BcmrIndex
 	}
 	return false
+}
+
+func (x *GetBlockchainInfoResponse) GetBestTicks() int64 {
+	if x != nil {
+		return x.BestTicks
+	}
+	return 0
+}
+
+func (x *GetBlockchainInfoResponse) GetTargetTime() int64 {
+	if x != nil {
+		return x.TargetTime
+	}
+	return 0
+}
+
+func (x *GetBlockchainInfoResponse) GetNextTargetTime() int64 {
+	if x != nil {
+		return x.NextTargetTime
+	}
+	return 0
 }
 
 type GetBlockInfoRequest struct {
@@ -2248,6 +2276,9 @@ type GetUnspentOutputResponse struct {
 	SlpToken      *SlpToken         `protobuf:"bytes,6,opt,name=slp_token,json=slpToken,proto3" json:"slp_token,omitempty"`
 	TokenMetadata *SlpTokenMetadata `protobuf:"bytes,7,opt,name=token_metadata,json=tokenMetadata,proto3" json:"token_metadata,omitempty"`
 	CashToken     *CashToken        `protobuf:"bytes,8,opt,name=cash_token,json=cashToken,proto3" json:"cash_token,omitempty"`
+	// The ticks (seconds) of the block containing the transaction creating the
+	// output, or -1 if the output is unconfirmed in the mempool.
+	BlockTicks    int64 `protobuf:"varint,9,opt,name=block_ticks,json=blockTicks,proto3" json:"block_ticks,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2336,6 +2367,13 @@ func (x *GetUnspentOutputResponse) GetCashToken() *CashToken {
 		return x.CashToken
 	}
 	return nil
+}
+
+func (x *GetUnspentOutputResponse) GetBlockTicks() int64 {
+	if x != nil {
+		return x.BlockTicks
+	}
+	return 0
 }
 
 type GetMerkleProofRequest struct {
@@ -2636,6 +2674,8 @@ type CheckSlpTransactionResponse struct {
 	IsValid       bool                   `protobuf:"varint,1,opt,name=is_valid,json=isValid,proto3" json:"is_valid,omitempty"`
 	InvalidReason string                 `protobuf:"bytes,2,opt,name=invalid_reason,json=invalidReason,proto3" json:"invalid_reason,omitempty"`
 	BestHeight    int32                  `protobuf:"varint,3,opt,name=best_height,json=bestHeight,proto3" json:"best_height,omitempty"`
+	// The ticks (seconds) of the best block at the time of the check.
+	BestTicks     int64 `protobuf:"varint,4,opt,name=best_ticks,json=bestTicks,proto3" json:"best_ticks,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2687,6 +2727,13 @@ func (x *CheckSlpTransactionResponse) GetInvalidReason() string {
 func (x *CheckSlpTransactionResponse) GetBestHeight() int32 {
 	if x != nil {
 		return x.BestHeight
+	}
+	return 0
+}
+
+func (x *CheckSlpTransactionResponse) GetBestTicks() int64 {
+	if x != nil {
+		return x.BestTicks
 	}
 	return 0
 }
@@ -4149,9 +4196,20 @@ type BlockInfo struct {
 	// Size of the block in bytes.
 	Size int32 `protobuf:"varint,12,opt,name=size,proto3" json:"size,omitempty"`
 	// The median block time of the latest 11 block timestamps.
-	MedianTime    int64 `protobuf:"varint,13,opt,name=median_time,json=medianTime,proto3" json:"median_time,omitempty"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	MedianTime int64 `protobuf:"varint,13,opt,name=median_time,json=medianTime,proto3" json:"median_time,omitempty"`
+	// The ticks (seconds) of the block: the sum of the target block intervals
+	// up to and including it.
+	Ticks int64 `protobuf:"varint,14,opt,name=ticks,proto3" json:"ticks,omitempty"`
+	// The confirmations in ticks (seconds): the sum of the target intervals of
+	// the block and of the blocks after it up to the tip, or 0 if not in the
+	// main chain.
+	ConfirmationsTicks int64 `protobuf:"varint,15,opt,name=confirmations_ticks,json=confirmationsTicks,proto3" json:"confirmations_ticks,omitempty"`
+	// The target block interval in seconds of this block (600 or 60).
+	TargetTime int64 `protobuf:"varint,16,opt,name=target_time,json=targetTime,proto3" json:"target_time,omitempty"`
+	// The target block interval in seconds of the next block (600 or 60).
+	NextTargetTime int64 `protobuf:"varint,17,opt,name=next_target_time,json=nextTargetTime,proto3" json:"next_target_time,omitempty"`
+	unknownFields  protoimpl.UnknownFields
+	sizeCache      protoimpl.SizeCache
 }
 
 func (x *BlockInfo) Reset() {
@@ -4275,6 +4333,34 @@ func (x *BlockInfo) GetMedianTime() int64 {
 	return 0
 }
 
+func (x *BlockInfo) GetTicks() int64 {
+	if x != nil {
+		return x.Ticks
+	}
+	return 0
+}
+
+func (x *BlockInfo) GetConfirmationsTicks() int64 {
+	if x != nil {
+		return x.ConfirmationsTicks
+	}
+	return 0
+}
+
+func (x *BlockInfo) GetTargetTime() int64 {
+	if x != nil {
+		return x.TargetTime
+	}
+	return 0
+}
+
+func (x *BlockInfo) GetNextTargetTime() int64 {
+	if x != nil {
+		return x.NextTargetTime
+	}
+	return 0
+}
+
 type Block struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Block header data, as well as metadata stored by the node.
@@ -4356,8 +4442,15 @@ type Transaction struct {
 	// Hash of the block the transaction was recorded in, little-endian.
 	BlockHash          []byte              `protobuf:"bytes,12,opt,name=block_hash,json=blockHash,proto3" json:"block_hash,omitempty"`
 	SlpTransactionInfo *SlpTransactionInfo `protobuf:"bytes,13,opt,name=slp_transaction_info,json=slpTransactionInfo,proto3" json:"slp_transaction_info,omitempty"`
-	unknownFields      protoimpl.UnknownFields
-	sizeCache          protoimpl.SizeCache
+	// The confirmations in ticks (seconds): the sum of the target intervals of
+	// the transaction's block and of the blocks after it up to the tip, or 0
+	// if unconfirmed.
+	ConfirmationsTicks int64 `protobuf:"varint,14,opt,name=confirmations_ticks,json=confirmationsTicks,proto3" json:"confirmations_ticks,omitempty"`
+	// The ticks (seconds) of the block containing the transaction, or 0 if
+	// unconfirmed.
+	BlockTicks    int64 `protobuf:"varint,15,opt,name=block_ticks,json=blockTicks,proto3" json:"block_ticks,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *Transaction) Reset() {
@@ -4467,6 +4560,20 @@ func (x *Transaction) GetSlpTransactionInfo() *SlpTransactionInfo {
 	return nil
 }
 
+func (x *Transaction) GetConfirmationsTicks() int64 {
+	if x != nil {
+		return x.ConfirmationsTicks
+	}
+	return 0
+}
+
+func (x *Transaction) GetBlockTicks() int64 {
+	if x != nil {
+		return x.BlockTicks
+	}
+	return 0
+}
+
 type MempoolTransaction struct {
 	state       protoimpl.MessageState `protogen:"open.v1"`
 	Transaction *Transaction           `protobuf:"bytes,1,opt,name=transaction,proto3" json:"transaction,omitempty"`
@@ -4480,8 +4587,11 @@ type MempoolTransaction struct {
 	FeePerKb int64 `protobuf:"varint,5,opt,name=fee_per_kb,json=feePerKb,proto3" json:"fee_per_kb,omitempty"`
 	// Deprecated, always 0.
 	StartingPriority float64 `protobuf:"fixed64,6,opt,name=starting_priority,json=startingPriority,proto3" json:"starting_priority,omitempty"`
-	unknownFields    protoimpl.UnknownFields
-	sizeCache        protoimpl.SizeCache
+	// The ticks (seconds) of the best block when the transaction was added to
+	// the pool.
+	AddedTicks    int64 `protobuf:"varint,7,opt,name=added_ticks,json=addedTicks,proto3" json:"added_ticks,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
 }
 
 func (x *MempoolTransaction) Reset() {
@@ -4556,6 +4666,13 @@ func (x *MempoolTransaction) GetStartingPriority() float64 {
 	return 0
 }
 
+func (x *MempoolTransaction) GetAddedTicks() int64 {
+	if x != nil {
+		return x.AddedTicks
+	}
+	return 0
+}
+
 type UnspentOutput struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// A reference to the output given by transaction hash and index.
@@ -4568,9 +4685,12 @@ type UnspentOutput struct {
 	// a generation transaction, the result of mining.
 	IsCoinbase bool `protobuf:"varint,4,opt,name=is_coinbase,json=isCoinbase,proto3" json:"is_coinbase,omitempty"`
 	// The block number containing the UXTO.
-	BlockHeight   int32      `protobuf:"varint,5,opt,name=block_height,json=blockHeight,proto3" json:"block_height,omitempty"`
-	SlpToken      *SlpToken  `protobuf:"bytes,6,opt,name=slp_token,json=slpToken,proto3" json:"slp_token,omitempty"`
-	CashToken     *CashToken `protobuf:"bytes,7,opt,name=cash_token,json=cashToken,proto3" json:"cash_token,omitempty"`
+	BlockHeight int32      `protobuf:"varint,5,opt,name=block_height,json=blockHeight,proto3" json:"block_height,omitempty"`
+	SlpToken    *SlpToken  `protobuf:"bytes,6,opt,name=slp_token,json=slpToken,proto3" json:"slp_token,omitempty"`
+	CashToken   *CashToken `protobuf:"bytes,7,opt,name=cash_token,json=cashToken,proto3" json:"cash_token,omitempty"`
+	// The ticks (seconds) of the block containing the UTXO, or -1 if the
+	// output is unconfirmed in the mempool.
+	BlockTicks    int64 `protobuf:"varint,8,opt,name=block_ticks,json=blockTicks,proto3" json:"block_ticks,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -4652,6 +4772,13 @@ func (x *UnspentOutput) GetCashToken() *CashToken {
 		return x.CashToken
 	}
 	return nil
+}
+
+func (x *UnspentOutput) GetBlockTicks() int64 {
+	if x != nil {
+		return x.BlockTicks
+	}
+	return 0
 }
 
 type TransactionFilter struct {
@@ -7540,7 +7667,10 @@ type GetBcmrIdentityResponse_Link struct {
 	// The link's BCMR publication output, if it has one.
 	Publication *GetBcmrIdentityResponse_Publication `protobuf:"bytes,4,opt,name=publication,proto3" json:"publication,omitempty"`
 	// The serialized transaction, for the links in authchain.
-	Transaction   []byte `protobuf:"bytes,5,opt,name=transaction,proto3" json:"transaction,omitempty"`
+	Transaction []byte `protobuf:"bytes,5,opt,name=transaction,proto3" json:"transaction,omitempty"`
+	// The ticks (seconds) of the link's block, or 0 while it is in the
+	// mempool.
+	Ticks         int64 `protobuf:"varint,6,opt,name=ticks,proto3" json:"ticks,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -7608,6 +7738,13 @@ func (x *GetBcmrIdentityResponse_Link) GetTransaction() []byte {
 		return x.Transaction
 	}
 	return nil
+}
+
+func (x *GetBcmrIdentityResponse_Link) GetTicks() int64 {
+	if x != nil {
+		return x.Ticks
+	}
+	return 0
 }
 
 // A merkle proof of a link of the authchain.
@@ -7709,7 +7846,7 @@ const file_bchrpc_proto_rawDesc = "" +
 	"\x10transaction_hash\x18\x01 \x01(\fH\x00R\x0ftransactionHash\x123\n" +
 	"\vtransaction\x18\x02 \x01(\v2\x0f.pb.TransactionH\x00R\vtransactionB\x0e\n" +
 	"\ftxids_or_txs\"\x1a\n" +
-	"\x18GetBlockchainInfoRequest\"\xec\x03\n" +
+	"\x18GetBlockchainInfoRequest\"\xd6\x04\n" +
 	"\x19GetBlockchainInfoResponse\x12I\n" +
 	"\vbitcoin_net\x18\x01 \x01(\x0e2(.pb.GetBlockchainInfoResponse.BitcoinNetR\n" +
 	"bitcoinNet\x12\x1f\n" +
@@ -7728,7 +7865,12 @@ const file_bchrpc_proto_rawDesc = "" +
 	"\x0fslp_graphsearch\x18\t \x01(\bR\x0eslpGraphsearch\x12\x1d\n" +
 	"\n" +
 	"bcmr_index\x18\n" +
-	" \x01(\bR\tbcmrIndex\"[\n" +
+	" \x01(\bR\tbcmrIndex\x12\x1d\n" +
+	"\n" +
+	"best_ticks\x18\v \x01(\x03R\tbestTicks\x12\x1f\n" +
+	"\vtarget_time\x18\f \x01(\x03R\n" +
+	"targetTime\x12(\n" +
+	"\x10next_target_time\x18\r \x01(\x03R\x0enextTargetTime\"[\n" +
 	"\n" +
 	"BitcoinNet\x12\v\n" +
 	"\aMAINNET\x10\x00\x12\v\n" +
@@ -7811,7 +7953,7 @@ const file_bchrpc_proto_rawDesc = "" +
 	"\x04hash\x18\x01 \x01(\fR\x04hash\x12\x14\n" +
 	"\x05index\x18\x02 \x01(\rR\x05index\x12'\n" +
 	"\x0finclude_mempool\x18\x03 \x01(\bR\x0eincludeMempool\x124\n" +
-	"\x16include_token_metadata\x18\x04 \x01(\bR\x14includeTokenMetadata\"\xeb\x02\n" +
+	"\x16include_token_metadata\x18\x04 \x01(\bR\x14includeTokenMetadata\"\x8c\x03\n" +
 	"\x18GetUnspentOutputResponse\x12:\n" +
 	"\boutpoint\x18\x01 \x01(\v2\x1e.pb.Transaction.Input.OutpointR\boutpoint\x12#\n" +
 	"\rpubkey_script\x18\x02 \x01(\fR\fpubkeyScript\x12\x14\n" +
@@ -7822,7 +7964,9 @@ const file_bchrpc_proto_rawDesc = "" +
 	"\tslp_token\x18\x06 \x01(\v2\f.pb.SlpTokenR\bslpToken\x12;\n" +
 	"\x0etoken_metadata\x18\a \x01(\v2\x14.pb.SlpTokenMetadataR\rtokenMetadata\x12,\n" +
 	"\n" +
-	"cash_token\x18\b \x01(\v2\r.pb.CashTokenR\tcashToken\"B\n" +
+	"cash_token\x18\b \x01(\v2\r.pb.CashTokenR\tcashToken\x12\x1f\n" +
+	"\vblock_ticks\x18\t \x01(\x03R\n" +
+	"blockTicks\"B\n" +
 	"\x15GetMerkleProofRequest\x12)\n" +
 	"\x10transaction_hash\x18\x01 \x01(\fR\x0ftransactionHash\"k\n" +
 	"\x16GetMerkleProofResponse\x12#\n" +
@@ -7838,12 +7982,14 @@ const file_bchrpc_proto_rawDesc = "" +
 	"\x1aCheckSlpTransactionRequest\x12 \n" +
 	"\vtransaction\x18\x01 \x01(\fR\vtransaction\x12A\n" +
 	"\x12required_slp_burns\x18\x02 \x03(\v2\x13.pb.SlpRequiredBurnR\x10requiredSlpBurns\x12=\n" +
-	"\x1buse_spec_validity_judgement\x18\x03 \x01(\bR\x18useSpecValidityJudgement\"\x80\x01\n" +
+	"\x1buse_spec_validity_judgement\x18\x03 \x01(\bR\x18useSpecValidityJudgement\"\x9f\x01\n" +
 	"\x1bCheckSlpTransactionResponse\x12\x19\n" +
 	"\bis_valid\x18\x01 \x01(\bR\aisValid\x12%\n" +
 	"\x0einvalid_reason\x18\x02 \x01(\tR\rinvalidReason\x12\x1f\n" +
 	"\vbest_height\x18\x03 \x01(\x05R\n" +
-	"bestHeight\"\x82\x02\n" +
+	"bestHeight\x12\x1d\n" +
+	"\n" +
+	"best_ticks\x18\x04 \x01(\x03R\tbestTicks\"\x82\x02\n" +
 	"\x1cSubscribeTransactionsRequest\x123\n" +
 	"\tsubscribe\x18\x01 \x01(\v2\x15.pb.TransactionFilterR\tsubscribe\x127\n" +
 	"\vunsubscribe\x18\x02 \x01(\v2\x15.pb.TransactionFilterR\vunsubscribe\x12'\n" +
@@ -7958,7 +8104,7 @@ const file_bchrpc_proto_rawDesc = "" +
 	"\x11hash_prev_outputs\x18\x04 \x01(\fR\x0fhashPrevOutputs\x12#\n" +
 	"\rhash_sequence\x18\x05 \x01(\fR\fhashSequence\x12!\n" +
 	"\fhash_outputs\x18\x06 \x01(\fR\vhashOutputs\x12\x1b\n" +
-	"\tpush_data\x18\a \x03(\fR\bpushData\"\x84\x03\n" +
+	"\tpush_data\x18\a \x03(\fR\bpushData\"\x96\x04\n" +
 	"\tBlockInfo\x12\x12\n" +
 	"\x04hash\x18\x01 \x01(\fR\x04hash\x12\x16\n" +
 	"\x06height\x18\x02 \x01(\x05R\x06height\x12\x18\n" +
@@ -7977,14 +8123,19 @@ const file_bchrpc_proto_rawDesc = "" +
 	"\x0fnext_block_hash\x18\v \x01(\fR\rnextBlockHash\x12\x12\n" +
 	"\x04size\x18\f \x01(\x05R\x04size\x12\x1f\n" +
 	"\vmedian_time\x18\r \x01(\x03R\n" +
-	"medianTime\"\xf6\x01\n" +
+	"medianTime\x12\x14\n" +
+	"\x05ticks\x18\x0e \x01(\x03R\x05ticks\x12/\n" +
+	"\x13confirmations_ticks\x18\x0f \x01(\x03R\x12confirmationsTicks\x12\x1f\n" +
+	"\vtarget_time\x18\x10 \x01(\x03R\n" +
+	"targetTime\x12(\n" +
+	"\x10next_target_time\x18\x11 \x01(\x03R\x0enextTargetTime\"\xf6\x01\n" +
 	"\x05Block\x12!\n" +
 	"\x04info\x18\x01 \x01(\v2\r.pb.BlockInfoR\x04info\x12D\n" +
 	"\x10transaction_data\x18\x02 \x03(\v2\x19.pb.Block.TransactionDataR\x0ftransactionData\x1a\x83\x01\n" +
 	"\x0fTransactionData\x12+\n" +
 	"\x10transaction_hash\x18\x01 \x01(\fH\x00R\x0ftransactionHash\x123\n" +
 	"\vtransaction\x18\x02 \x01(\v2\x0f.pb.TransactionH\x00R\vtransactionB\x0e\n" +
-	"\ftxids_or_txs\"\xcb\b\n" +
+	"\ftxids_or_txs\"\x9d\t\n" +
 	"\vTransaction\x12\x12\n" +
 	"\x04hash\x18\x01 \x01(\fR\x04hash\x12\x18\n" +
 	"\aversion\x18\x02 \x01(\x05R\aversion\x12-\n" +
@@ -7998,7 +8149,10 @@ const file_bchrpc_proto_rawDesc = "" +
 	"\fblock_height\x18\v \x01(\x05R\vblockHeight\x12\x1d\n" +
 	"\n" +
 	"block_hash\x18\f \x01(\fR\tblockHash\x12H\n" +
-	"\x14slp_transaction_info\x18\r \x01(\v2\x16.pb.SlpTransactionInfoR\x12slpTransactionInfo\x1a\x88\x03\n" +
+	"\x14slp_transaction_info\x18\r \x01(\v2\x16.pb.SlpTransactionInfoR\x12slpTransactionInfo\x12/\n" +
+	"\x13confirmations_ticks\x18\x0e \x01(\x03R\x12confirmationsTicks\x12\x1f\n" +
+	"\vblock_ticks\x18\x0f \x01(\x03R\n" +
+	"blockTicks\x1a\x88\x03\n" +
 	"\x05Input\x12\x14\n" +
 	"\x05index\x18\x01 \x01(\rR\x05index\x12:\n" +
 	"\boutpoint\x18\x02 \x01(\v2\x1e.pb.Transaction.Input.OutpointR\boutpoint\x12)\n" +
@@ -8022,7 +8176,7 @@ const file_bchrpc_proto_rawDesc = "" +
 	"\x13disassembled_script\x18\x06 \x01(\tR\x12disassembledScript\x12)\n" +
 	"\tslp_token\x18\a \x01(\v2\f.pb.SlpTokenR\bslpToken\x12,\n" +
 	"\n" +
-	"cash_token\x18\b \x01(\v2\r.pb.CashTokenR\tcashToken\"\xe6\x01\n" +
+	"cash_token\x18\b \x01(\v2\r.pb.CashTokenR\tcashToken\"\x87\x02\n" +
 	"\x12MempoolTransaction\x121\n" +
 	"\vtransaction\x18\x01 \x01(\v2\x0f.pb.TransactionR\vtransaction\x12\x1d\n" +
 	"\n" +
@@ -8031,7 +8185,9 @@ const file_bchrpc_proto_rawDesc = "" +
 	"\x03fee\x18\x04 \x01(\x03R\x03fee\x12\x1c\n" +
 	"\n" +
 	"fee_per_kb\x18\x05 \x01(\x03R\bfeePerKb\x12+\n" +
-	"\x11starting_priority\x18\x06 \x01(\x01R\x10startingPriority\"\xa3\x02\n" +
+	"\x11starting_priority\x18\x06 \x01(\x01R\x10startingPriority\x12\x1f\n" +
+	"\vadded_ticks\x18\a \x01(\x03R\n" +
+	"addedTicks\"\xc4\x02\n" +
 	"\rUnspentOutput\x12:\n" +
 	"\boutpoint\x18\x01 \x01(\v2\x1e.pb.Transaction.Input.OutpointR\boutpoint\x12#\n" +
 	"\rpubkey_script\x18\x02 \x01(\fR\fpubkeyScript\x12\x14\n" +
@@ -8041,7 +8197,9 @@ const file_bchrpc_proto_rawDesc = "" +
 	"\fblock_height\x18\x05 \x01(\x05R\vblockHeight\x12)\n" +
 	"\tslp_token\x18\x06 \x01(\v2\f.pb.SlpTokenR\bslpToken\x12,\n" +
 	"\n" +
-	"cash_token\x18\a \x01(\v2\r.pb.CashTokenR\tcashToken\"\x95\x02\n" +
+	"cash_token\x18\a \x01(\v2\r.pb.CashTokenR\tcashToken\x12\x1f\n" +
+	"\vblock_ticks\x18\b \x01(\x03R\n" +
+	"blockTicks\"\x95\x02\n" +
 	"\x11TransactionFilter\x12\x1c\n" +
 	"\taddresses\x18\x01 \x03(\tR\taddresses\x12<\n" +
 	"\toutpoints\x18\x02 \x03(\v2\x1e.pb.Transaction.Input.OutpointR\toutpoints\x12#\n" +
@@ -8164,7 +8322,7 @@ const file_bchrpc_proto_rawDesc = "" +
 	"\bauthbase\x18\x01 \x01(\fR\bauthbase\x12+\n" +
 	"\x11include_authchain\x18\x02 \x01(\bR\x10includeAuthchain\x12\x14\n" +
 	"\x05after\x18\x03 \x01(\fR\x05after\x12\x14\n" +
-	"\x05limit\x18\x04 \x01(\rR\x05limit\"\xc2\b\n" +
+	"\x05limit\x18\x04 \x01(\rR\x05limit\"\xd8\b\n" +
 	"\x17GetBcmrIdentityResponse\x12\x1a\n" +
 	"\bauthbase\x18\x01 \x01(\fR\bauthbase\x12:\n" +
 	"\x06status\x18\x02 \x01(\x0e2\".pb.GetBcmrIdentityResponse.StatusR\x06status\x124\n" +
@@ -8184,14 +8342,15 @@ const file_bchrpc_proto_rawDesc = "" +
 	"\x06output\x18\x01 \x01(\rR\x06output\x12\x1c\n" +
 	"\tmalformed\x18\x02 \x01(\bR\tmalformed\x12\x12\n" +
 	"\x04hash\x18\x03 \x01(\fR\x04hash\x12\x12\n" +
-	"\x04uris\x18\x04 \x03(\tR\x04uris\x1a\xbe\x01\n" +
+	"\x04uris\x18\x04 \x03(\tR\x04uris\x1a\xd4\x01\n" +
 	"\x04Link\x12\x12\n" +
 	"\x04hash\x18\x01 \x01(\fR\x04hash\x12\x16\n" +
 	"\x06height\x18\x02 \x01(\x05R\x06height\x12\x1d\n" +
 	"\n" +
 	"block_hash\x18\x03 \x01(\fR\tblockHash\x12I\n" +
 	"\vpublication\x18\x04 \x01(\v2'.pb.GetBcmrIdentityResponse.PublicationR\vpublication\x12 \n" +
-	"\vtransaction\x18\x05 \x01(\fR\vtransaction\x1a\x94\x01\n" +
+	"\vtransaction\x18\x05 \x01(\fR\vtransaction\x12\x14\n" +
+	"\x05ticks\x18\x06 \x01(\x03R\x05ticks\x1a\x94\x01\n" +
 	"\x05Proof\x12\x14\n" +
 	"\x05index\x18\x01 \x01(\rR\x05index\x12#\n" +
 	"\x05block\x18\x02 \x01(\v2\r.pb.BlockInfoR\x05block\x12\x16\n" +

@@ -569,7 +569,7 @@ func (mp *TxPool) RemoveDoubleSpends(tx *bchutil.Tx) {
 // helper for maybeAcceptTransaction.
 //
 // This function MUST be called with the mempool lock held (for writes).
-func (mp *TxPool) addTransaction(utxoView *blockchain.UtxoViewpoint, tx *bchutil.Tx, height int32, fee int64, isNew bool) *TxDesc {
+func (mp *TxPool) addTransaction(utxoView *blockchain.UtxoViewpoint, tx *bchutil.Tx, height int32, ticks int64, fee int64, isNew bool) *TxDesc {
 	// Add the transaction to the pool and mark the referenced outpoints
 	// as spent by the pool.
 	txD := &TxDesc{
@@ -577,6 +577,7 @@ func (mp *TxPool) addTransaction(utxoView *blockchain.UtxoViewpoint, tx *bchutil
 			Tx:       tx,
 			Added:    time.Now(),
 			Height:   height,
+			Ticks:    ticks,
 			Fee:      fee,
 			FeePerKB: fee * 1000 / int64(tx.MsgTx().SerializeSize()),
 		},
@@ -793,7 +794,7 @@ func (mp *TxPool) maybeAcceptTransaction(tx *bchutil.Tx, isNew, rejectDupOrphans
 
 	// Add to transaction pool.
 	txD := mp.addTransaction(result.utxoView, tx, result.bestHeight,
-		result.Fee, isNew)
+		result.bestTicks, result.Fee, isNew)
 
 	// Check any orphan double spend proofs for the outputs it spends.
 	if !mp.cfg.DisableDSProofs {
@@ -823,6 +824,7 @@ type MempoolAcceptResult struct {
 
 	utxoView    *blockchain.UtxoViewpoint
 	bestHeight  int32
+	bestTicks   int64
 	scriptFlags txscript.ScriptFlags
 }
 
@@ -1088,6 +1090,7 @@ func (mp *TxPool) checkMempoolAcceptance(tx *bchutil.Tx, isNew, rejectDupOrphans
 		SigChecks:   sigChecks,
 		utxoView:    utxoView,
 		bestHeight:  bestHeight,
+		bestTicks:   best.Ticks,
 		scriptFlags: scriptFlags,
 	}, nil
 }
