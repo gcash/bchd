@@ -1391,10 +1391,33 @@ func (b *BlockChain) upgrade2027TimeReached(activationTime uint64) bool {
 	return false
 }
 
+// warnPastUpgrade2027 warns when the main chain of a database without a stored
+// activation time has blocks past the activation block, which a release
+// without the upgrade validated by the old rules.
+//
+// This function MUST be called with the block index loaded and before the
+// chain is used.
+func (b *BlockChain) warnPastUpgrade2027() {
+	var first *blockNode
+	for n := b.bestChain.Tip(); n != nil && n.parent != nil &&
+		isUpgrade2027Active(n.parent); n = n.parent {
+
+		first = n
+	}
+	if first == nil {
+		return
+	}
+	log.Warnf("The blocks from %v (height %d) on were stored by a release "+
+		"without the upgrade to 1-minute blocks.  If the node doesn't "+
+		"switch to the upgraded chain, run invalidateblock %v",
+		first.hash, first.height, first.hash)
+}
+
 // checkUpgrade2027Time stores the activation time of the upgrade to 1-minute
 // blocks in effect, or refuses it when blocks of the index were validated with
 // another one that already changed their rules.  The block statuses stored in
-// the index depend on it.
+// the index depend on it.  A database from a release without the upgrade has no
+// stored time and takes the one in effect.
 //
 // This function MUST be called with the block index loaded and before the
 // chain is used.
@@ -1408,10 +1431,8 @@ func (b *BlockChain) checkUpgrade2027Time() error {
 		if ok && stored == effective {
 			return nil
 		}
-		if !ok && len(b.index.index) > 1 && b.upgrade2027TimeReached(effective) {
-			return fmt.Errorf("the database already has blocks past "+
-				"upgrade 2027 activation time %d validated without "+
-				"it -- use a fresh data directory", effective)
+		if !ok {
+			b.warnPastUpgrade2027()
 		}
 		if ok && b.upgrade2027TimeReached(min(stored, effective)) {
 			hint := fmt.Sprintf("start bchd with "+

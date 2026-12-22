@@ -852,8 +852,8 @@ func TestUpgrade2027TimeStored(t *testing.T) {
 		t.Fatal("an override did not replace the stored time")
 	}
 
-	// A database without a stored time refuses an activation time that its
-	// existing blocks already passed, and otherwise takes the one in effect.
+	// A database without a stored time takes the one in effect, also when
+	// its blocks passed it, and refuses another from then on.
 	db, err = database.Open(testDbType, dir, chaincfg.RegressionNetParams.Net)
 	if err != nil {
 		t.Fatalf("failed to open database: %v", err)
@@ -865,13 +865,10 @@ func TestUpgrade2027TimeStored(t *testing.T) {
 	if err != nil {
 		t.Fatalf("delete activation time: %v", err)
 	}
-	if _, err := reopen(dir, &reached, false); err == nil {
-		t.Fatal("opened pre-upgrade database whose blocks already passed effective time")
-	}
-	if _, err := reopen(dir, &later, false); err != nil {
+	if _, err := reopen(dir, &reached, false); err != nil {
 		t.Fatalf("failed to open without a stored time: %v", err)
 	}
-	if _, err := reopen(dir, &reached, false); err == nil {
+	if _, err := reopen(dir, &later, false); err == nil {
 		t.Fatal("opened with a time other than the stored one")
 	}
 }
