@@ -136,6 +136,15 @@ bchrpc.GetUnspentOutput = {
   responseType: bchrpc_pb.GetUnspentOutputResponse
 };
 
+bchrpc.ScanTxOutSet = {
+  methodName: "ScanTxOutSet",
+  service: bchrpc,
+  requestStream: false,
+  responseStream: false,
+  requestType: bchrpc_pb.ScanTxOutSetRequest,
+  responseType: bchrpc_pb.ScanTxOutSetResponse
+};
+
 bchrpc.GetMerkleProof = {
   methodName: "GetMerkleProof",
   service: bchrpc,
@@ -686,6 +695,37 @@ bchrpcClient.prototype.getUnspentOutput = function getUnspentOutput(requestMessa
     callback = arguments[1];
   }
   var client = grpc.unary(bchrpc.GetUnspentOutput, {
+    request: requestMessage,
+    host: this.serviceHost,
+    metadata: metadata,
+    transport: this.options.transport,
+    debug: this.options.debug,
+    onEnd: function (response) {
+      if (callback) {
+        if (response.status !== grpc.Code.OK) {
+          var err = new Error(response.statusMessage);
+          err.code = response.status;
+          err.metadata = response.trailers;
+          callback(err, null);
+        } else {
+          callback(null, response.message);
+        }
+      }
+    }
+  });
+  return {
+    cancel: function () {
+      callback = null;
+      client.close();
+    }
+  };
+};
+
+bchrpcClient.prototype.scanTxOutSet = function scanTxOutSet(requestMessage, metadata, callback) {
+  if (arguments.length === 2) {
+    callback = arguments[1];
+  }
+  var client = grpc.unary(bchrpc.ScanTxOutSet, {
     request: requestMessage,
     host: this.serviceHost,
     metadata: metadata,

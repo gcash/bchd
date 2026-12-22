@@ -2108,12 +2108,24 @@ out:
 	}
 }
 
+// closeNotifier returns the channel that tells the handler of a standard method
+// that the client is gone, which is nil for all but scantxoutset.  Only a scan
+// is worth ending then, and a getblocktemplate long poll would end in an error
+// that is logged.
+func (c *wsClient) closeNotifier(method string) <-chan struct{} {
+	if method == "scantxoutset" {
+		return c.quit
+	}
+	return nil
+}
+
 // runCmd runs the websocket extension handler for the command, or the
 // standard handler when there is none.
 func (c *wsClient) runCmd(r *parsedRPCCmd) (interface{}, error) {
 	wsHandler, ok := wsHandlers[r.method]
 	if !ok {
-		return c.server.standardCmdResultFrom(r, c.quit, c.addr)
+		return c.server.standardCmdResultFrom(r, c.closeNotifier(r.method),
+			c.addr)
 	}
 	return runRPCHandler(r.method, func() (interface{}, error) {
 		return wsHandler(c, r.cmd)

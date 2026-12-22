@@ -843,7 +843,7 @@ var helpDescsEnUS = map[string]string{
 	"gettxout-includemempool": "Include the mempool when true, so that the outputs of its transactions are found and the outputs they spend are not",
 
 	// ScantxoutsetCmd help.
-	"scantxoutset--synopsis":                        "Scans the unspent transaction output set for entries that match the given output descriptors, with no index, as BCHN does.  Disabled unless the node runs with --scantxoutset, and only callers allowed by --scantxoutsetallowip (loopback by default) are answered.  The caller names the scripts it looks for, so this call is for clients the operator runs against their own node.",
+	"scantxoutset--synopsis":                        "Scans the unspent transaction output set for entries that match the given output descriptors, with no index, as BCHN does.  Disabled unless the node runs with --scantxoutset, and only callers allowed by --scantxoutsetallowip (loopback by default) are answered.  Behind a reverse proxy every caller has the address of the proxy.  The caller names the scripts it looks for, so this call is for clients the operator runs against their own node.",
 	"scantxoutset-action":                           "The action to execute: \"start\" starts a scan and returns its result, \"abort\" aborts the running scan and returns whether one was running, and \"status\" returns the progress of the running scan, or null when none is running",
 	"scantxoutset-scanobjects":                      "Array of scan objects, for \"start\".  Each is a string descriptor or an object with a descriptor and an optional range",
 	"scantxoutset--condition0":                      "action=start",
@@ -855,7 +855,7 @@ var helpDescsEnUS = map[string]string{
 	"scantxoutsetresult-searched_items":             "How many unspent outputs were visited",
 	"scantxoutsetresult-unspents":                   "The unspent outputs found",
 	"scantxoutsetresult-total_amount":               "The total amount of all found unspent outputs in BCH",
-	"scantxoutsetresult-token_total_amounts":        "The total fungible amount of each token category found (only when token outputs were found)",
+	"scantxoutsetresult-token_total_amounts":        "The total fungible amount of each token category found.  Only fungible amounts are counted: a category of which only NFTs without a fungible amount were found is absent, and the field too when there is no other",
 	"scantxoutsetresult-token_total_amounts--key":   "category",
 	"scantxoutsetresult-token_total_amounts--value": "n",
 	"scantxoutsetresult-token_total_amounts--desc":  "A token category ID, hex-encoded in the same byte order as a transaction hash, and the total fungible amount of it as a decimal string",
@@ -866,7 +866,7 @@ var helpDescsEnUS = map[string]string{
 	"scantxoutsetunspent-height":                    "The height of the block holding the output",
 	"scantxoutsetunspent-tokenData":                 "The CashTokens data as a JSON object (only if the output carries a token)",
 	"scantxoutsetstatusresult-progress":             "How far the running scan has got, in percent",
-	"scantxoutsetscanobject-desc":                   "An output descriptor: raw(<hex script>), addr(<address>), combo(<pubkey>), pkh(<pubkey>), sh(multi(<n>,<pubkey>,...)) or tok(<category>).  A pubkey is hex or an extended key with an optional origin, derivation path and trailing wildcard",
+	"scantxoutsetscanobject-desc":                   "An output descriptor: raw(<hex script>), addr(<address>), combo(<key>), pk(<key>), pkh(<key>), multi(<n>,<key>,...) of up to 3 keys, sh() around pk(), pkh() or a multi() of up to 20 keys, or tok(<category>).  A key is a public key in hex, a WIF key or an extended key, with an optional origin and, for an extended key, a derivation path and trailing wildcard",
 	"scantxoutsetscanobject-range":                  "For a ranged descriptor, the highest wildcard index to derive, from 0 (default 1000); ignored for a descriptor without a wildcard",
 
 	// GetTxOutProofCmd help.

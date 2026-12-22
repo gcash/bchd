@@ -107,6 +107,11 @@ class bchrpcStub(object):
                 request_serializer=bchrpc__pb2.GetUnspentOutputRequest.SerializeToString,
                 response_deserializer=bchrpc__pb2.GetUnspentOutputResponse.FromString,
                 _registered_method=True)
+        self.ScanTxOutSet = channel.unary_unary(
+                '/pb.bchrpc/ScanTxOutSet',
+                request_serializer=bchrpc__pb2.ScanTxOutSetRequest.SerializeToString,
+                response_deserializer=bchrpc__pb2.ScanTxOutSetResponse.FromString,
+                _registered_method=True)
         self.GetMerkleProof = channel.unary_unary(
                 '/pb.bchrpc/GetMerkleProof',
                 request_serializer=bchrpc__pb2.GetMerkleProofRequest.SerializeToString,
@@ -311,6 +316,19 @@ class bchrpcServicer(object):
         the utxo metadata or not found.
 
         **Requires SlpIndex for slp related information **
+        """
+        context.set_code(grpc.StatusCode.UNIMPLEMENTED)
+        context.set_details('Method not implemented!')
+        raise NotImplementedError('Method not implemented!')
+
+    def ScanTxOutSet(self, request, context):
+        """ScanTxOutSet scans the unspent transaction output set for entries that
+        match the given output descriptors, walking it under one cursor with no
+        index, as Bitcoin Cash Node's scantxoutset does.
+
+        **Requires --scantxoutset**; disabled by default, and answered only to
+        callers allowed by --scantxoutsetallowip (loopback by default).
+        The REST gateway does not offer it, and gRPC-Web calls are refused.
         """
         context.set_code(grpc.StatusCode.UNIMPLEMENTED)
         context.set_details('Method not implemented!')
@@ -539,6 +557,11 @@ def add_bchrpcServicer_to_server(servicer, server):
                     servicer.GetUnspentOutput,
                     request_deserializer=bchrpc__pb2.GetUnspentOutputRequest.FromString,
                     response_serializer=bchrpc__pb2.GetUnspentOutputResponse.SerializeToString,
+            ),
+            'ScanTxOutSet': grpc.unary_unary_rpc_method_handler(
+                    servicer.ScanTxOutSet,
+                    request_deserializer=bchrpc__pb2.ScanTxOutSetRequest.FromString,
+                    response_serializer=bchrpc__pb2.ScanTxOutSetResponse.SerializeToString,
             ),
             'GetMerkleProof': grpc.unary_unary_rpc_method_handler(
                     servicer.GetMerkleProof,
@@ -997,6 +1020,33 @@ class bchrpc(object):
             '/pb.bchrpc/GetUnspentOutput',
             bchrpc__pb2.GetUnspentOutputRequest.SerializeToString,
             bchrpc__pb2.GetUnspentOutputResponse.FromString,
+            options,
+            channel_credentials,
+            insecure,
+            call_credentials,
+            compression,
+            wait_for_ready,
+            timeout,
+            metadata,
+            _registered_method=True)
+
+    @staticmethod
+    def ScanTxOutSet(request,
+            target,
+            options=(),
+            channel_credentials=None,
+            call_credentials=None,
+            insecure=False,
+            compression=None,
+            wait_for_ready=None,
+            timeout=None,
+            metadata=None):
+        return grpc.experimental.unary_unary(
+            request,
+            target,
+            '/pb.bchrpc/ScanTxOutSet',
+            bchrpc__pb2.ScanTxOutSetRequest.SerializeToString,
+            bchrpc__pb2.ScanTxOutSetResponse.FromString,
             options,
             channel_credentials,
             insecure,

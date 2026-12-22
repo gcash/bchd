@@ -6,10 +6,12 @@ package main
 
 import (
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strconv"
 
+	"github.com/gcash/bchd/blockchain"
 	"github.com/gcash/bchd/btcjson"
 	"github.com/gcash/bchd/chaincfg/chainhash"
 	"github.com/gcash/bchd/internal/utxoscan"
@@ -39,12 +41,107 @@ func (s *rpcServer) checkScanTxOutSetAccess(remoteAddr string) error {
 	}
 }
 
+// scanTxOutSetRequest is a scantxoutset command with its scan objects, nil when
+// not given, as they were sent.
+type scanTxOutSetRequest struct {
+	action  string
+	objects *[]json.RawMessage
+}
+
+// jsonTypeName returns the name BCHN gives the type of a JSON value.
+func jsonTypeName(raw json.RawMessage) string {
+	switch firstJSONByte(raw) {
+	case 'n':
+		return "null"
+	case 't':
+		return "true"
+	case 'f':
+		return "false"
+	case '{':
+		return "object"
+	case '[':
+		return "array"
+	case '"':
+		return "string"
+	}
+	return "number"
+}
+
+// parseScanTxOutSet parses the parameters of a scantxoutset command, all but the
+// scan objects.
+func parseScanTxOutSet(params []json.RawMessage) (*scanTxOutSetRequest, *btcjson.RPCError) {
+	if len(params) < 1 || len(params) > 2 {
+		return nil, rpcInvalidError("Failed to parse request: wrong "+
+			"number of params (expected between 1 and 2, received %d)",
+			len(params))
+	}
+	for i, want := range []string{"string", "array"}[:len(params)] {
+		if got := jsonTypeName(params[i]); got != want {
+			return nil, btcjson.NewRPCError(btcjson.ErrRPCType,
+				fmt.Sprintf("Expected type %s at index %d, got %s",
+					want, i, got))
+		}
+	}
+
+	// The request was decoded, so these are a valid string and array.
+	req := &scanTxOutSetRequest{}
+	_ = json.Unmarshal(params[0], &req.action)
+	if len(params) > 1 {
+		req.objects = &[]json.RawMessage{}
+		_ = json.Unmarshal(params[1], req.objects)
+	}
+	return req, nil
+}
+
+// parseScanObject parses a scan object, a descriptor or an object with one and
+// an optional range, with the errors of BCHN.  Those of a member of another type
+// come from univalue there, to which its RPC server gives code -1.
+func parseScanObject(raw json.RawMessage) (utxoscan.ScanObject, error) {
+	var object utxoscan.ScanObject
+	desc := raw
+	switch jsonTypeName(raw) {
+	case "string":
+	case "object":
+		var members map[string]json.RawMessage
+		_ = json.Unmarshal(raw, &members)
+		desc = members["desc"]
+		if len(desc) == 0 || jsonTypeName(desc) == "null" {
+			return object, rpcInvalidError("Descriptor needs to be " +
+				"provided in scan object")
+		}
+		if jsonTypeName(desc) != "string" {
+			return object, btcjson.NewRPCError(btcjson.ErrRPCMisc,
+				"JSON value is not a string as expected")
+		}
+		maxIndex := members["range"]
+		if len(maxIndex) == 0 || jsonTypeName(maxIndex) == "null" {
+			break
+		}
+		if jsonTypeName(maxIndex) != "number" {
+			return object, btcjson.NewRPCError(btcjson.ErrRPCMisc,
+				"JSON value is not an integer as expected")
+		}
+		value, err := strconv.ParseInt(string(maxIndex), 10, 32)
+		if err != nil {
+			return object, btcjson.NewRPCError(btcjson.ErrRPCMisc,
+				"JSON integer out of range")
+		}
+		object.Range = new(int)
+		*object.Range = int(value)
+	default:
+		return object, rpcInvalidError("Scan object needs to be either a " +
+			"string or an object")
+	}
+	_ = json.Unmarshal(desc, &object.Desc)
+	return object, nil
+}
+
 // handleScantxoutset handles scantxoutset commands.
 func handleScantxoutset(s *rpcServer, cmd interface{}, closeNotifier <-chan struct{}) (interface{}, error) {
-	c := cmd.(*btcjson.ScantxoutsetCmd)
+	c := cmd.(*scanTxOutSetRequest)
 	mgr := s.scanTxOutSetManager()
 
-	switch c.Action {
+	switch c.action {
 	case "status":
 		running, progress := mgr.Status()
 		if !running {
@@ -61,18 +158,27 @@ func handleScantxoutset(s *rpcServer, cmd interface{}, closeNotifier <-chan stru
 		return nil, rpcInvalidError("Invalid command")
 	}
 
-	if c.ScanObjects == nil {
-		return nil, rpcInvalidError("scanobjects is required for start")
+	var desc string // of the scan object being added
+	addObjects := func(filter *utxoscan.Filter) error {
+		if c.objects == nil {
+			return rpcInvalidError("scanobjects is required for start")
+		}
+		for _, raw := range *c.objects {
+			object, err := parseScanObject(raw)
+			if err != nil {
+				return err
+			}
+			desc = object.Desc
+			if err := filter.Add(object); err != nil {
+				return err
+			}
+		}
+		return nil
 	}
-	objects := make([]utxoscan.ScanObject, 0, len(*c.ScanObjects))
-	for _, object := range *c.ScanObjects {
-		objects = append(objects, utxoscan.ScanObject(object))
-	}
-
-	scanResult, err := mgr.Start(s.cfg.Chain, s.cfg.ChainParams, objects,
+	scanResult, err := mgr.Start(s.cfg.Chain, s.cfg.ChainParams, addObjects,
 		closeNotifier)
 	if err != nil {
-		return nil, scanTxOutSetError(err, objects)
+		return nil, scanTxOutSetError(err, desc)
 	}
 
 	reply := &btcjson.ScantxoutsetResult{
@@ -102,10 +208,14 @@ func handleScantxoutset(s *rpcServer, cmd interface{}, closeNotifier <-chan stru
 }
 
 // scanTxOutSetError returns the RPC error of a scan that did not start or
-// failed, with the codes and messages of BCHN.
-func scanTxOutSetError(err error, objects []utxoscan.ScanObject) error {
-	var objectErr *utxoscan.ScanObjectError
+// failed, with the codes and messages of BCHN.  desc is the descriptor of the
+// scan object it failed at, if any.
+func scanTxOutSetError(err error, desc string) error {
+	var rpcErr *btcjson.RPCError
 	switch {
+	case errors.As(err, &rpcErr):
+		return rpcErr
+
 	case errors.Is(err, utxoscan.ErrScanInProgress):
 		return rpcInvalidError("Scan already in progress, use action " +
 			"\"abort\" or \"status\"")
@@ -113,15 +223,18 @@ func scanTxOutSetError(err error, objects []utxoscan.ScanObject) error {
 	case errors.Is(err, utxoscan.ErrRange):
 		return rpcInvalidError("range out of range")
 
-	case errors.As(err, &objectErr):
-		format := "Invalid descriptor '%s'"
-		if errors.Is(err, utxoscan.ErrDerive) {
-			format = "Cannot derive script without private keys: '%s'"
-		}
-		return &btcjson.RPCError{
-			Code:    btcjson.ErrRPCInvalidAddressOrKey,
-			Message: fmt.Sprintf(format, objects[objectErr.Index].Desc),
-		}
+	case errors.Is(err, utxoscan.ErrDescriptor):
+		return btcjson.NewRPCError(btcjson.ErrRPCInvalidAddressOrKey,
+			fmt.Sprintf("Invalid descriptor '%s'", desc))
+
+	case errors.Is(err, utxoscan.ErrDerive):
+		return btcjson.NewRPCError(btcjson.ErrRPCInvalidAddressOrKey,
+			fmt.Sprintf("Cannot derive script without private keys: "+
+				"'%s'", desc))
+
+	case errors.Is(err, blockchain.ErrFastSyncUnfinished):
+		return btcjson.NewRPCError(btcjson.ErrRPCClientInInitialDownload,
+			err.Error())
 
 	case errors.Is(err, utxoscan.ErrShuttingDown):
 		return &btcjson.RPCError{

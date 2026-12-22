@@ -2,6 +2,8 @@
 # Regenerate the Go protobuf, gRPC and REST gateway code in pb/ and the
 # swagger file in proxy/web/ from bchrpc.proto.  The Go plugins are pinned by
 # the tool directives in go.mod; pb-js and pb-py are generated separately.
+# A method without a route in proxy/bchrpc.yaml, as ScanTxOutSet, is left out of
+# the REST gateway.
 set -e
 
 PROTOC_VERSION=36.1
@@ -31,9 +33,9 @@ protoc -I. \
 	--go-grpc_out=pb \
 	--go-grpc_opt=paths=source_relative,require_unimplemented_servers=false \
 	--grpc-gateway_out=pb \
-	--grpc-gateway_opt=paths=source_relative,generate_unbound_methods=true \
+	--grpc-gateway_opt=paths=source_relative \
 	--grpc-gateway_opt=grpc_api_configuration=proxy/bchrpc.yaml \
 	--openapiv2_out=proxy/web \
-	--openapiv2_opt=generate_unbound_methods=true,json_names_for_fields=false \
+	--openapiv2_opt=json_names_for_fields=false \
 	--openapiv2_opt=grpc_api_configuration=proxy/bchrpc.yaml \
 	bchrpc.proto

@@ -5924,12 +5924,15 @@ func (x *ScanTxOutSetRequest) GetScanObjects() []*ScanTxOutSetScanObject {
 // ScanTxOutSetScanObject is one descriptor to scan for.
 type ScanTxOutSetScanObject struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// A descriptor: raw(<hex script>), addr(<address>), combo(<pubkey>),
-	// pkh(<pubkey>), sh(multi(<n>,<pubkey>,...)) or tok(<category>).
+	// A descriptor: raw(<hex script>), addr(<address>), combo(<key>),
+	// pk(<key>), pkh(<key>), multi(<n>,<key>,...) of up to 3 keys, sh()
+	// around pk(), pkh() or a multi() of up to 20 keys, or tok(<category>).
+	// A key is a public key in hex, a WIF key or an extended key.
 	Desc string `protobuf:"bytes,1,opt,name=desc,proto3" json:"desc,omitempty"`
-	// For a ranged descriptor, the highest wildcard index to derive, from 0;
-	// unset means 1000.  Ignored for a descriptor without a wildcard.
-	Range         *int32 `protobuf:"varint,2,opt,name=range,proto3,oneof" json:"range,omitempty"`
+	// Types that are valid to be assigned to RangeEnd:
+	//
+	//	*ScanTxOutSetScanObject_Range
+	RangeEnd      isScanTxOutSetScanObject_RangeEnd `protobuf_oneof:"range_end"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -5971,12 +5974,33 @@ func (x *ScanTxOutSetScanObject) GetDesc() string {
 	return ""
 }
 
+func (x *ScanTxOutSetScanObject) GetRangeEnd() isScanTxOutSetScanObject_RangeEnd {
+	if x != nil {
+		return x.RangeEnd
+	}
+	return nil
+}
+
 func (x *ScanTxOutSetScanObject) GetRange() int32 {
-	if x != nil && x.Range != nil {
-		return *x.Range
+	if x != nil {
+		if x, ok := x.RangeEnd.(*ScanTxOutSetScanObject_Range); ok {
+			return x.Range
+		}
 	}
 	return 0
 }
+
+type isScanTxOutSetScanObject_RangeEnd interface {
+	isScanTxOutSetScanObject_RangeEnd()
+}
+
+type ScanTxOutSetScanObject_Range struct {
+	// For a ranged descriptor, the highest wildcard index to derive, from 0;
+	// unset means 1000.  Ignored for a descriptor without a wildcard.
+	Range int32 `protobuf:"varint,2,opt,name=range,proto3,oneof"`
+}
+
+func (*ScanTxOutSetScanObject_Range) isScanTxOutSetScanObject_RangeEnd() {}
 
 // ScanTxOutSetResponse is the answer to one scantxoutset action.
 type ScanTxOutSetResponse struct {
@@ -6092,7 +6116,8 @@ type ScanTxOutSetResult struct {
 	// The total amount of the found outputs, in satoshis.
 	TotalAmount int64 `protobuf:"varint,4,opt,name=total_amount,json=totalAmount,proto3" json:"total_amount,omitempty"`
 	// The total fungible amount of each token category found.  Only
-	// categories with found token outputs are present.
+	// fungible amounts are counted: a category of which only NFTs without a
+	// fungible amount were found is absent.
 	TokenTotalAmounts []*ScanTxOutSetTokenTotal `protobuf:"bytes,5,rep,name=token_total_amounts,json=tokenTotalAmounts,proto3" json:"token_total_amounts,omitempty"`
 	unknownFields     protoimpl.UnknownFields
 	sizeCache         protoimpl.SizeCache
@@ -8182,9 +8207,9 @@ const file_bchrpc_proto_rawDesc = "" +
 	"\x06action\x18\x01 \x01(\tR\x06action\x12=\n" +
 	"\fscan_objects\x18\x02 \x03(\v2\x1a.pb.ScanTxOutSetScanObjectR\vscanObjects\"Q\n" +
 	"\x16ScanTxOutSetScanObject\x12\x12\n" +
-	"\x04desc\x18\x01 \x01(\tR\x04desc\x12\x19\n" +
-	"\x05range\x18\x02 \x01(\x05H\x00R\x05range\x88\x01\x01B\b\n" +
-	"\x06_range\"\xb5\x01\n" +
+	"\x04desc\x18\x01 \x01(\tR\x04desc\x12\x16\n" +
+	"\x05range\x18\x02 \x01(\x05H\x00R\x05rangeB\v\n" +
+	"\trange_end\"\xb5\x01\n" +
 	"\x14ScanTxOutSetResponse\x12.\n" +
 	"\x05start\x18\x01 \x01(\v2\x16.pb.ScanTxOutSetResultH\x00R\x05start\x120\n" +
 	"\x06status\x18\x02 \x01(\v2\x16.pb.ScanTxOutSetStatusH\x00R\x06status\x121\n" +
@@ -8615,7 +8640,9 @@ func file_bchrpc_proto_init() {
 		(*SlpRequiredBurn_Amount)(nil),
 		(*SlpRequiredBurn_MintBatonVout)(nil),
 	}
-	file_bchrpc_proto_msgTypes[74].OneofWrappers = []any{}
+	file_bchrpc_proto_msgTypes[74].OneofWrappers = []any{
+		(*ScanTxOutSetScanObject_Range)(nil),
+	}
 	file_bchrpc_proto_msgTypes[75].OneofWrappers = []any{
 		(*ScanTxOutSetResponse_Start)(nil),
 		(*ScanTxOutSetResponse_Status)(nil),

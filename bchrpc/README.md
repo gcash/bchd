@@ -12,8 +12,8 @@ Package bchrpc implements a gRPC server.
 This package provides a gRPC API which when combined with the `addrindex`, `txindex` and, for SLP,
 `slpindex` provides a powerful API for supporting Bitcoin Cash applications. At present the API only
 exposes public methods for interacting with transactions and blocks, except `ScanTxOutSet`, which is
-disabled by default (`--scantxoutset`) and accepts only callers on loopback unless single addresses are
-named with `--scantxoutsetallowip`. It does not expose any methods which can control the node so it is
+disabled by default (`--scantxoutset`) and accepts only callers on loopback, or only the single addresses
+named with `--scantxoutsetallowip` instead, and never a gRPC-Web client. It does not expose any methods which can control the node so it is
 safe to expose the API publicly. To control the node continue using the JSON-RPC API.
 
 ## Why gRPC?

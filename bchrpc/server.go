@@ -93,6 +93,11 @@ type NetManager interface {
 	AnnounceNewTransactions(txns []*mempool.TxDesc)
 }
 
+// GrpcWebHeader is the header that marks a gRPC-Web request.  The listener sets
+// it on each one, since the gRPC-Web wrapper gives the request the content type
+// of native gRPC.
+const GrpcWebHeader = "x-grpc-web"
+
 // GrpcServerConfig hols the various objects needed by the GrpcServer to
 // perform its functions.
 type GrpcServerConfig struct {
@@ -1703,7 +1708,9 @@ func (s *GrpcServer) GetAddressUnspentOutputs(ctx context.Context, req *pb.GetAd
 
 // checkScanTxOutSetAccess enforces that ScanTxOutSet is enabled and that the
 // caller is one the operator allowed.  A call that a proxy relays is refused, as
-// its peer address is that of the proxy and not that of the caller.
+// its peer address is that of the proxy and not that of the caller, and so is one
+// of a browser, over gRPC-Web or with an Origin header, as any page the operator
+// has open could make it from loopback.
 func (s *GrpcServer) checkScanTxOutSetAccess(ctx context.Context) error {
 	var remoteAddr string
 	if p, ok := peer.FromContext(ctx); ok && p.Addr != nil {
@@ -1715,22 +1722,29 @@ func (s *GrpcServer) checkScanTxOutSetAccess(ctx context.Context) error {
 		return err
 	}
 	md, _ := metadata.FromIncomingContext(ctx)
-	if len(md.Get("x-forwarded-for")) > 0 || len(md.Get("forwarded")) > 0 {
-		return utxoscan.ErrNotAllowed
+	for _, header := range []string{"x-forwarded-for", "forwarded", "origin",
+		GrpcWebHeader} {
+
+		if len(md.Get(header)) > 0 {
+			return utxoscan.ErrNotAllowed
+		}
 	}
 	return nil
 }
 
 // scanTxOutSetError returns the status of a scan that did not start or failed.
 // It names a refused scan object by its position only.
-func scanTxOutSetError(err error) error {
-	var objectErr *utxoscan.ScanObjectError
+func scanTxOutSetError(err error, position int) error {
 	switch {
-	case errors.As(err, &objectErr):
-		return status.Error(codes.InvalidArgument, objectErr.Error())
+	case errors.Is(err, utxoscan.ErrRange),
+		errors.Is(err, utxoscan.ErrDescriptor),
+		errors.Is(err, utxoscan.ErrDerive):
+		return status.Errorf(codes.InvalidArgument, "scan object %d: %v",
+			position, err)
 	case errors.Is(err, utxoscan.ErrScanInProgress):
 		return status.Error(codes.FailedPrecondition, err.Error())
-	case errors.Is(err, utxoscan.ErrShuttingDown):
+	case errors.Is(err, utxoscan.ErrShuttingDown),
+		errors.Is(err, blockchain.ErrFastSyncUnfinished):
 		return status.Error(codes.Unavailable, err.Error())
 	}
 	return status.Error(codes.Internal,
@@ -1772,19 +1786,25 @@ func (s *GrpcServer) ScanTxOutSet(ctx context.Context, req *pb.ScanTxOutSetReque
 			"invalid action, use \"start\", \"abort\" or \"status\"")
 	}
 
-	objects := make([]utxoscan.ScanObject, 0, len(req.ScanObjects))
-	for _, scanObject := range req.ScanObjects {
-		object := utxoscan.ScanObject{Desc: scanObject.GetDesc()}
-		if scanObject != nil && scanObject.Range != nil {
-			maxIndex := int(*scanObject.Range)
-			object.Range = &maxIndex
+	var position int
+	addObjects := func(filter *utxoscan.Filter) error {
+		for i, scanObject := range req.ScanObjects {
+			position = i
+			object := utxoscan.ScanObject{Desc: scanObject.GetDesc()}
+			if _, ok := scanObject.GetRangeEnd().(*pb.ScanTxOutSetScanObject_Range); ok {
+				maxIndex := int(scanObject.GetRange())
+				object.Range = &maxIndex
+			}
+			if err := filter.Add(object); err != nil {
+				return err
+			}
 		}
-		objects = append(objects, object)
+		return nil
 	}
 	scanResult, err := s.scanTxOutSetMgr.Start(s.chain, s.chainParams,
-		objects, ctx.Done())
+		addObjects, ctx.Done())
 	if err != nil {
-		return nil, scanTxOutSetError(err)
+		return nil, scanTxOutSetError(err, position)
 	}
 
 	reply := &pb.ScanTxOutSetResult{

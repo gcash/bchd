@@ -139,7 +139,7 @@ type config struct {
 	RPCQuirks               bool          `long:"rpcquirks" description:"Mirror some JSON-RPC quirks of Bitcoin Core -- NOTE: Discouraged unless interoperability issues need to be worked around"`
 	RPCAuthTimeout          uint          `long:"rpcauthtimeout" description:"The number of seconds a connection to the RPC server is allowed to stay open without authenticating. To disable the timeout use 0."`
 	ScanTxOutSet            bool          `long:"scantxoutset" description:"Enable the scantxoutset RPC and bchrpc ScanTxOutSet method, which scan the UTXO set for scripts or token categories the caller names. Disabled by default; only callers allowed by --scantxoutsetallowip are answered"`
-	ScanTxOutSetAllowIPs    []string      `long:"scantxoutsetallowip" description:"Allow scantxoutset and ScanTxOutSet from the given IP address (eg. 127.0.0.1 or ::1); one address per option, no ranges. Defaults to loopback only when none is given"`
+	ScanTxOutSetAllowIPs    []string      `long:"scantxoutsetallowip" description:"Allow scantxoutset and ScanTxOutSet from the given IP address (eg. 127.0.0.1 or ::1); one address per option, no ranges. The addresses replace the default, which is loopback only"`
 	DisableRPC              bool          `long:"norpc" description:"Disable built-in RPC server -- NOTE: The RPC server is disabled by default if no rpcuser/rpcpass or rpclimituser/rpclimitpass is specified"`
 	DisableTLS              bool          `long:"notls" description:"Disable TLS for the RPC server -- NOTE: This is only allowed if the RPC server is bound to localhost"`
 	DisableDNSSeed          bool          `long:"nodnsseed" description:"Disable DNS seeding for peers"`

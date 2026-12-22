@@ -7,6 +7,9 @@ package blockchain
 import (
 	"bytes"
 	"math"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
 	"reflect"
 	"testing"
 
@@ -69,9 +72,12 @@ func TestScanUtxos(t *testing.T) {
 		Hash:  chainhash.Hash{byte(123), 0, 0x33},
 		Index: 123 % 4,
 	}
-	filter := &UtxoScanFilter{
-		Scripts:         [][]byte{needScript},
-		TokenCategories: [][32]byte{category},
+	filter := &UtxoScanFilter{}
+	filter.AddScript(needScript)
+	filter.AddScript(needScript)
+	filter.AddTokenCategory(category)
+	if got := filter.NumScripts(); got != 1 {
+		t.Errorf("filter has %d scripts, want 1", got)
 	}
 
 	var progress []int32
@@ -131,14 +137,14 @@ func TestScanUtxos(t *testing.T) {
 		t.Errorf("empty filter scan: %+v", empty)
 	}
 
-	// The abort callback is checked every 8192 entries, and an aborted scan
-	// does not report 100 percent.
+	// The abort callback is checked before the flush and every 8192 entries,
+	// and an aborted scan does not report 100 percent.
 	abortCalls := 0
 	var abortProgress []int32
 	aborted, err := chain.ScanUtxos(&UtxoScanFilter{},
 		func() bool {
 			abortCalls++
-			return abortCalls == 1
+			return abortCalls == 2
 		},
 		func(p int32) { abortProgress = append(abortProgress, p) })
 	if err != nil {
@@ -151,13 +157,83 @@ func TestScanUtxos(t *testing.T) {
 		t.Errorf("aborted scan searched %d items, want %d",
 			aborted.SearchedItems, scanAbortInterval)
 	}
-	if abortCalls != 1 {
-		t.Errorf("abort called %d times, want 1", abortCalls)
+	if abortCalls != 2 {
+		t.Errorf("abort called %d times, want 2", abortCalls)
 	}
 	for _, p := range abortProgress {
 		if p == 100 {
 			t.Errorf("aborted scan reported progress %v", abortProgress)
 		}
+	}
+}
+
+// TestScanUtxosAbortBeforeFlush checks that a scan that is to stop before it
+// starts leaves the UTXO cache unflushed.
+func TestScanUtxosAbortBeforeFlush(t *testing.T) {
+	params := chaincfg.RegressionNetParams
+	r := newReorgTest(t, filepath.Join(t.TempDir(), "db"), &params)
+	defer r.db.Close()
+	tip := r.chain.BestSnapshot().Hash
+	if r.chain.utxoCache.lastFlushHash == tip {
+		t.Fatal("the UTXO cache is flushed before the scan")
+	}
+
+	result, err := r.chain.ScanUtxos(&UtxoScanFilter{},
+		func() bool { return true }, nil)
+	if err != nil || result.Success || result.SearchedItems != 0 {
+		t.Fatalf("aborted scan: %+v, %v", result, err)
+	}
+	if r.chain.utxoCache.lastFlushHash == tip {
+		t.Error("the aborted scan flushed the UTXO cache")
+	}
+
+	result, err = r.chain.ScanUtxos(&UtxoScanFilter{},
+		func() bool { return false }, nil)
+	if err != nil || !result.Success || result.SearchedItems == 0 {
+		t.Fatalf("scan: %+v, %v", result, err)
+	}
+	if r.chain.utxoCache.lastFlushHash != tip {
+		t.Error("the scan did not flush the UTXO cache")
+	}
+}
+
+// TestScanUtxosFastSync checks that a scan is refused until fast sync has
+// downloaded the UTXO set, and then finds the outputs of that set.
+func TestScanUtxosFastSync(t *testing.T) {
+	params := chaincfg.RegressionNetParams
+	dir := filepath.Join(t.TempDir(), "db")
+	_, tip := newFastSyncTest(t, dir, &params)
+
+	downloaded := wire.OutPoint{Hash: chainhash.Hash{0xaa}}
+	url, setHash, size := serveUtxoSet(t, downloaded)
+	download := make(chan struct{})
+	gate := httptest.NewServer(http.HandlerFunc(
+		func(w http.ResponseWriter, req *http.Request) {
+			<-download
+			http.Redirect(w, req, url, http.StatusFound)
+		}))
+	defer gate.Close()
+	chain, db, err := openTestChainConfig(t, dir, &params,
+		fastSyncTo(t, tip.Height, &tip.Hash, gate.URL+"/utxoset", setHash, size))
+	if err != nil {
+		close(download)
+		t.Fatalf("failed to start the fast sync: %v", err)
+	}
+	defer db.Close()
+
+	filter := &UtxoScanFilter{}
+	filter.AddScript(opTrueScript)
+	result, err := chain.ScanUtxos(filter, nil, nil)
+	close(download)
+	if err != ErrFastSyncUnfinished {
+		t.Errorf("scan during fast sync: %+v, %v", result, err)
+	}
+
+	waitFastSync(t, chain)
+	result, err = chain.ScanUtxos(filter, nil, nil)
+	if err != nil || !result.Success || len(result.Unspents) != 1 ||
+		result.Unspents[0].OutPoint != downloaded {
+		t.Errorf("scan after fast sync: %+v, %v", result, err)
 	}
 }
 

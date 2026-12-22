@@ -6192,6 +6192,18 @@ func parseCmd(request *btcjson.Request) *parsedRPCCmd {
 		return &parsedCmd
 	}
 
+	// scantxoutset looks at its scan objects only when it starts a scan, as
+	// in BCHN, so they are left undecoded for its handler.
+	if request.Method == "scantxoutset" {
+		cmd, err := parseScanTxOutSet(request.Params)
+		if err != nil {
+			parsedCmd.err = err
+		} else {
+			parsedCmd.cmd = cmd
+		}
+		return &parsedCmd
+	}
+
 	cmd, err := btcjson.UnmarshalCmd(request)
 	if err != nil {
 		// When the error is because the method is not registered,
