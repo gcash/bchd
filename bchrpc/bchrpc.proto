@@ -79,6 +79,15 @@ service bchrpc {
     // **Requires SlpIndex for slp related information **
     rpc GetUnspentOutput(GetUnspentOutputRequest) returns (GetUnspentOutputResponse) {}
 
+    // ScanTxOutSet scans the unspent transaction output set for entries that
+    // match the given output descriptors, walking it under one cursor with no
+    // index, as Bitcoin Cash Node's scantxoutset does.
+    //
+    // **Requires --scantxoutset**; disabled by default, and answered only to
+    // callers allowed by --scantxoutsetallowip (loopback by default).
+    // The REST gateway does not offer it.
+    rpc ScanTxOutSet(ScanTxOutSetRequest) returns (ScanTxOutSetResponse) {}
+
     // GetMerkleProof returns a Merkle (SPV) proof for a specific transaction
     // in the provided block.
     //
@@ -1279,4 +1288,86 @@ message GetBcmrIdentityResponse {
     // links too, since each spends the one before. Set when the links
     // returned reach the authhead and a link is confirmed.
     Proof proof = 11;
+}
+
+// ScanTxOutSetRequest asks for one scantxoutset action.
+message ScanTxOutSetRequest {
+    // "start", "abort" or "status".
+    string action = 1;
+    // Scan objects for action "start".
+    repeated ScanTxOutSetScanObject scan_objects = 2;
+}
+
+// ScanTxOutSetScanObject is one descriptor to scan for.
+message ScanTxOutSetScanObject {
+    // A descriptor: raw(<hex script>), addr(<address>), combo(<pubkey>),
+    // pkh(<pubkey>), sh(multi(<n>,<pubkey>,...)) or tok(<category>).
+    string desc = 1;
+    // For a ranged descriptor, the highest wildcard index to derive, from 0;
+    // unset means 1000.  Ignored for a descriptor without a wildcard.
+    optional int32 range = 2;
+}
+
+// ScanTxOutSetResponse is the answer to one scantxoutset action.
+message ScanTxOutSetResponse {
+    oneof result {
+        // The result of action "start".
+        ScanTxOutSetResult start = 1;
+        // The progress of action "status".
+        ScanTxOutSetStatus status = 2;
+        // The answer of action "abort".
+        ScanTxOutSetAbort aborted = 3;
+    }
+}
+
+// ScanTxOutSetResult is the result of a finished or aborted scan.
+message ScanTxOutSetResult {
+    // Whether the scan finished; false when aborted.
+    bool success = 1;
+    // How many unspent outputs were visited.
+    int64 searched_items = 2;
+    // The unspent outputs found.
+    repeated ScanTxOutSetUnspent unspents = 3;
+    // The total amount of the found outputs, in satoshis.
+    int64 total_amount = 4;
+    // The total fungible amount of each token category found.  Only
+    // categories with found token outputs are present.
+    repeated ScanTxOutSetTokenTotal token_total_amounts = 5;
+}
+
+// ScanTxOutSetUnspent is one unspent output found by a scan.
+message ScanTxOutSetUnspent {
+    // The transaction hash, little-endian.
+    bytes txid = 1;
+    // The output index.
+    uint32 vout = 2;
+    // The locking script.
+    bytes pubkey_script = 3;
+    // The amount in satoshis.
+    int64 value = 4;
+    // The height of the block holding the output.
+    int32 block_height = 5;
+    // The CashTokens data when the output carries tokens.
+    CashToken cash_token = 6;
+}
+
+// ScanTxOutSetTokenTotal is the total fungible amount of one token category.
+message ScanTxOutSetTokenTotal {
+    // The token category ID, little-endian.
+    bytes category_id = 1;
+    // The total fungible amount.
+    uint64 amount = 2 [jstype = JS_STRING];
+}
+
+// ScanTxOutSetStatus is the progress of a running scan.
+message ScanTxOutSetStatus {
+    // Whether a scan is running.
+    bool running = 1;
+    // How far the scan has got, in percent, while running.
+    int32 progress = 2;
+}
+
+// ScanTxOutSetAbort says whether a scan was running to abort.
+message ScanTxOutSetAbort {
+    bool was_running = 1;
 }
