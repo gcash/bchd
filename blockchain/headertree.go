@@ -454,9 +454,10 @@ func (b *BlockChain) HaveHeader(hash *chainhash.Hash) bool {
 }
 
 // BestHeader returns the state of the header with the most work the chain
-// knows, as BCHN's best header: the tip's, or a kept header's whose chain has
-// more work and no block known to be invalid.  Of headers with the same work,
-// the tip's comes first, and then the one kept first, as in BCHN.
+// knows, as BCHN's best header: the tip's, that of the best parked chain, or a
+// kept header's whose chain has more work and no block known to be invalid.  Of
+// headers with the same work, the tip's comes first, then the parked chain's,
+// and then the one kept first, as in BCHN.
 //
 // This function is safe for concurrent access.
 func (b *BlockChain) BestHeader() *HeaderState {
@@ -465,6 +466,11 @@ func (b *BlockChain) BestHeader() *HeaderState {
 
 	tip := b.bestChain.Tip()
 	best := tip
+	if n := b.bestParked; n != nil && n.workSum.Cmp(tip.workSum) > 0 &&
+		!b.index.NodeStatus(n).KnownInvalid() {
+
+		best = n
+	}
 	var bestEntry *headerEntry
 
 	// The header with the most work of a chain is a leaf, as each header
