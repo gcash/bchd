@@ -1035,6 +1035,9 @@ func (sm *SyncManager) handleBlockMsg(bmsg *blockMsg) {
 			rerr.ErrorCode == blockchain.ErrDuplicateBlock {
 			return
 		}
+		if rerr.ErrorCode == blockchain.ErrTimeTooNew {
+			peer.AllowRepeatedRequests()
+		}
 		code, _ := mempool.ErrToRejectErr(err)
 		reason := mempool.BlockRejectReason(err,
 			bmsg.block.MsgBlock().Header.Version)
@@ -1572,6 +1575,7 @@ func (sm *SyncManager) handleHeaders(peer *peerpkg.Peer, state *peerSyncState,
 		if rerr.ErrorCode != blockchain.ErrTimeTooNew {
 			return
 		}
+		peer.AllowRepeatedRequests()
 		if header == nil {
 			state.unconnectedHeaders = 0
 			return

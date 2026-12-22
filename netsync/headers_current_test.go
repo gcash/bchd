@@ -446,6 +446,34 @@ func TestTooNewHeaderKeepsEarlier(t *testing.T) {
 	h.expectScores()
 }
 
+// TestTooNewHeaderAskedAgain ensures headers that don't connect have those
+// before them requested again after the answer was refused as too far in the
+// future, though the tip is the same, so that a node with a slow clock follows
+// the chain once the clock allows it.
+func TestTooNewHeaderAskedAgain(t *testing.T) {
+	h := newRequestTestHarness(t)
+	a := h.peer(1)
+	h.announce(a, h.unknownParentHeader(1))
+	h.announce(a, h.unknownParentHeader(2))
+	h.barrier(a)
+	if n := h.headersAsked(a); n != 1 {
+		t.Fatalf("asked for headers %d times before an answer, want 1", n)
+	}
+
+	onTip := h.tipBlock(0).MsgBlock().Header
+	onTip.Timestamp = time.Unix(time.Now().Add(3*time.Hour).Unix(), 0)
+	resolve(h, &onTip)
+	h.announce(a, &onTip)
+	h.announce(a, h.unknownParentHeader(3))
+	for end := time.Now().Add(5 * time.Second); h.headersAsked(a) < 2; {
+		if time.Now().After(end) {
+			t.Fatal("headers not asked for after a header too new")
+		}
+		time.Sleep(time.Millisecond)
+	}
+	h.expectScores()
+}
+
 // TestTooNewHeaderAfterUpgrade ensures a header 30 minutes ahead of the clock,
 // accepted before the upgrade to 1-minute blocks, is refused as too new after
 // it, and the headers before it are kept and their blocks fetched without
