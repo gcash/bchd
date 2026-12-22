@@ -171,6 +171,15 @@ export class GetBlockchainInfoResponse extends jspb.Message {
   getBcmrIndex(): boolean;
   setBcmrIndex(value: boolean): void;
 
+  getBestTicks(): number;
+  setBestTicks(value: number): void;
+
+  getTargetTime(): number;
+  setTargetTime(value: number): void;
+
+  getNextTargetTime(): number;
+  setNextTargetTime(value: number): void;
+
   serializeBinary(): Uint8Array;
   toObject(includeInstance?: boolean): GetBlockchainInfoResponse.AsObject;
   static toObject(includeInstance: boolean, msg: GetBlockchainInfoResponse): GetBlockchainInfoResponse.AsObject;
@@ -193,6 +202,9 @@ export namespace GetBlockchainInfoResponse {
     slpIndex: boolean,
     slpGraphsearch: boolean,
     bcmrIndex: boolean,
+    bestTicks: number,
+    targetTime: number,
+    nextTargetTime: number,
   }
 
   export interface BitcoinNetMap {
@@ -888,6 +900,9 @@ export class GetUnspentOutputResponse extends jspb.Message {
   getCashToken(): CashToken | undefined;
   setCashToken(value?: CashToken): void;
 
+  getBlockTicks(): number;
+  setBlockTicks(value: number): void;
+
   serializeBinary(): Uint8Array;
   toObject(includeInstance?: boolean): GetUnspentOutputResponse.AsObject;
   static toObject(includeInstance: boolean, msg: GetUnspentOutputResponse): GetUnspentOutputResponse.AsObject;
@@ -908,6 +923,7 @@ export namespace GetUnspentOutputResponse {
     slpToken?: SlpToken.AsObject,
     tokenMetadata?: SlpTokenMetadata.AsObject,
     cashToken?: CashToken.AsObject,
+    blockTicks: number,
   }
 }
 
@@ -1065,6 +1081,9 @@ export class CheckSlpTransactionResponse extends jspb.Message {
   getBestHeight(): number;
   setBestHeight(value: number): void;
 
+  getBestTicks(): number;
+  setBestTicks(value: number): void;
+
   serializeBinary(): Uint8Array;
   toObject(includeInstance?: boolean): CheckSlpTransactionResponse.AsObject;
   static toObject(includeInstance: boolean, msg: CheckSlpTransactionResponse): CheckSlpTransactionResponse.AsObject;
@@ -1080,6 +1099,7 @@ export namespace CheckSlpTransactionResponse {
     isValid: boolean,
     invalidReason: string,
     bestHeight: number,
+    bestTicks: number,
   }
 }
 
@@ -1976,6 +1996,18 @@ export class BlockInfo extends jspb.Message {
   getMedianTime(): number;
   setMedianTime(value: number): void;
 
+  getTicks(): number;
+  setTicks(value: number): void;
+
+  getConfirmationsTicks(): number;
+  setConfirmationsTicks(value: number): void;
+
+  getTargetTime(): number;
+  setTargetTime(value: number): void;
+
+  getNextTargetTime(): number;
+  setNextTargetTime(value: number): void;
+
   serializeBinary(): Uint8Array;
   toObject(includeInstance?: boolean): BlockInfo.AsObject;
   static toObject(includeInstance: boolean, msg: BlockInfo): BlockInfo.AsObject;
@@ -2001,6 +2033,10 @@ export namespace BlockInfo {
     nextBlockHash: Uint8Array | string,
     size: number,
     medianTime: number,
+    ticks: number,
+    confirmationsTicks: number,
+    targetTime: number,
+    nextTargetTime: number,
   }
 }
 
@@ -2113,6 +2149,12 @@ export class Transaction extends jspb.Message {
   getSlpTransactionInfo(): SlpTransactionInfo | undefined;
   setSlpTransactionInfo(value?: SlpTransactionInfo): void;
 
+  getConfirmationsTicks(): number;
+  setConfirmationsTicks(value: number): void;
+
+  getBlockTicks(): number;
+  setBlockTicks(value: number): void;
+
   serializeBinary(): Uint8Array;
   toObject(includeInstance?: boolean): Transaction.AsObject;
   static toObject(includeInstance: boolean, msg: Transaction): Transaction.AsObject;
@@ -2136,6 +2178,8 @@ export namespace Transaction {
     blockHeight: number,
     blockHash: Uint8Array | string,
     slpTransactionInfo?: SlpTransactionInfo.AsObject,
+    confirmationsTicks: number,
+    blockTicks: number,
   }
 
   export class Input extends jspb.Message {
@@ -2302,6 +2346,9 @@ export class MempoolTransaction extends jspb.Message {
   getStartingPriority(): number;
   setStartingPriority(value: number): void;
 
+  getAddedTicks(): number;
+  setAddedTicks(value: number): void;
+
   serializeBinary(): Uint8Array;
   toObject(includeInstance?: boolean): MempoolTransaction.AsObject;
   static toObject(includeInstance: boolean, msg: MempoolTransaction): MempoolTransaction.AsObject;
@@ -2320,6 +2367,7 @@ export namespace MempoolTransaction {
     fee: number,
     feePerKb: number,
     startingPriority: number,
+    addedTicks: number,
   }
 }
 
@@ -2353,6 +2401,9 @@ export class UnspentOutput extends jspb.Message {
   getCashToken(): CashToken | undefined;
   setCashToken(value?: CashToken): void;
 
+  getBlockTicks(): number;
+  setBlockTicks(value: number): void;
+
   serializeBinary(): Uint8Array;
   toObject(includeInstance?: boolean): UnspentOutput.AsObject;
   static toObject(includeInstance: boolean, msg: UnspentOutput): UnspentOutput.AsObject;
@@ -2372,6 +2423,7 @@ export namespace UnspentOutput {
     blockHeight: number,
     slpToken?: SlpToken.AsObject,
     cashToken?: CashToken.AsObject,
+    blockTicks: number,
   }
 }
 
@@ -3188,6 +3240,9 @@ export namespace GetBcmrIdentityResponse {
     getTransaction_asB64(): string;
     setTransaction(value: Uint8Array | string): void;
 
+    getTicks(): number;
+    setTicks(value: number): void;
+
     serializeBinary(): Uint8Array;
     toObject(includeInstance?: boolean): Link.AsObject;
     static toObject(includeInstance: boolean, msg: Link): Link.AsObject;
@@ -3205,6 +3260,7 @@ export namespace GetBcmrIdentityResponse {
       blockHash: Uint8Array | string,
       publication?: GetBcmrIdentityResponse.Publication.AsObject,
       transaction: Uint8Array | string,
+      ticks: number,
     }
   }
 

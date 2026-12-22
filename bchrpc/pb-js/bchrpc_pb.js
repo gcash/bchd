@@ -3073,7 +3073,10 @@ txIndex: jspb.Message.getBooleanFieldWithDefault(msg, 6, false),
 addrIndex: jspb.Message.getBooleanFieldWithDefault(msg, 7, false),
 slpIndex: jspb.Message.getBooleanFieldWithDefault(msg, 8, false),
 slpGraphsearch: jspb.Message.getBooleanFieldWithDefault(msg, 9, false),
-bcmrIndex: jspb.Message.getBooleanFieldWithDefault(msg, 10, false)
+bcmrIndex: jspb.Message.getBooleanFieldWithDefault(msg, 10, false),
+bestTicks: jspb.Message.getFieldWithDefault(msg, 11, 0),
+targetTime: jspb.Message.getFieldWithDefault(msg, 12, 0),
+nextTargetTime: jspb.Message.getFieldWithDefault(msg, 13, 0)
   };
 
   if (includeInstance) {
@@ -3149,6 +3152,18 @@ proto.pb.GetBlockchainInfoResponse.deserializeBinaryFromReader = function(msg, r
     case 10:
       var value = /** @type {boolean} */ (reader.readBool());
       msg.setBcmrIndex(value);
+      break;
+    case 11:
+      var value = /** @type {number} */ (reader.readInt64());
+      msg.setBestTicks(value);
+      break;
+    case 12:
+      var value = /** @type {number} */ (reader.readInt64());
+      msg.setTargetTime(value);
+      break;
+    case 13:
+      var value = /** @type {number} */ (reader.readInt64());
+      msg.setNextTargetTime(value);
       break;
     default:
       reader.skipField();
@@ -3246,6 +3261,27 @@ proto.pb.GetBlockchainInfoResponse.serializeBinaryToWriter = function(message, w
   if (f) {
     writer.writeBool(
       10,
+      f
+    );
+  }
+  f = message.getBestTicks();
+  if (f !== 0) {
+    writer.writeInt64(
+      11,
+      f
+    );
+  }
+  f = message.getTargetTime();
+  if (f !== 0) {
+    writer.writeInt64(
+      12,
+      f
+    );
+  }
+  f = message.getNextTargetTime();
+  if (f !== 0) {
+    writer.writeInt64(
+      13,
       f
     );
   }
@@ -3465,6 +3501,60 @@ proto.pb.GetBlockchainInfoResponse.prototype.getBcmrIndex = function() {
  */
 proto.pb.GetBlockchainInfoResponse.prototype.setBcmrIndex = function(value) {
   return jspb.Message.setProto3BooleanField(this, 10, value);
+};
+
+
+/**
+ * optional int64 best_ticks = 11;
+ * @return {number}
+ */
+proto.pb.GetBlockchainInfoResponse.prototype.getBestTicks = function() {
+  return /** @type {number} */ (jspb.Message.getFieldWithDefault(this, 11, 0));
+};
+
+
+/**
+ * @param {number} value
+ * @return {!proto.pb.GetBlockchainInfoResponse} returns this
+ */
+proto.pb.GetBlockchainInfoResponse.prototype.setBestTicks = function(value) {
+  return jspb.Message.setProto3IntField(this, 11, value);
+};
+
+
+/**
+ * optional int64 target_time = 12;
+ * @return {number}
+ */
+proto.pb.GetBlockchainInfoResponse.prototype.getTargetTime = function() {
+  return /** @type {number} */ (jspb.Message.getFieldWithDefault(this, 12, 0));
+};
+
+
+/**
+ * @param {number} value
+ * @return {!proto.pb.GetBlockchainInfoResponse} returns this
+ */
+proto.pb.GetBlockchainInfoResponse.prototype.setTargetTime = function(value) {
+  return jspb.Message.setProto3IntField(this, 12, value);
+};
+
+
+/**
+ * optional int64 next_target_time = 13;
+ * @return {number}
+ */
+proto.pb.GetBlockchainInfoResponse.prototype.getNextTargetTime = function() {
+  return /** @type {number} */ (jspb.Message.getFieldWithDefault(this, 13, 0));
+};
+
+
+/**
+ * @param {number} value
+ * @return {!proto.pb.GetBlockchainInfoResponse} returns this
+ */
+proto.pb.GetBlockchainInfoResponse.prototype.setNextTargetTime = function(value) {
+  return jspb.Message.setProto3IntField(this, 13, value);
 };
 
 
@@ -8064,7 +8154,8 @@ isCoinbase: jspb.Message.getBooleanFieldWithDefault(msg, 4, false),
 blockHeight: jspb.Message.getFieldWithDefault(msg, 5, 0),
 slpToken: (f = msg.getSlpToken()) && proto.pb.SlpToken.toObject(includeInstance, f),
 tokenMetadata: (f = msg.getTokenMetadata()) && proto.pb.SlpTokenMetadata.toObject(includeInstance, f),
-cashToken: (f = msg.getCashToken()) && proto.pb.CashToken.toObject(includeInstance, f)
+cashToken: (f = msg.getCashToken()) && proto.pb.CashToken.toObject(includeInstance, f),
+blockTicks: jspb.Message.getFieldWithDefault(msg, 9, 0)
   };
 
   if (includeInstance) {
@@ -8136,6 +8227,10 @@ proto.pb.GetUnspentOutputResponse.deserializeBinaryFromReader = function(msg, re
       var value = new proto.pb.CashToken;
       reader.readMessage(value,proto.pb.CashToken.deserializeBinaryFromReader);
       msg.setCashToken(value);
+      break;
+    case 9:
+      var value = /** @type {number} */ (reader.readInt64());
+      msg.setBlockTicks(value);
       break;
     default:
       reader.skipField();
@@ -8224,6 +8319,13 @@ proto.pb.GetUnspentOutputResponse.serializeBinaryToWriter = function(message, wr
       8,
       f,
       proto.pb.CashToken.serializeBinaryToWriter
+    );
+  }
+  f = message.getBlockTicks();
+  if (f !== 0) {
+    writer.writeInt64(
+      9,
+      f
     );
   }
 };
@@ -8470,6 +8572,24 @@ proto.pb.GetUnspentOutputResponse.prototype.clearCashToken = function() {
  */
 proto.pb.GetUnspentOutputResponse.prototype.hasCashToken = function() {
   return jspb.Message.getField(this, 8) != null;
+};
+
+
+/**
+ * optional int64 block_ticks = 9;
+ * @return {number}
+ */
+proto.pb.GetUnspentOutputResponse.prototype.getBlockTicks = function() {
+  return /** @type {number} */ (jspb.Message.getFieldWithDefault(this, 9, 0));
+};
+
+
+/**
+ * @param {number} value
+ * @return {!proto.pb.GetUnspentOutputResponse} returns this
+ */
+proto.pb.GetUnspentOutputResponse.prototype.setBlockTicks = function(value) {
+  return jspb.Message.setProto3IntField(this, 9, value);
 };
 
 
@@ -9588,7 +9708,8 @@ proto.pb.CheckSlpTransactionResponse.toObject = function(includeInstance, msg) {
   var f, obj = {
 isValid: jspb.Message.getBooleanFieldWithDefault(msg, 1, false),
 invalidReason: jspb.Message.getFieldWithDefault(msg, 2, ""),
-bestHeight: jspb.Message.getFieldWithDefault(msg, 3, 0)
+bestHeight: jspb.Message.getFieldWithDefault(msg, 3, 0),
+bestTicks: jspb.Message.getFieldWithDefault(msg, 4, 0)
   };
 
   if (includeInstance) {
@@ -9637,6 +9758,10 @@ proto.pb.CheckSlpTransactionResponse.deserializeBinaryFromReader = function(msg,
       var value = /** @type {number} */ (reader.readInt32());
       msg.setBestHeight(value);
       break;
+    case 4:
+      var value = /** @type {number} */ (reader.readInt64());
+      msg.setBestTicks(value);
+      break;
     default:
       reader.skipField();
       break;
@@ -9684,6 +9809,13 @@ proto.pb.CheckSlpTransactionResponse.serializeBinaryToWriter = function(message,
   if (f !== 0) {
     writer.writeInt32(
       3,
+      f
+    );
+  }
+  f = message.getBestTicks();
+  if (f !== 0) {
+    writer.writeInt64(
+      4,
       f
     );
   }
@@ -9741,6 +9873,24 @@ proto.pb.CheckSlpTransactionResponse.prototype.getBestHeight = function() {
  */
 proto.pb.CheckSlpTransactionResponse.prototype.setBestHeight = function(value) {
   return jspb.Message.setProto3IntField(this, 3, value);
+};
+
+
+/**
+ * optional int64 best_ticks = 4;
+ * @return {number}
+ */
+proto.pb.CheckSlpTransactionResponse.prototype.getBestTicks = function() {
+  return /** @type {number} */ (jspb.Message.getFieldWithDefault(this, 4, 0));
+};
+
+
+/**
+ * @param {number} value
+ * @return {!proto.pb.CheckSlpTransactionResponse} returns this
+ */
+proto.pb.CheckSlpTransactionResponse.prototype.setBestTicks = function(value) {
+  return jspb.Message.setProto3IntField(this, 4, value);
 };
 
 
@@ -15860,7 +16010,11 @@ confirmations: jspb.Message.getFieldWithDefault(msg, 9, 0),
 difficulty: jspb.Message.getFloatingPointFieldWithDefault(msg, 10, 0.0),
 nextBlockHash: msg.getNextBlockHash_asB64(),
 size: jspb.Message.getFieldWithDefault(msg, 12, 0),
-medianTime: jspb.Message.getFieldWithDefault(msg, 13, 0)
+medianTime: jspb.Message.getFieldWithDefault(msg, 13, 0),
+ticks: jspb.Message.getFieldWithDefault(msg, 14, 0),
+confirmationsTicks: jspb.Message.getFieldWithDefault(msg, 15, 0),
+targetTime: jspb.Message.getFieldWithDefault(msg, 16, 0),
+nextTargetTime: jspb.Message.getFieldWithDefault(msg, 17, 0)
   };
 
   if (includeInstance) {
@@ -15948,6 +16102,22 @@ proto.pb.BlockInfo.deserializeBinaryFromReader = function(msg, reader) {
     case 13:
       var value = /** @type {number} */ (reader.readInt64());
       msg.setMedianTime(value);
+      break;
+    case 14:
+      var value = /** @type {number} */ (reader.readInt64());
+      msg.setTicks(value);
+      break;
+    case 15:
+      var value = /** @type {number} */ (reader.readInt64());
+      msg.setConfirmationsTicks(value);
+      break;
+    case 16:
+      var value = /** @type {number} */ (reader.readInt64());
+      msg.setTargetTime(value);
+      break;
+    case 17:
+      var value = /** @type {number} */ (reader.readInt64());
+      msg.setNextTargetTime(value);
       break;
     default:
       reader.skipField();
@@ -16066,6 +16236,34 @@ proto.pb.BlockInfo.serializeBinaryToWriter = function(message, writer) {
   if (f !== 0) {
     writer.writeInt64(
       13,
+      f
+    );
+  }
+  f = message.getTicks();
+  if (f !== 0) {
+    writer.writeInt64(
+      14,
+      f
+    );
+  }
+  f = message.getConfirmationsTicks();
+  if (f !== 0) {
+    writer.writeInt64(
+      15,
+      f
+    );
+  }
+  f = message.getTargetTime();
+  if (f !== 0) {
+    writer.writeInt64(
+      16,
+      f
+    );
+  }
+  f = message.getNextTargetTime();
+  if (f !== 0) {
+    writer.writeInt64(
+      17,
       f
     );
   }
@@ -16399,6 +16597,78 @@ proto.pb.BlockInfo.prototype.getMedianTime = function() {
  */
 proto.pb.BlockInfo.prototype.setMedianTime = function(value) {
   return jspb.Message.setProto3IntField(this, 13, value);
+};
+
+
+/**
+ * optional int64 ticks = 14;
+ * @return {number}
+ */
+proto.pb.BlockInfo.prototype.getTicks = function() {
+  return /** @type {number} */ (jspb.Message.getFieldWithDefault(this, 14, 0));
+};
+
+
+/**
+ * @param {number} value
+ * @return {!proto.pb.BlockInfo} returns this
+ */
+proto.pb.BlockInfo.prototype.setTicks = function(value) {
+  return jspb.Message.setProto3IntField(this, 14, value);
+};
+
+
+/**
+ * optional int64 confirmations_ticks = 15;
+ * @return {number}
+ */
+proto.pb.BlockInfo.prototype.getConfirmationsTicks = function() {
+  return /** @type {number} */ (jspb.Message.getFieldWithDefault(this, 15, 0));
+};
+
+
+/**
+ * @param {number} value
+ * @return {!proto.pb.BlockInfo} returns this
+ */
+proto.pb.BlockInfo.prototype.setConfirmationsTicks = function(value) {
+  return jspb.Message.setProto3IntField(this, 15, value);
+};
+
+
+/**
+ * optional int64 target_time = 16;
+ * @return {number}
+ */
+proto.pb.BlockInfo.prototype.getTargetTime = function() {
+  return /** @type {number} */ (jspb.Message.getFieldWithDefault(this, 16, 0));
+};
+
+
+/**
+ * @param {number} value
+ * @return {!proto.pb.BlockInfo} returns this
+ */
+proto.pb.BlockInfo.prototype.setTargetTime = function(value) {
+  return jspb.Message.setProto3IntField(this, 16, value);
+};
+
+
+/**
+ * optional int64 next_target_time = 17;
+ * @return {number}
+ */
+proto.pb.BlockInfo.prototype.getNextTargetTime = function() {
+  return /** @type {number} */ (jspb.Message.getFieldWithDefault(this, 17, 0));
+};
+
+
+/**
+ * @param {number} value
+ * @return {!proto.pb.BlockInfo} returns this
+ */
+proto.pb.BlockInfo.prototype.setNextTargetTime = function(value) {
+  return jspb.Message.setProto3IntField(this, 17, value);
 };
 
 
@@ -16913,7 +17183,9 @@ timestamp: jspb.Message.getFieldWithDefault(msg, 9, 0),
 confirmations: jspb.Message.getFieldWithDefault(msg, 10, 0),
 blockHeight: jspb.Message.getFieldWithDefault(msg, 11, 0),
 blockHash: msg.getBlockHash_asB64(),
-slpTransactionInfo: (f = msg.getSlpTransactionInfo()) && proto.pb.SlpTransactionInfo.toObject(includeInstance, f)
+slpTransactionInfo: (f = msg.getSlpTransactionInfo()) && proto.pb.SlpTransactionInfo.toObject(includeInstance, f),
+confirmationsTicks: jspb.Message.getFieldWithDefault(msg, 14, 0),
+blockTicks: jspb.Message.getFieldWithDefault(msg, 15, 0)
   };
 
   if (includeInstance) {
@@ -16996,6 +17268,14 @@ proto.pb.Transaction.deserializeBinaryFromReader = function(msg, reader) {
       var value = new proto.pb.SlpTransactionInfo;
       reader.readMessage(value,proto.pb.SlpTransactionInfo.deserializeBinaryFromReader);
       msg.setSlpTransactionInfo(value);
+      break;
+    case 14:
+      var value = /** @type {number} */ (reader.readInt64());
+      msg.setConfirmationsTicks(value);
+      break;
+    case 15:
+      var value = /** @type {number} */ (reader.readInt64());
+      msg.setBlockTicks(value);
       break;
     default:
       reader.skipField();
@@ -17104,6 +17384,20 @@ proto.pb.Transaction.serializeBinaryToWriter = function(message, writer) {
       13,
       f,
       proto.pb.SlpTransactionInfo.serializeBinaryToWriter
+    );
+  }
+  f = message.getConfirmationsTicks();
+  if (f !== 0) {
+    writer.writeInt64(
+      14,
+      f
+    );
+  }
+  f = message.getBlockTicks();
+  if (f !== 0) {
+    writer.writeInt64(
+      15,
+      f
     );
   }
 };
@@ -18485,6 +18779,42 @@ proto.pb.Transaction.prototype.hasSlpTransactionInfo = function() {
 };
 
 
+/**
+ * optional int64 confirmations_ticks = 14;
+ * @return {number}
+ */
+proto.pb.Transaction.prototype.getConfirmationsTicks = function() {
+  return /** @type {number} */ (jspb.Message.getFieldWithDefault(this, 14, 0));
+};
+
+
+/**
+ * @param {number} value
+ * @return {!proto.pb.Transaction} returns this
+ */
+proto.pb.Transaction.prototype.setConfirmationsTicks = function(value) {
+  return jspb.Message.setProto3IntField(this, 14, value);
+};
+
+
+/**
+ * optional int64 block_ticks = 15;
+ * @return {number}
+ */
+proto.pb.Transaction.prototype.getBlockTicks = function() {
+  return /** @type {number} */ (jspb.Message.getFieldWithDefault(this, 15, 0));
+};
+
+
+/**
+ * @param {number} value
+ * @return {!proto.pb.Transaction} returns this
+ */
+proto.pb.Transaction.prototype.setBlockTicks = function(value) {
+  return jspb.Message.setProto3IntField(this, 15, value);
+};
+
+
 
 
 
@@ -18522,7 +18852,8 @@ addedTime: jspb.Message.getFieldWithDefault(msg, 2, 0),
 addedHeight: jspb.Message.getFieldWithDefault(msg, 3, 0),
 fee: jspb.Message.getFieldWithDefault(msg, 4, 0),
 feePerKb: jspb.Message.getFieldWithDefault(msg, 5, 0),
-startingPriority: jspb.Message.getFloatingPointFieldWithDefault(msg, 6, 0.0)
+startingPriority: jspb.Message.getFloatingPointFieldWithDefault(msg, 6, 0.0),
+addedTicks: jspb.Message.getFieldWithDefault(msg, 7, 0)
   };
 
   if (includeInstance) {
@@ -18583,6 +18914,10 @@ proto.pb.MempoolTransaction.deserializeBinaryFromReader = function(msg, reader) 
     case 6:
       var value = /** @type {number} */ (reader.readDouble());
       msg.setStartingPriority(value);
+      break;
+    case 7:
+      var value = /** @type {number} */ (reader.readInt64());
+      msg.setAddedTicks(value);
       break;
     default:
       reader.skipField();
@@ -18653,6 +18988,13 @@ proto.pb.MempoolTransaction.serializeBinaryToWriter = function(message, writer) 
   if (f !== 0.0) {
     writer.writeDouble(
       6,
+      f
+    );
+  }
+  f = message.getAddedTicks();
+  if (f !== 0) {
+    writer.writeInt64(
+      7,
       f
     );
   }
@@ -18786,6 +19128,24 @@ proto.pb.MempoolTransaction.prototype.setStartingPriority = function(value) {
 };
 
 
+/**
+ * optional int64 added_ticks = 7;
+ * @return {number}
+ */
+proto.pb.MempoolTransaction.prototype.getAddedTicks = function() {
+  return /** @type {number} */ (jspb.Message.getFieldWithDefault(this, 7, 0));
+};
+
+
+/**
+ * @param {number} value
+ * @return {!proto.pb.MempoolTransaction} returns this
+ */
+proto.pb.MempoolTransaction.prototype.setAddedTicks = function(value) {
+  return jspb.Message.setProto3IntField(this, 7, value);
+};
+
+
 
 
 
@@ -18824,7 +19184,8 @@ value: jspb.Message.getFieldWithDefault(msg, 3, 0),
 isCoinbase: jspb.Message.getBooleanFieldWithDefault(msg, 4, false),
 blockHeight: jspb.Message.getFieldWithDefault(msg, 5, 0),
 slpToken: (f = msg.getSlpToken()) && proto.pb.SlpToken.toObject(includeInstance, f),
-cashToken: (f = msg.getCashToken()) && proto.pb.CashToken.toObject(includeInstance, f)
+cashToken: (f = msg.getCashToken()) && proto.pb.CashToken.toObject(includeInstance, f),
+blockTicks: jspb.Message.getFieldWithDefault(msg, 8, 0)
   };
 
   if (includeInstance) {
@@ -18891,6 +19252,10 @@ proto.pb.UnspentOutput.deserializeBinaryFromReader = function(msg, reader) {
       var value = new proto.pb.CashToken;
       reader.readMessage(value,proto.pb.CashToken.deserializeBinaryFromReader);
       msg.setCashToken(value);
+      break;
+    case 8:
+      var value = /** @type {number} */ (reader.readInt64());
+      msg.setBlockTicks(value);
       break;
     default:
       reader.skipField();
@@ -18971,6 +19336,13 @@ proto.pb.UnspentOutput.serializeBinaryToWriter = function(message, writer) {
       7,
       f,
       proto.pb.CashToken.serializeBinaryToWriter
+    );
+  }
+  f = message.getBlockTicks();
+  if (f !== 0) {
+    writer.writeInt64(
+      8,
+      f
     );
   }
 };
@@ -19180,6 +19552,24 @@ proto.pb.UnspentOutput.prototype.clearCashToken = function() {
  */
 proto.pb.UnspentOutput.prototype.hasCashToken = function() {
   return jspb.Message.getField(this, 7) != null;
+};
+
+
+/**
+ * optional int64 block_ticks = 8;
+ * @return {number}
+ */
+proto.pb.UnspentOutput.prototype.getBlockTicks = function() {
+  return /** @type {number} */ (jspb.Message.getFieldWithDefault(this, 8, 0));
+};
+
+
+/**
+ * @param {number} value
+ * @return {!proto.pb.UnspentOutput} returns this
+ */
+proto.pb.UnspentOutput.prototype.setBlockTicks = function(value) {
+  return jspb.Message.setProto3IntField(this, 8, value);
 };
 
 
@@ -24680,7 +25070,8 @@ hash: msg.getHash_asB64(),
 height: jspb.Message.getFieldWithDefault(msg, 2, 0),
 blockHash: msg.getBlockHash_asB64(),
 publication: (f = msg.getPublication()) && proto.pb.GetBcmrIdentityResponse.Publication.toObject(includeInstance, f),
-transaction: msg.getTransaction_asB64()
+transaction: msg.getTransaction_asB64(),
+ticks: jspb.Message.getFieldWithDefault(msg, 6, 0)
   };
 
   if (includeInstance) {
@@ -24737,6 +25128,10 @@ proto.pb.GetBcmrIdentityResponse.Link.deserializeBinaryFromReader = function(msg
     case 5:
       var value = /** @type {!Uint8Array} */ (reader.readBytes());
       msg.setTransaction(value);
+      break;
+    case 6:
+      var value = /** @type {number} */ (reader.readInt64());
+      msg.setTicks(value);
       break;
     default:
       reader.skipField();
@@ -24800,6 +25195,13 @@ proto.pb.GetBcmrIdentityResponse.Link.serializeBinaryToWriter = function(message
   if (f.length > 0) {
     writer.writeBytes(
       5,
+      f
+    );
+  }
+  f = message.getTicks();
+  if (f !== 0) {
+    writer.writeInt64(
+      6,
       f
     );
   }
@@ -24984,6 +25386,24 @@ proto.pb.GetBcmrIdentityResponse.Link.prototype.getTransaction_asU8 = function()
  */
 proto.pb.GetBcmrIdentityResponse.Link.prototype.setTransaction = function(value) {
   return jspb.Message.setProto3BytesField(this, 5, value);
+};
+
+
+/**
+ * optional int64 ticks = 6;
+ * @return {number}
+ */
+proto.pb.GetBcmrIdentityResponse.Link.prototype.getTicks = function() {
+  return /** @type {number} */ (jspb.Message.getFieldWithDefault(this, 6, 0));
+};
+
+
+/**
+ * @param {number} value
+ * @return {!proto.pb.GetBcmrIdentityResponse.Link} returns this
+ */
+proto.pb.GetBcmrIdentityResponse.Link.prototype.setTicks = function(value) {
+  return jspb.Message.setProto3IntField(this, 6, value);
 };
 
 
