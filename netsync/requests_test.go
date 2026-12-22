@@ -832,9 +832,9 @@ func TestBlockDownloadTimeoutKnownAndUnknownHeader(t *testing.T) {
 }
 
 // TestBlockDownloadTimeoutUnknownHeaderActive ensures a peer asked only for
-// blocks whose headers are unknown times out by a 1-minute interval once the
-// block after the tip is a 1-minute block, and that a known block with fewer
-// ticks than the tip's next block sets the timeout instead.
+// blocks whose headers are unknown times out by a 10-minute interval once the
+// block after the tip is a 1-minute block, as in BCHN, so that a long flush of
+// the UTXO cache while syncing doesn't disconnect the peer.
 func TestBlockDownloadTimeoutUnknownHeaderActive(t *testing.T) {
 	// The harness tip, block 1, is the activation block.
 	activation := uint64(chaincfg.RegressionNetParams.GenesisBlock.Header.
@@ -844,32 +844,16 @@ func TestBlockDownloadTimeoutUnknownHeaderActive(t *testing.T) {
 		t.Fatalf("block after the tip has interval %d, want 60", next)
 	}
 
-	a, b := h.peer(1), h.peer(2)
+	a := h.peer(1)
 	h.sm.requestBlock(a, h.sm.peerStates[a], &chainhash.Hash{0xaa}, false)
-	h.sm.requestBlock(b, h.sm.peerStates[b], &chainhash.Hash{0xbb}, false)
-	h.sm.requestBlock(b, h.sm.peerStates[b], h.params.GenesisHash, false)
-	h.advance(59 * time.Second)
+	h.advance(599 * time.Second)
 	if isDisconnected(a) {
 		t.Fatal("peer asked for an unknown block disconnected early")
 	}
 	h.advance(2 * time.Second)
 	if !isDisconnected(a) {
 		t.Fatal("peer asked for an unknown block still connected after " +
-			"a 1-minute interval")
-	}
-	if isDisconnected(b) {
-		t.Fatal("peer also asked for the genesis block disconnected " +
-			"after a 1-minute interval")
-	}
-	h.advance(599*time.Second - 61*time.Second)
-	if isDisconnected(b) {
-		t.Fatal("peer also asked for the genesis block disconnected " +
-			"early")
-	}
-	h.advance(2 * time.Second)
-	if !isDisconnected(b) {
-		t.Fatal("peer also asked for the genesis block still connected " +
-			"after a 10-minute interval")
+			"a 10-minute interval")
 	}
 }
 

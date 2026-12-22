@@ -310,9 +310,9 @@ func blockTimeout(interval time.Duration, others int) time.Duration {
 }
 
 // inFlightInterval returns the target interval of the oldest block still
-// waited for from the peer, the one with the fewest ticks.  Blocks whose
-// headers are unknown were requested from announcements, so when the peer is
-// asked for no other block they are taken for the block after the tip.
+// waited for from the peer, the one with the fewest ticks.  When the headers of
+// all of them are unknown it is that of a 10-minute block, as in BCHN, since
+// the time to process a block, which can flush the UTXO cache, counts too.
 func (sm *SyncManager) inFlightInterval(peer *peerpkg.Peer,
 	state *peerSyncState) time.Duration {
 
@@ -324,7 +324,7 @@ func (sm *SyncManager) inFlightInterval(peer *peerpkg.Peer,
 		}
 	}
 	if oldest.Interval == 0 {
-		oldest.Interval = sm.chain.BestSnapshot().NextBlockInterval
+		oldest.Interval = blockchain.LegacyBlockInterval
 	}
 	return time.Duration(oldest.Interval) * time.Second
 }
