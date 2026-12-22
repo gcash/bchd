@@ -101,8 +101,8 @@ Application Options:
 	                               allowed by --scantxoutsetallowip are answered
 	    --scantxoutsetallowip=     Allow scantxoutset and ScanTxOutSet from the
 	                               given IP address (eg. 127.0.0.1 or ::1); one
-	                               address per option, no ranges. Defaults to
-	                               loopback only when none is given
+	                               address per option, no ranges. The addresses
+	                               replace the default, which is loopback only
 	    --norpc                    Disable built-in RPC server -- NOTE: The RPC
 	                               server is disabled by default if no
 	                               rpcuser/rpcpass or rpclimituser/rpclimitpass

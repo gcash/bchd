@@ -13,6 +13,7 @@ import (
 
 	"github.com/gcash/bchd/bchec"
 	"github.com/gcash/bchd/bchrpc/pb"
+	"github.com/gcash/bchd/blockchain"
 	"github.com/gcash/bchd/chaincfg"
 	"github.com/gcash/bchd/chaincfg/chainhash"
 	"github.com/gcash/bchd/internal/utxoscan"
@@ -82,13 +83,15 @@ func TestScanTxOutSetGateAndState(t *testing.T) {
 		t.Errorf("idle abort = %+v", resp.GetResult())
 	}
 
-	// A call relayed by a proxy on loopback is not from loopback.
-	for _, header := range []string{"x-forwarded-for", "forwarded"} {
+	// A call relayed by a proxy on loopback is not from loopback, and one of a
+	// browser is of whatever page it shows.
+	for _, header := range []string{"x-forwarded-for", "forwarded", "origin",
+		GrpcWebHeader} {
 		ctx := metadata.NewIncomingContext(scanPeerCtx("127.0.0.1"),
 			metadata.Pairs(header, "127.0.0.1"))
 		_, err := s.ScanTxOutSet(ctx, &pb.ScanTxOutSetRequest{Action: "status"})
 		if status.Code(err) != codes.FailedPrecondition {
-			t.Errorf("relayed call with %s: %v", header, err)
+			t.Errorf("call with %s: %v", header, err)
 		}
 	}
 
@@ -108,7 +111,7 @@ func TestScanTxOutSetGateAndState(t *testing.T) {
 		resp, _ := s.ScanTxOutSet(ctx, &pb.ScanTxOutSetRequest{
 			Action: "start",
 			ScanObjects: []*pb.ScanTxOutSetScanObject{
-				{Desc: "pkh(" + root.String() + "/*)", Range: &keys},
+				{Desc: "pkh(" + root.String() + "/*)", RangeEnd: &pb.ScanTxOutSetScanObject_Range{Range: keys}},
 			},
 		})
 		ended <- resp.GetStart()
@@ -129,6 +132,11 @@ func TestScanTxOutSetGateAndState(t *testing.T) {
 	cancel()
 	if result := <-ended; result == nil || result.Success {
 		t.Errorf("scan of a caller that is gone = %+v", result)
+	}
+
+	if got := status.Code(scanTxOutSetError(
+		blockchain.ErrFastSyncUnfinished, 0)); got != codes.Unavailable {
+		t.Errorf("scan during fast sync: code %v", got)
 	}
 
 	s.scanTxOutSetMgr.Stop()
@@ -296,18 +304,19 @@ func TestScanTxOutSetRPC(t *testing.T) {
 	_, err = s.ScanTxOutSet(ctx, &pb.ScanTxOutSetRequest{
 		Action: "start",
 		ScanObjects: []*pb.ScanTxOutSetScanObject{
+			{Desc: "raw(51)"},
 			{Desc: "raw(secret-script-zz)"},
 		},
 	})
 	if status.Code(err) != codes.InvalidArgument ||
-		bytes.Contains([]byte(status.Convert(err).Message()), []byte("secret")) {
+		status.Convert(err).Message() != "scan object 1: invalid descriptor" {
 		t.Errorf("invalid descriptor error = %v", err)
 	}
 	badRange := int32(1000001)
 	_, err = s.ScanTxOutSet(ctx, &pb.ScanTxOutSetRequest{
 		Action: "start",
 		ScanObjects: []*pb.ScanTxOutSetScanObject{
-			{Desc: "raw(51)", Range: &badRange},
+			{Desc: "raw(51)", RangeEnd: &pb.ScanTxOutSetScanObject_Range{Range: badRange}},
 		},
 	})
 	if status.Code(err) != codes.InvalidArgument {

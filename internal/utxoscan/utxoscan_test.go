@@ -7,7 +7,6 @@ package utxoscan
 import (
 	"bytes"
 	"encoding/hex"
-	"errors"
 	"fmt"
 	"net"
 	"strings"
@@ -19,6 +18,7 @@ import (
 	"github.com/gcash/bchd/chaincfg/chainhash"
 	"github.com/gcash/bchd/txscript"
 	"github.com/gcash/bchutil"
+	"github.com/gcash/bchutil/base58"
 	"github.com/gcash/bchutil/hdkeychain"
 )
 
@@ -26,6 +26,17 @@ func testPrivKey(t *testing.T, seed byte) *bchec.PrivateKey {
 	t.Helper()
 	key, _ := bchec.PrivKeyFromBytes(bchec.S256(), bytes.Repeat([]byte{seed}, 32))
 	return key
+}
+
+func testWIF(t *testing.T, key *bchec.PrivateKey, params *chaincfg.Params,
+	compress bool) string {
+
+	t.Helper()
+	wif, err := bchutil.NewWIF(key, params, compress)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return wif.String()
 }
 
 func TestParseDescriptorScripts(t *testing.T) {
@@ -64,6 +75,22 @@ func TestParseDescriptorScripts(t *testing.T) {
 		t.Fatal(err)
 	}
 
+	p2sh := func(redeemScript []byte) []byte {
+		script, err := payToScriptHashScript(redeemScript)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return script
+	}
+	wif1 := testWIF(t, key1, params, true)
+	wif2 := testWIF(t, key2, params, true)
+	wif1Uncompressed := testWIF(t, key1, params, false)
+	p2pkUncompressed, err := payToPubKeyScript(
+		key1.PubKey().SerializeUncompressed())
+	if err != nil {
+		t.Fatal(err)
+	}
+
 	rawScript := []byte{txscript.OP_2, txscript.OP_DROP, txscript.OP_TRUE}
 	category := chainhash.Hash{0xaa, 0xbb, 0xcc, 0xdd}
 	categoryHex := category.String()
@@ -78,6 +105,17 @@ func TestParseDescriptorScripts(t *testing.T) {
 		{"pkh literal", "pkh(" + pub1Hex + ")", [][]byte{pkhScript}},
 		{"combo literal", "combo(" + pub1Hex + ")", [][]byte{p2pkScript, pkhScript}},
 		{"sh multi", "sh(multi(2," + pub1Hex + "," + pub2Hex + "))", [][]byte{shScript}},
+		{"multi", "multi(2," + pub1Hex + "," + pub2Hex + ")", [][]byte{redeem}},
+		{"pk", "pk(" + pub1Hex + ")", [][]byte{p2pkScript}},
+		{"sh pk", "sh(pk(" + pub1Hex + "))", [][]byte{p2sh(p2pkScript)}},
+		{"sh pkh", "sh(pkh(" + pub1Hex + "))", [][]byte{p2sh(pkhScript)}},
+		{"pk WIF", "pk(" + wif1 + ")", [][]byte{p2pkScript}},
+		{"pkh WIF", "pkh(" + wif1 + ")", [][]byte{pkhScript}},
+		{"pkh WIF with origin", "pkh([deadbeef/1']" + wif1 + ")", [][]byte{pkhScript}},
+		{"combo WIF", "combo(" + wif1 + ")", [][]byte{p2pkScript, pkhScript}},
+		{"multi WIF", "multi(2," + wif1 + "," + pub2Hex + ")", [][]byte{redeem}},
+		{"sh multi WIF", "sh(multi(2," + pub1Hex + "," + wif2 + "))", [][]byte{shScript}},
+		{"pk uncompressed WIF", "pk(" + wif1Uncompressed + ")", [][]byte{p2pkUncompressed}},
 	}
 	for _, test := range tests {
 		desc, err := ParseDescriptor(test.desc, params)
@@ -245,8 +283,28 @@ func TestParseDescriptorErrors(t *testing.T) {
 		t.Fatal(err)
 	}
 	xpub := rootPub.String()
+	wif := testWIF(t, key, params, true)
+	zeroKey, _ := bchec.PrivKeyFromBytes(bchec.S256(), make([]byte, 32))
+	orderKey := &bchec.PrivateKey{D: bchec.S256().N}
 
 	bad := []string{
+		"pk()",
+		"pkh(" + wif + "/0)",
+		"pkh(" + testWIF(t, key, &chaincfg.TestNet3Params, true) + ")",
+		"pkh(" + testWIF(t, zeroKey, params, true) + ")",
+		"pkh(" + testWIF(t, orderKey, params, true) + ")",
+		"sh()",
+		"sh(" + pubHex + ")",
+		"sh(raw(51))",
+		"sh(combo(" + pubHex + "))",
+		"sh(sh(pk(" + pubHex + ")))",
+		"sh(pk(" + pubHex + ")",
+		"pk(pk(" + pubHex + "))",
+		"multi()",
+		"multi(1)",
+		"multi(1,)",
+		"multi(0," + pubHex + ")",
+		"multi(2," + pubHex + ")",
 		"",
 		"foo(x)",
 		"raw()",
@@ -272,7 +330,6 @@ func TestParseDescriptorErrors(t *testing.T) {
 		"sh(multi(0," + pubHex + "))",
 		"sh(multi(2," + pubHex + "))",
 		"sh(multi(1x," + pubHex + "))",
-		"sh(pkh(" + pubHex + "))",
 		"tok(" + pubHex + ")",
 		"tok(" + xpub + ")",
 		"pkh(" + xpub + "/0/*/1)",
@@ -329,29 +386,84 @@ func TestAccessGate(t *testing.T) {
 	}
 }
 
-// TestMultiLimits checks both sides of the most keys multi() takes.
+// TestExtendedKeyNetwork checks that only extended keys with the version bytes of
+// the network are taken, the public ones for a public key and the private ones
+// for a private key.
+func TestExtendedKeyNetwork(t *testing.T) {
+	root, err := hdkeychain.NewMaster(bytes.Repeat([]byte{7}, 32),
+		&chaincfg.MainNetParams)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rootPub, err := root.Neuter()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// encode returns the key with other version bytes.
+	encode := func(key *hdkeychain.ExtendedKey, version [4]byte) string {
+		payload := base58.Decode(key.String())
+		payload = append(version[:], payload[4:len(payload)-4]...)
+		return base58.Encode(append(payload,
+			chainhash.DoubleHashB(payload)[:4]...))
+	}
+
+	mainNet, testNet := &chaincfg.MainNetParams, &chaincfg.TestNet3Params
+	ypub, yprv := [4]byte{0x04, 0x9d, 0x7c, 0xb2}, [4]byte{0x04, 0x9d, 0x78, 0x78}
+	for _, test := range []struct {
+		name   string
+		key    string
+		params *chaincfg.Params
+		want   bool
+	}{
+		{"xpub on mainnet", encode(rootPub, mainNet.HDPublicKeyID), mainNet, true},
+		{"xprv on mainnet", encode(root, mainNet.HDPrivateKeyID), mainNet, true},
+		{"tpub on testnet", encode(rootPub, testNet.HDPublicKeyID), testNet, true},
+		{"tprv on testnet", encode(root, testNet.HDPrivateKeyID), testNet, true},
+		{"tpub on mainnet", encode(rootPub, testNet.HDPublicKeyID), mainNet, false},
+		{"tprv on mainnet", encode(root, testNet.HDPrivateKeyID), mainNet, false},
+		{"xpub on testnet", encode(rootPub, mainNet.HDPublicKeyID), testNet, false},
+		{"ypub on mainnet", encode(rootPub, ypub), mainNet, false},
+		{"yprv on mainnet", encode(root, yprv), mainNet, false},
+		{"public key as xprv", encode(rootPub, mainNet.HDPrivateKeyID), mainNet, false},
+		{"private key as xpub", encode(root, mainNet.HDPublicKeyID), mainNet, false},
+	} {
+		_, err := ParseDescriptor("pkh("+test.key+"/0)", test.params)
+		if (err == nil) != test.want {
+			t.Errorf("%s: error %v, want taken %v", test.name, err, test.want)
+		}
+	}
+}
+
+// TestMultiLimits checks both sides of the most keys multi() takes, in sh() and
+// alone.
 func TestMultiLimits(t *testing.T) {
 	params := &chaincfg.MainNetParams
 	pubKey := hex.EncodeToString(testPrivKey(t, 9).PubKey().SerializeCompressed())
 	multi := func(threshold, keys int) string {
-		return fmt.Sprintf("sh(multi(%d%s))", threshold,
+		return fmt.Sprintf("multi(%d%s)", threshold,
 			strings.Repeat(","+pubKey, keys))
 	}
-	for _, desc := range []string{multi(1, 20), multi(20, 20)} {
+	for _, desc := range []string{
+		"sh(" + multi(1, 20) + ")", "sh(" + multi(20, 20) + ")",
+		multi(1, 3), multi(3, 3),
+	} {
 		if _, err := ParseDescriptor(desc, params); err != nil {
-			t.Errorf("%.12s of 20 keys: %v", desc, err)
+			t.Errorf("%.12s: %v", desc, err)
 		}
 	}
-	for _, desc := range []string{multi(1, 21), multi(20, 19), multi(21, 21)} {
+	for _, desc := range []string{
+		"sh(" + multi(1, 21) + ")", "sh(" + multi(20, 19) + ")",
+		"sh(" + multi(21, 21) + ")", multi(1, 4), multi(3, 2),
+	} {
 		if _, err := ParseDescriptor(desc, params); err == nil {
 			t.Errorf("%.12s parsed without error", desc)
 		}
 	}
 }
 
-// TestNewFilter checks the scripts a filter gets at the bounds of a range and
-// the errors of refused scan objects.
-func TestNewFilter(t *testing.T) {
+// TestFilterAdd checks the scripts a filter gets at the bounds of a range, that
+// it keeps each script once, and the errors of refused scan objects.
+func TestFilterAdd(t *testing.T) {
 	params := &chaincfg.MainNetParams
 	root, err := hdkeychain.NewMaster(bytes.Repeat([]byte{7}, 32), params)
 	if err != nil {
@@ -361,25 +473,39 @@ func TestNewFilter(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	ranged := "pkh(" + rootPub.String() + "/0/*)"
+	ranged := "/0/*)"
+	pkh := "pkh(" + rootPub.String() + ranged
 	never := func() bool { return false }
 	intPtr := func(v int) *int { return &v }
 
 	for _, test := range []struct {
-		object ScanObject
-		want   int
+		objects []ScanObject
+		want    int
 	}{
-		{ScanObject{Desc: "raw(51)"}, 1},
-		{ScanObject{Desc: "raw(51)", Range: intPtr(9)}, 1},
-		{ScanObject{Desc: "raw(51)", Range: intPtr(maxRange)}, 1},
-		{ScanObject{Desc: ranged, Range: intPtr(0)}, 1},
-		{ScanObject{Desc: ranged, Range: intPtr(1)}, 2},
-		{ScanObject{Desc: ranged}, defaultRange + 1},
+		{[]ScanObject{{Desc: "raw(51)"}}, 1},
+		{[]ScanObject{{Desc: "raw(51)", Range: intPtr(9)}}, 1},
+		{[]ScanObject{{Desc: "raw(51)", Range: intPtr(maxRange)}}, 1},
+		{[]ScanObject{{Desc: pkh, Range: intPtr(0)}}, 1},
+		{[]ScanObject{{Desc: pkh, Range: intPtr(1)}}, 2},
+		{[]ScanObject{{Desc: pkh}}, defaultRange + 1},
+		{[]ScanObject{
+			{Desc: pkh, Range: intPtr(9)},
+			{Desc: pkh, Range: intPtr(10)},
+			{Desc: "pkh(" + root.String() + ranged, Range: intPtr(5)},
+		}, 11},
+		{[]ScanObject{
+			{Desc: pkh, Range: intPtr(9)},
+			{Desc: "combo(" + rootPub.String() + ranged, Range: intPtr(9)},
+		}, 20},
 	} {
-		filter, err := newFilter([]ScanObject{test.object}, params, never)
-		if err != nil || len(filter.Scripts) != test.want {
-			t.Errorf("%+v: %+v, %v; want %d scripts", test.object,
-				filter, err, test.want)
+		filter := &Filter{params: params, aborted: never}
+		for _, object := range test.objects {
+			if err := filter.Add(object); err != nil {
+				t.Errorf("%+v: %v", object, err)
+			}
+		}
+		if got := filter.utxos.NumScripts(); got != test.want {
+			t.Errorf("%+v: %d scripts, want %d", test.objects, got, test.want)
 		}
 	}
 
@@ -391,18 +517,16 @@ func TestNewFilter(t *testing.T) {
 		{ScanObject{Desc: "raw(51)", Range: intPtr(maxRange + 1)}, ErrRange},
 		{ScanObject{Desc: "nope(x)"}, ErrDescriptor},
 		{ScanObject{Desc: "pkh(" + rootPub.String() + "/0')"}, ErrDerive},
+		{ScanObject{Desc: "sh(multi(1," + rootPub.String() + "/*'))"}, ErrDerive},
 	} {
-		_, err := newFilter([]ScanObject{{Desc: "raw(51)"}, test.object},
-			params, never)
-		var objectErr *ScanObjectError
-		if !errors.As(err, &objectErr) || objectErr.Index != 1 ||
-			!errors.Is(err, test.want) {
+		filter := &Filter{params: params, aborted: never}
+		if err := filter.Add(test.object); err != test.want {
 			t.Errorf("%+v: error %v, want %v", test.object, err, test.want)
 		}
 	}
 
-	if _, err := newFilter([]ScanObject{{Desc: "raw(51)"}}, params,
-		func() bool { return true }); err != errAborted {
+	filter := &Filter{params: params, aborted: func() bool { return true }}
+	if err := filter.Add(ScanObject{Desc: "raw(51)"}); err != errAborted {
 		t.Errorf("aborted filter: error %v", err)
 	}
 }
@@ -461,7 +585,10 @@ func TestManagerStartEnds(t *testing.T) {
 	}
 	// So many keys that the scan is still deriving them when it is ended.
 	keys := maxRange
-	objects := []ScanObject{{Desc: "pkh(" + root.String() + "/*)", Range: &keys}}
+	addObjects := func(filter *Filter) error {
+		return filter.Add(ScanObject{Desc: "pkh(" + root.String() + "/*)",
+			Range: &keys})
+	}
 
 	for _, test := range []struct {
 		name string
@@ -475,7 +602,7 @@ func TestManagerStartEnds(t *testing.T) {
 		gone := make(chan struct{})
 		ended := make(chan error, 1)
 		go func() {
-			result, err := m.Start(nil, params, objects, gone)
+			result, err := m.Start(nil, params, addObjects, gone)
 			if err == nil && (result.Success || len(result.Unspents) != 0) {
 				err = fmt.Errorf("result %+v", result)
 			}

@@ -37,7 +37,8 @@ var ErrScanInProgress = errors.New("scan already in progress, use action \"abort
 // ErrShuttingDown is returned when a start is asked while the node stops.
 var ErrShuttingDown = errors.New("server shutting down")
 
-// The reasons a scan object is refused, wrapped in a ScanObjectError.
+// The reasons Filter.Add refuses a scan object.  They do not hold the
+// descriptor, which names what the caller looks for.
 var (
 	ErrRange      = errors.New("range out of range")
 	ErrDescriptor = errors.New("invalid descriptor")
@@ -54,6 +55,10 @@ const (
 
 	// maxRange is the highest range a scan object may give, matching BCHN.
 	maxRange = 1000000
+
+	// maxBareMultiKeys is the most keys of a multi() that is not in sh(),
+	// matching BCHN.
+	maxBareMultiKeys = 3
 )
 
 // descriptorKey is a public key in a scan descriptor: either a literal public
@@ -101,10 +106,11 @@ func (k *descriptorKey) pubKeyAt(index uint32) ([]byte, error) {
 
 // Descriptor is a parsed scantxoutset scan object.
 type Descriptor struct {
-	Kind          string // "raw", "addr", "pkh", "combo", "multi", "tok"
+	Kind          string // "raw", "addr", "pk", "pkh", "combo", "multi", "tok"
 	Ranged        bool
 	TokenCategory *[32]byte
 
+	p2sh          bool // whether the script is the redeem script in sh()
 	staticScripts [][]byte
 	key           *descriptorKey
 	threshold     int
@@ -119,16 +125,6 @@ func (d *Descriptor) ScriptsAt(index uint32) ([][]byte, error) {
 		return d.staticScripts, nil
 	case "tok":
 		return nil, nil
-	case "pkh":
-		pubKey, err := d.key.pubKeyAt(index)
-		if err != nil {
-			return nil, err
-		}
-		script, err := payToPubKeyHashScript(pubKey)
-		if err != nil {
-			return nil, err
-		}
-		return [][]byte{script}, nil
 	case "combo":
 		pubKey, err := d.key.pubKeyAt(index)
 		if err != nil {
@@ -143,7 +139,22 @@ func (d *Descriptor) ScriptsAt(index uint32) ([][]byte, error) {
 			return nil, err
 		}
 		return [][]byte{p2pkScript, pkhScript}, nil
-	case "multi":
+	}
+
+	script, err := d.scriptAt(index)
+	if err == nil && d.p2sh {
+		script, err = payToScriptHashScript(script)
+	}
+	if err != nil {
+		return nil, err
+	}
+	return [][]byte{script}, nil
+}
+
+// scriptAt returns the script of a pk, pkh or multi descriptor at the given
+// wildcard index, which is the redeem script when the descriptor is in sh().
+func (d *Descriptor) scriptAt(index uint32) ([]byte, error) {
+	if d.Kind == "multi" {
 		pubKeys := make([][]byte, 0, len(d.multiKeys))
 		for _, key := range d.multiKeys {
 			pubKey, err := key.pubKeyAt(index)
@@ -152,17 +163,17 @@ func (d *Descriptor) ScriptsAt(index uint32) ([][]byte, error) {
 			}
 			pubKeys = append(pubKeys, pubKey)
 		}
-		redeemScript, err := multiSigScript(d.threshold, pubKeys)
-		if err != nil {
-			return nil, err
-		}
-		script, err := payToScriptHashScript(redeemScript)
-		if err != nil {
-			return nil, err
-		}
-		return [][]byte{script}, nil
+		return multiSigScript(d.threshold, pubKeys)
 	}
-	return nil, fmt.Errorf("unknown descriptor kind %q", d.Kind)
+
+	pubKey, err := d.key.pubKeyAt(index)
+	if err != nil {
+		return nil, err
+	}
+	if d.Kind == "pk" {
+		return payToPubKeyScript(pubKey)
+	}
+	return payToPubKeyHashScript(pubKey)
 }
 
 func payToPubKeyHashScript(pubKey []byte) ([]byte, error) {
@@ -233,9 +244,22 @@ func checkKeyOrigin(origin string) error {
 	return nil
 }
 
-// parseDescriptorKey parses a literal public key or an extended key with an
-// optional origin, derivation path and trailing wildcard.
-func parseDescriptorKey(raw string) (*descriptorKey, error) {
+// parseWIF returns the public key of a private key in wallet import format, or
+// nil when wif is not one of the network.
+func parseWIF(wif string, params *chaincfg.Params) []byte {
+	key, err := bchutil.DecodeWIF(wif)
+	if err != nil || !key.IsForNet(params) || key.PrivKey.D.Sign() == 0 ||
+		key.PrivKey.D.Cmp(bchec.S256().N) >= 0 {
+
+		return nil
+	}
+	return key.SerializePubKey()
+}
+
+// parseDescriptorKey parses a literal public key, a private key in wallet
+// import format or an extended key of the network with an optional derivation
+// path and trailing wildcard, each with an optional origin.
+func parseDescriptorKey(raw string, params *chaincfg.Params) (*descriptorKey, error) {
 	if raw == "" {
 		return nil, fmt.Errorf("empty key")
 	}
@@ -269,10 +293,22 @@ func parseDescriptorKey(raw string) (*descriptorKey, error) {
 			return &descriptorKey{literal: decoded}, nil
 		}
 	}
+	if len(parts) == 1 {
+		if pubKey := parseWIF(base, params); pubKey != nil {
+			return &descriptorKey{literal: pubKey}, nil
+		}
+	}
 
 	extKey, err := hdkeychain.NewKeyFromString(base)
 	if err != nil {
 		return nil, err
+	}
+	// NewKeyFromString takes any version bytes.  The key encodes to the same
+	// string with those of the network only when it has them, the public ones
+	// for a public key and the private ones for a private key.
+	extKey.SetNet(params)
+	if extKey.String() != base {
+		return nil, fmt.Errorf("extended key is not for this network")
 	}
 	key := &descriptorKey{extKey: extKey}
 	for i, elem := range parts[1:] {
@@ -313,16 +349,60 @@ func decodeAddress(encodedAddr string, params *chaincfg.Params) ([]byte, error) 
 	return txscript.PayToAddrScript(addr)
 }
 
-// ParseDescriptor parses one scan object, one of raw(<hex>), addr(<address>),
-// pkh(<pubkey>), combo(<pubkey>), sh(multi(<n>,<pubkey>,...)) or
-// tok(<category>).
-func ParseDescriptor(desc string, params *chaincfg.Params) (*Descriptor, error) {
+// splitCall splits name(body).
+func splitCall(desc string) (name, body string, err error) {
 	open := strings.IndexByte(desc, '(')
 	if open <= 0 || !strings.HasSuffix(desc, ")") {
-		return nil, fmt.Errorf("invalid descriptor")
+		return "", "", fmt.Errorf("invalid descriptor")
 	}
-	name := desc[:open]
-	body := desc[open+1 : len(desc)-1]
+	return desc[:open], desc[open+1 : len(desc)-1], nil
+}
+
+// parseScript parses a descriptor that may stand alone or in sh(): pk(<pubkey>),
+// pkh(<pubkey>) or multi(<n>,<pubkey>,...) with at most maxKeys keys.
+func parseScript(name, body string, maxKeys int,
+	params *chaincfg.Params) (*Descriptor, error) {
+
+	switch name {
+	case "pk", "pkh":
+		key, err := parseDescriptorKey(body, params)
+		if err != nil {
+			return nil, err
+		}
+		return &Descriptor{Kind: name, Ranged: key.wildcard, key: key}, nil
+
+	case "multi":
+		parts := strings.Split(body, ",")
+		threshold, err := strconv.Atoi(parts[0])
+		if err != nil || threshold < 1 ||
+			parts[0] != strconv.Itoa(threshold) {
+			return nil, fmt.Errorf("invalid multi() threshold")
+		}
+		if threshold > len(parts)-1 || len(parts)-1 > maxKeys {
+			return nil, fmt.Errorf("invalid number of multi() keys")
+		}
+		desc := &Descriptor{Kind: "multi", threshold: threshold}
+		for _, part := range parts[1:] {
+			key, err := parseDescriptorKey(part, params)
+			if err != nil {
+				return nil, err
+			}
+			desc.multiKeys = append(desc.multiKeys, key)
+			desc.Ranged = desc.Ranged || key.wildcard
+		}
+		return desc, nil
+	}
+	return nil, fmt.Errorf("unknown descriptor")
+}
+
+// ParseDescriptor parses one scan object, one of raw(<hex>), addr(<address>),
+// combo(<pubkey>), pk(<pubkey>), pkh(<pubkey>), multi(<n>,<pubkey>,...), sh()
+// of one of the last three, or tok(<category>).
+func ParseDescriptor(desc string, params *chaincfg.Params) (*Descriptor, error) {
+	name, body, err := splitCall(desc)
+	if err != nil {
+		return nil, err
+	}
 
 	switch name {
 	case "raw":
@@ -351,58 +431,27 @@ func ParseDescriptor(desc string, params *chaincfg.Params) (*Descriptor, error) 
 			staticScripts: [][]byte{script},
 		}, nil
 
-	case "pkh", "combo":
-		if strings.ContainsAny(body, "()") {
-			return nil, fmt.Errorf("invalid key descriptor")
-		}
-		key, err := parseDescriptorKey(body)
+	case "combo":
+		key, err := parseDescriptorKey(body, params)
 		if err != nil {
 			return nil, err
 		}
-		return &Descriptor{
-			Kind:   name,
-			Ranged: key.wildcard,
-			key:    key,
-		}, nil
+		return &Descriptor{Kind: name, Ranged: key.wildcard, key: key}, nil
 
 	case "sh":
-		if !strings.HasPrefix(body, "multi(") || !strings.HasSuffix(body, ")") {
-			return nil, fmt.Errorf("unsupported sh() descriptor")
-		}
-		inner := body[len("multi(") : len(body)-1]
-		if strings.ContainsAny(inner, "()") {
-			return nil, fmt.Errorf("invalid multi() descriptor")
-		}
-		parts := strings.Split(inner, ",")
-		if len(parts) < 2 {
-			return nil, fmt.Errorf("multi() needs a threshold and keys")
-		}
-		threshold, err := strconv.Atoi(parts[0])
-		if err != nil || threshold < 1 ||
-			parts[0] != strconv.Itoa(threshold) {
-			return nil, fmt.Errorf("invalid multi() threshold")
-		}
-		keys := make([]*descriptorKey, 0, len(parts)-1)
-		ranged := false
-		for _, part := range parts[1:] {
-			key, err := parseDescriptorKey(part)
-			if err != nil {
-				return nil, err
-			}
-			keys = append(keys, key)
-			ranged = ranged || key.wildcard
+		name, body, err := splitCall(body)
+		if err != nil {
+			return nil, err
 		}
 		// BCHN stops at 520 bytes of script, but since the 2025 upgrade a
 		// larger one can be spent too, up to the most keys consensus takes.
-		if threshold > len(keys) || len(keys) > txscript.MaxPubKeysPerMultiSig {
-			return nil, fmt.Errorf("invalid multi() threshold")
+		script, err := parseScript(name, body,
+			txscript.MaxPubKeysPerMultiSig, params)
+		if err != nil {
+			return nil, err
 		}
-		return &Descriptor{
-			Kind:      "multi",
-			Ranged:    ranged,
-			threshold: threshold,
-			multiKeys: keys,
-		}, nil
+		script.p2sh = true
+		return script, nil
 
 	case "tok":
 		if len(body) != 64 {
@@ -419,7 +468,7 @@ func ParseDescriptor(desc string, params *chaincfg.Params) (*Descriptor, error) 
 			TokenCategory: &category,
 		}, nil
 	}
-	return nil, fmt.Errorf("unknown descriptor")
+	return parseScript(name, body, maxBareMultiKeys, params)
 }
 
 // DefaultAllowNets returns the networks scantxoutset answers when the operator
@@ -499,60 +548,49 @@ type ScanObject struct {
 	Range *int
 }
 
-// ScanObjectError says which scan object was refused and why, one of ErrRange,
-// ErrDescriptor and ErrDerive.  It does not hold the descriptor, which names
-// what the caller looks for.
-type ScanObjectError struct {
-	Index int
-	Err   error
+// Filter collects what the scan objects of a start request look for.
+type Filter struct {
+	utxos   blockchain.UtxoScanFilter
+	params  *chaincfg.Params
+	aborted func() bool
 }
 
-// Error satisfies the error interface.
-func (e *ScanObjectError) Error() string {
-	return fmt.Sprintf("scan object %d: %v", e.Index, e.Err)
-}
-
-// Unwrap returns the reason the scan object was refused.
-func (e *ScanObjectError) Unwrap() error { return e.Err }
-
-// newFilter returns the scripts and token categories the scan objects name.  It
-// fails with errAborted once aborted reports true.
-func newFilter(objects []ScanObject, params *chaincfg.Params,
-	aborted func() bool) (*blockchain.UtxoScanFilter, error) {
-
-	filter := &blockchain.UtxoScanFilter{}
-	for i, object := range objects {
-		maxIndex := defaultRange
-		if object.Range != nil {
-			maxIndex = *object.Range
-			if maxIndex < 0 || maxIndex > maxRange {
-				return nil, &ScanObjectError{i, ErrRange}
-			}
-		}
-		desc, err := ParseDescriptor(object.Desc, params)
-		if err != nil {
-			return nil, &ScanObjectError{i, ErrDescriptor}
-		}
-		if desc.TokenCategory != nil {
-			filter.TokenCategories = append(filter.TokenCategories,
-				*desc.TokenCategory)
-			continue
-		}
-		if !desc.Ranged {
-			maxIndex = 0
-		}
-		for index := 0; index <= maxIndex; index++ {
-			if aborted() {
-				return nil, errAborted
-			}
-			scripts, err := desc.ScriptsAt(uint32(index))
-			if err != nil {
-				return nil, &ScanObjectError{i, ErrDerive}
-			}
-			filter.Scripts = append(filter.Scripts, scripts...)
+// Add adds the scripts or the token category a scan object names.  It fails
+// with ErrRange, ErrDescriptor or ErrDerive when the scan object is refused, and
+// with an error that the caller must return to Manager.Start when the scan is to
+// stop.  Each script is kept once, however many scan objects derive it.
+func (f *Filter) Add(object ScanObject) error {
+	maxIndex := defaultRange
+	if object.Range != nil {
+		maxIndex = *object.Range
+		if maxIndex < 0 || maxIndex > maxRange {
+			return ErrRange
 		}
 	}
-	return filter, nil
+	desc, err := ParseDescriptor(object.Desc, f.params)
+	if err != nil {
+		return ErrDescriptor
+	}
+	if desc.TokenCategory != nil {
+		f.utxos.AddTokenCategory(*desc.TokenCategory)
+		return nil
+	}
+	if !desc.Ranged {
+		maxIndex = 0
+	}
+	for index := 0; index <= maxIndex; index++ {
+		if f.aborted() {
+			return errAborted
+		}
+		scripts, err := desc.ScriptsAt(uint32(index))
+		if err != nil {
+			return ErrDerive
+		}
+		for _, script := range scripts {
+			f.utxos.AddScript(script)
+		}
+	}
+	return nil
 }
 
 // Manager runs one UTXO scan at a time and holds its progress and abort flag,
@@ -621,14 +659,17 @@ func (m *Manager) Status() (bool, int32) {
 	return true, m.progress.Load()
 }
 
-// Start scans the UTXO set for the scan objects and returns what it found.  The
-// scan stops early, with Success false, on Abort, on Stop and when done is
-// closed, which tells that the caller is gone.  A nil done never closes.
+// Start scans the UTXO set for the scan objects that addObjects adds to the
+// filter and returns what it found.  addObjects runs once the scan is reserved,
+// so a caller reads its scan objects there: while another scan runs they are not
+// looked at.  The scan stops early, with Success false, on Abort, on Stop and
+// when done is closed, which tells that the caller is gone.  A nil done never
+// closes.
 //
-// It fails with ErrScanInProgress, ErrShuttingDown, a *ScanObjectError or an
-// error of the scan itself.
+// It fails with ErrScanInProgress, ErrShuttingDown, the error of addObjects or
+// an error of the scan itself.
 func (m *Manager) Start(chain *blockchain.BlockChain, params *chaincfg.Params,
-	objects []ScanObject, done <-chan struct{}) (*blockchain.UtxoScanResult, error) {
+	addObjects func(*Filter) error, done <-chan struct{}) (*blockchain.UtxoScanResult, error) {
 
 	if err := m.reserve(); err != nil {
 		return nil, err
@@ -643,12 +684,12 @@ func (m *Manager) Start(chain *blockchain.BlockChain, params *chaincfg.Params,
 			return m.abort.Load()
 		}
 	}
-	filter, err := newFilter(objects, params, aborted)
-	if err == errAborted {
-		return &blockchain.UtxoScanResult{}, nil
-	}
-	if err != nil {
+	filter := &Filter{params: params, aborted: aborted}
+	if err := addObjects(filter); err != nil {
+		if errors.Is(err, errAborted) {
+			return &blockchain.UtxoScanResult{}, nil
+		}
 		return nil, err
 	}
-	return chain.ScanUtxos(filter, aborted, m.progress.Store)
+	return chain.ScanUtxos(&filter.utxos, aborted, m.progress.Store)
 }

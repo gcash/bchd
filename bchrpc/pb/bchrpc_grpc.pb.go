@@ -121,7 +121,7 @@ type BchrpcClient interface {
 	//
 	// **Requires --scantxoutset**; disabled by default, and answered only to
 	// callers allowed by --scantxoutsetallowip (loopback by default).
-	// The REST gateway does not offer it.
+	// The REST gateway does not offer it, and gRPC-Web calls are refused.
 	ScanTxOutSet(ctx context.Context, in *ScanTxOutSetRequest, opts ...grpc.CallOption) (*ScanTxOutSetResponse, error)
 	// GetMerkleProof returns a Merkle (SPV) proof for a specific transaction
 	// in the provided block.
@@ -609,7 +609,7 @@ type BchrpcServer interface {
 	//
 	// **Requires --scantxoutset**; disabled by default, and answered only to
 	// callers allowed by --scantxoutsetallowip (loopback by default).
-	// The REST gateway does not offer it.
+	// The REST gateway does not offer it, and gRPC-Web calls are refused.
 	ScanTxOutSet(context.Context, *ScanTxOutSetRequest) (*ScanTxOutSetResponse, error)
 	// GetMerkleProof returns a Merkle (SPV) proof for a specific transaction
 	// in the provided block.

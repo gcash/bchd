@@ -85,7 +85,7 @@ service bchrpc {
     //
     // **Requires --scantxoutset**; disabled by default, and answered only to
     // callers allowed by --scantxoutsetallowip (loopback by default).
-    // The REST gateway does not offer it.
+    // The REST gateway does not offer it, and gRPC-Web calls are refused.
     rpc ScanTxOutSet(ScanTxOutSetRequest) returns (ScanTxOutSetResponse) {}
 
     // GetMerkleProof returns a Merkle (SPV) proof for a specific transaction
@@ -1300,12 +1300,16 @@ message ScanTxOutSetRequest {
 
 // ScanTxOutSetScanObject is one descriptor to scan for.
 message ScanTxOutSetScanObject {
-    // A descriptor: raw(<hex script>), addr(<address>), combo(<pubkey>),
-    // pkh(<pubkey>), sh(multi(<n>,<pubkey>,...)) or tok(<category>).
+    // A descriptor: raw(<hex script>), addr(<address>), combo(<key>),
+    // pk(<key>), pkh(<key>), multi(<n>,<key>,...) of up to 3 keys, sh()
+    // around pk(), pkh() or a multi() of up to 20 keys, or tok(<category>).
+    // A key is a public key in hex, a WIF key or an extended key.
     string desc = 1;
-    // For a ranged descriptor, the highest wildcard index to derive, from 0;
-    // unset means 1000.  Ignored for a descriptor without a wildcard.
-    optional int32 range = 2;
+    oneof range_end {
+        // For a ranged descriptor, the highest wildcard index to derive, from 0;
+        // unset means 1000.  Ignored for a descriptor without a wildcard.
+        int32 range = 2;
+    }
 }
 
 // ScanTxOutSetResponse is the answer to one scantxoutset action.
@@ -1331,7 +1335,8 @@ message ScanTxOutSetResult {
     // The total amount of the found outputs, in satoshis.
     int64 total_amount = 4;
     // The total fungible amount of each token category found.  Only
-    // categories with found token outputs are present.
+    // fungible amounts are counted: a category of which only NFTs without a
+    // fungible amount were found is absent.
     repeated ScanTxOutSetTokenTotal token_total_amounts = 5;
 }
 

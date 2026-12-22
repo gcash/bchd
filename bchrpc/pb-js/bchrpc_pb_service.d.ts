@@ -130,6 +130,15 @@ type bchrpcGetUnspentOutput = {
   readonly responseType: typeof bchrpc_pb.GetUnspentOutputResponse;
 };
 
+type bchrpcScanTxOutSet = {
+  readonly methodName: string;
+  readonly service: typeof bchrpc;
+  readonly requestStream: false;
+  readonly responseStream: false;
+  readonly requestType: typeof bchrpc_pb.ScanTxOutSetRequest;
+  readonly responseType: typeof bchrpc_pb.ScanTxOutSetResponse;
+};
+
 type bchrpcGetMerkleProof = {
   readonly methodName: string;
   readonly service: typeof bchrpc;
@@ -281,6 +290,7 @@ export class bchrpc {
   static readonly GetRawAddressTransactions: bchrpcGetRawAddressTransactions;
   static readonly GetAddressUnspentOutputs: bchrpcGetAddressUnspentOutputs;
   static readonly GetUnspentOutput: bchrpcGetUnspentOutput;
+  static readonly ScanTxOutSet: bchrpcScanTxOutSet;
   static readonly GetMerkleProof: bchrpcGetMerkleProof;
   static readonly GetBcmrIdentity: bchrpcGetBcmrIdentity;
   static readonly GetSlpTokenMetadata: bchrpcGetSlpTokenMetadata;
@@ -455,6 +465,15 @@ export class bchrpcClient {
   getUnspentOutput(
     requestMessage: bchrpc_pb.GetUnspentOutputRequest,
     callback: (error: ServiceError|null, responseMessage: bchrpc_pb.GetUnspentOutputResponse|null) => void
+  ): UnaryResponse;
+  scanTxOutSet(
+    requestMessage: bchrpc_pb.ScanTxOutSetRequest,
+    metadata: grpc.Metadata,
+    callback: (error: ServiceError|null, responseMessage: bchrpc_pb.ScanTxOutSetResponse|null) => void
+  ): UnaryResponse;
+  scanTxOutSet(
+    requestMessage: bchrpc_pb.ScanTxOutSetRequest,
+    callback: (error: ServiceError|null, responseMessage: bchrpc_pb.ScanTxOutSetResponse|null) => void
   ): UnaryResponse;
   getMerkleProof(
     requestMessage: bchrpc_pb.GetMerkleProofRequest,

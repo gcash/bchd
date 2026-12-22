@@ -355,6 +355,9 @@ func grpcHTTPHandler(server *grpc.Server, replies *grpcReplyBudget) http.Handler
 				grpcReadDeadlineKey{}, d))
 			req.Body = &grpcDeadlineBody{ReadCloser: req.Body, deadline: d}
 		}
+		if wrappedGrpc.IsGrpcWebRequest(req) {
+			req.Header.Set(bchrpc.GrpcWebHeader, "1")
+		}
 		if wrappedGrpc.IsGrpcWebRequest(req) || wrappedGrpc.IsAcceptableGrpcCorsRequest(req) {
 			wrappedGrpc.ServeHTTP(w, req)
 		} else {

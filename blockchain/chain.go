@@ -280,6 +280,10 @@ type BlockChain struct {
 	// fastSyncDataDir is the directory used to download the UTXO set.
 	fastSyncDataDir string
 
+	// fastSync is set when this run of the chain downloads the UTXO set.
+	// It does not change after New.
+	fastSync bool
+
 	// fastSyncDone chan is used to signal that the UTXO set download has
 	// finished.
 	fastSyncDone chan struct{}
@@ -3022,6 +3026,7 @@ func New(config *Config) (*BlockChain, error) {
 	}
 
 	if config.FastSync {
+		b.fastSync = true
 		go func() {
 			if err := b.fastSyncUtxoSet(lastCheckpoint, config.Proxy); err != nil {
 				log.Errorf("fast sync UTXO set failed: %v", err)

@@ -3260,6 +3260,262 @@ export namespace GetBcmrIdentityResponse {
   export const Status: StatusMap;
 }
 
+export class ScanTxOutSetRequest extends jspb.Message {
+  getAction(): string;
+  setAction(value: string): void;
+
+  clearScanObjectsList(): void;
+  getScanObjectsList(): Array<ScanTxOutSetScanObject>;
+  setScanObjectsList(value: Array<ScanTxOutSetScanObject>): void;
+  addScanObjects(value?: ScanTxOutSetScanObject, index?: number): ScanTxOutSetScanObject;
+
+  serializeBinary(): Uint8Array;
+  toObject(includeInstance?: boolean): ScanTxOutSetRequest.AsObject;
+  static toObject(includeInstance: boolean, msg: ScanTxOutSetRequest): ScanTxOutSetRequest.AsObject;
+  static extensions: {[key: number]: jspb.ExtensionFieldInfo<jspb.Message>};
+  static extensionsBinary: {[key: number]: jspb.ExtensionFieldBinaryInfo<jspb.Message>};
+  static serializeBinaryToWriter(message: ScanTxOutSetRequest, writer: jspb.BinaryWriter): void;
+  static deserializeBinary(bytes: Uint8Array): ScanTxOutSetRequest;
+  static deserializeBinaryFromReader(message: ScanTxOutSetRequest, reader: jspb.BinaryReader): ScanTxOutSetRequest;
+}
+
+export namespace ScanTxOutSetRequest {
+  export type AsObject = {
+    action: string,
+    scanObjectsList: Array<ScanTxOutSetScanObject.AsObject>,
+  }
+}
+
+export class ScanTxOutSetScanObject extends jspb.Message {
+  getDesc(): string;
+  setDesc(value: string): void;
+
+  hasRange(): boolean;
+  clearRange(): void;
+  getRange(): number;
+  setRange(value: number): void;
+
+  getRangeEndCase(): ScanTxOutSetScanObject.RangeEndCase;
+  serializeBinary(): Uint8Array;
+  toObject(includeInstance?: boolean): ScanTxOutSetScanObject.AsObject;
+  static toObject(includeInstance: boolean, msg: ScanTxOutSetScanObject): ScanTxOutSetScanObject.AsObject;
+  static extensions: {[key: number]: jspb.ExtensionFieldInfo<jspb.Message>};
+  static extensionsBinary: {[key: number]: jspb.ExtensionFieldBinaryInfo<jspb.Message>};
+  static serializeBinaryToWriter(message: ScanTxOutSetScanObject, writer: jspb.BinaryWriter): void;
+  static deserializeBinary(bytes: Uint8Array): ScanTxOutSetScanObject;
+  static deserializeBinaryFromReader(message: ScanTxOutSetScanObject, reader: jspb.BinaryReader): ScanTxOutSetScanObject;
+}
+
+export namespace ScanTxOutSetScanObject {
+  export type AsObject = {
+    desc: string,
+    range: number,
+  }
+
+  export enum RangeEndCase {
+    RANGE_END_NOT_SET = 0,
+    RANGE = 2,
+  }
+}
+
+export class ScanTxOutSetResponse extends jspb.Message {
+  hasStart(): boolean;
+  clearStart(): void;
+  getStart(): ScanTxOutSetResult | undefined;
+  setStart(value?: ScanTxOutSetResult): void;
+
+  hasStatus(): boolean;
+  clearStatus(): void;
+  getStatus(): ScanTxOutSetStatus | undefined;
+  setStatus(value?: ScanTxOutSetStatus): void;
+
+  hasAborted(): boolean;
+  clearAborted(): void;
+  getAborted(): ScanTxOutSetAbort | undefined;
+  setAborted(value?: ScanTxOutSetAbort): void;
+
+  getResultCase(): ScanTxOutSetResponse.ResultCase;
+  serializeBinary(): Uint8Array;
+  toObject(includeInstance?: boolean): ScanTxOutSetResponse.AsObject;
+  static toObject(includeInstance: boolean, msg: ScanTxOutSetResponse): ScanTxOutSetResponse.AsObject;
+  static extensions: {[key: number]: jspb.ExtensionFieldInfo<jspb.Message>};
+  static extensionsBinary: {[key: number]: jspb.ExtensionFieldBinaryInfo<jspb.Message>};
+  static serializeBinaryToWriter(message: ScanTxOutSetResponse, writer: jspb.BinaryWriter): void;
+  static deserializeBinary(bytes: Uint8Array): ScanTxOutSetResponse;
+  static deserializeBinaryFromReader(message: ScanTxOutSetResponse, reader: jspb.BinaryReader): ScanTxOutSetResponse;
+}
+
+export namespace ScanTxOutSetResponse {
+  export type AsObject = {
+    start?: ScanTxOutSetResult.AsObject,
+    status?: ScanTxOutSetStatus.AsObject,
+    aborted?: ScanTxOutSetAbort.AsObject,
+  }
+
+  export enum ResultCase {
+    RESULT_NOT_SET = 0,
+    START = 1,
+    STATUS = 2,
+    ABORTED = 3,
+  }
+}
+
+export class ScanTxOutSetResult extends jspb.Message {
+  getSuccess(): boolean;
+  setSuccess(value: boolean): void;
+
+  getSearchedItems(): number;
+  setSearchedItems(value: number): void;
+
+  clearUnspentsList(): void;
+  getUnspentsList(): Array<ScanTxOutSetUnspent>;
+  setUnspentsList(value: Array<ScanTxOutSetUnspent>): void;
+  addUnspents(value?: ScanTxOutSetUnspent, index?: number): ScanTxOutSetUnspent;
+
+  getTotalAmount(): number;
+  setTotalAmount(value: number): void;
+
+  clearTokenTotalAmountsList(): void;
+  getTokenTotalAmountsList(): Array<ScanTxOutSetTokenTotal>;
+  setTokenTotalAmountsList(value: Array<ScanTxOutSetTokenTotal>): void;
+  addTokenTotalAmounts(value?: ScanTxOutSetTokenTotal, index?: number): ScanTxOutSetTokenTotal;
+
+  serializeBinary(): Uint8Array;
+  toObject(includeInstance?: boolean): ScanTxOutSetResult.AsObject;
+  static toObject(includeInstance: boolean, msg: ScanTxOutSetResult): ScanTxOutSetResult.AsObject;
+  static extensions: {[key: number]: jspb.ExtensionFieldInfo<jspb.Message>};
+  static extensionsBinary: {[key: number]: jspb.ExtensionFieldBinaryInfo<jspb.Message>};
+  static serializeBinaryToWriter(message: ScanTxOutSetResult, writer: jspb.BinaryWriter): void;
+  static deserializeBinary(bytes: Uint8Array): ScanTxOutSetResult;
+  static deserializeBinaryFromReader(message: ScanTxOutSetResult, reader: jspb.BinaryReader): ScanTxOutSetResult;
+}
+
+export namespace ScanTxOutSetResult {
+  export type AsObject = {
+    success: boolean,
+    searchedItems: number,
+    unspentsList: Array<ScanTxOutSetUnspent.AsObject>,
+    totalAmount: number,
+    tokenTotalAmountsList: Array<ScanTxOutSetTokenTotal.AsObject>,
+  }
+}
+
+export class ScanTxOutSetUnspent extends jspb.Message {
+  getTxid(): Uint8Array | string;
+  getTxid_asU8(): Uint8Array;
+  getTxid_asB64(): string;
+  setTxid(value: Uint8Array | string): void;
+
+  getVout(): number;
+  setVout(value: number): void;
+
+  getPubkeyScript(): Uint8Array | string;
+  getPubkeyScript_asU8(): Uint8Array;
+  getPubkeyScript_asB64(): string;
+  setPubkeyScript(value: Uint8Array | string): void;
+
+  getValue(): number;
+  setValue(value: number): void;
+
+  getBlockHeight(): number;
+  setBlockHeight(value: number): void;
+
+  hasCashToken(): boolean;
+  clearCashToken(): void;
+  getCashToken(): CashToken | undefined;
+  setCashToken(value?: CashToken): void;
+
+  serializeBinary(): Uint8Array;
+  toObject(includeInstance?: boolean): ScanTxOutSetUnspent.AsObject;
+  static toObject(includeInstance: boolean, msg: ScanTxOutSetUnspent): ScanTxOutSetUnspent.AsObject;
+  static extensions: {[key: number]: jspb.ExtensionFieldInfo<jspb.Message>};
+  static extensionsBinary: {[key: number]: jspb.ExtensionFieldBinaryInfo<jspb.Message>};
+  static serializeBinaryToWriter(message: ScanTxOutSetUnspent, writer: jspb.BinaryWriter): void;
+  static deserializeBinary(bytes: Uint8Array): ScanTxOutSetUnspent;
+  static deserializeBinaryFromReader(message: ScanTxOutSetUnspent, reader: jspb.BinaryReader): ScanTxOutSetUnspent;
+}
+
+export namespace ScanTxOutSetUnspent {
+  export type AsObject = {
+    txid: Uint8Array | string,
+    vout: number,
+    pubkeyScript: Uint8Array | string,
+    value: number,
+    blockHeight: number,
+    cashToken?: CashToken.AsObject,
+  }
+}
+
+export class ScanTxOutSetTokenTotal extends jspb.Message {
+  getCategoryId(): Uint8Array | string;
+  getCategoryId_asU8(): Uint8Array;
+  getCategoryId_asB64(): string;
+  setCategoryId(value: Uint8Array | string): void;
+
+  getAmount(): string;
+  setAmount(value: string): void;
+
+  serializeBinary(): Uint8Array;
+  toObject(includeInstance?: boolean): ScanTxOutSetTokenTotal.AsObject;
+  static toObject(includeInstance: boolean, msg: ScanTxOutSetTokenTotal): ScanTxOutSetTokenTotal.AsObject;
+  static extensions: {[key: number]: jspb.ExtensionFieldInfo<jspb.Message>};
+  static extensionsBinary: {[key: number]: jspb.ExtensionFieldBinaryInfo<jspb.Message>};
+  static serializeBinaryToWriter(message: ScanTxOutSetTokenTotal, writer: jspb.BinaryWriter): void;
+  static deserializeBinary(bytes: Uint8Array): ScanTxOutSetTokenTotal;
+  static deserializeBinaryFromReader(message: ScanTxOutSetTokenTotal, reader: jspb.BinaryReader): ScanTxOutSetTokenTotal;
+}
+
+export namespace ScanTxOutSetTokenTotal {
+  export type AsObject = {
+    categoryId: Uint8Array | string,
+    amount: string,
+  }
+}
+
+export class ScanTxOutSetStatus extends jspb.Message {
+  getRunning(): boolean;
+  setRunning(value: boolean): void;
+
+  getProgress(): number;
+  setProgress(value: number): void;
+
+  serializeBinary(): Uint8Array;
+  toObject(includeInstance?: boolean): ScanTxOutSetStatus.AsObject;
+  static toObject(includeInstance: boolean, msg: ScanTxOutSetStatus): ScanTxOutSetStatus.AsObject;
+  static extensions: {[key: number]: jspb.ExtensionFieldInfo<jspb.Message>};
+  static extensionsBinary: {[key: number]: jspb.ExtensionFieldBinaryInfo<jspb.Message>};
+  static serializeBinaryToWriter(message: ScanTxOutSetStatus, writer: jspb.BinaryWriter): void;
+  static deserializeBinary(bytes: Uint8Array): ScanTxOutSetStatus;
+  static deserializeBinaryFromReader(message: ScanTxOutSetStatus, reader: jspb.BinaryReader): ScanTxOutSetStatus;
+}
+
+export namespace ScanTxOutSetStatus {
+  export type AsObject = {
+    running: boolean,
+    progress: number,
+  }
+}
+
+export class ScanTxOutSetAbort extends jspb.Message {
+  getWasRunning(): boolean;
+  setWasRunning(value: boolean): void;
+
+  serializeBinary(): Uint8Array;
+  toObject(includeInstance?: boolean): ScanTxOutSetAbort.AsObject;
+  static toObject(includeInstance: boolean, msg: ScanTxOutSetAbort): ScanTxOutSetAbort.AsObject;
+  static extensions: {[key: number]: jspb.ExtensionFieldInfo<jspb.Message>};
+  static extensionsBinary: {[key: number]: jspb.ExtensionFieldBinaryInfo<jspb.Message>};
+  static serializeBinaryToWriter(message: ScanTxOutSetAbort, writer: jspb.BinaryWriter): void;
+  static deserializeBinary(bytes: Uint8Array): ScanTxOutSetAbort;
+  static deserializeBinaryFromReader(message: ScanTxOutSetAbort, reader: jspb.BinaryReader): ScanTxOutSetAbort;
+}
+
+export namespace ScanTxOutSetAbort {
+  export type AsObject = {
+    wasRunning: boolean,
+  }
+}
+
 export interface SlpTokenTypeMap {
   VERSION_NOT_SET: 0;
   V1_FUNGIBLE: 1;

@@ -5,19 +5,45 @@
 package blockchain
 
 import (
+	"errors"
 	"math"
 
 	"github.com/gcash/bchd/database"
 	"github.com/gcash/bchd/wire"
 )
 
+// ErrFastSyncUnfinished is returned by ScanUtxos while fast sync downloads the
+// UTXO set, which is incomplete until then.
+var ErrFastSyncUnfinished = errors.New("fast sync has not finished " +
+	"downloading the unspent output set")
+
 // UtxoScanFilter selects the unspent outputs a UTXO scan reports.  An output
-// is reported when its script equals one of Scripts or when its CashTokens
-// category is one of TokenCategories.  A nil or empty filter matches nothing.
+// is reported when its script is one of those added or when its CashTokens
+// category is.  The zero value matches nothing.
 type UtxoScanFilter struct {
-	Scripts         [][]byte
-	TokenCategories [][32]byte
+	scripts         map[string]struct{}
+	tokenCategories map[[32]byte]struct{}
 }
+
+// AddScript adds a script to report the outputs of.  A script added again
+// takes no more memory.
+func (f *UtxoScanFilter) AddScript(script []byte) {
+	if f.scripts == nil {
+		f.scripts = make(map[string]struct{})
+	}
+	f.scripts[string(script)] = struct{}{}
+}
+
+// AddTokenCategory adds a token category to report the outputs of.
+func (f *UtxoScanFilter) AddTokenCategory(category [32]byte) {
+	if f.tokenCategories == nil {
+		f.tokenCategories = make(map[[32]byte]struct{})
+	}
+	f.tokenCategories[category] = struct{}{}
+}
+
+// NumScripts returns how many different scripts the filter has.
+func (f *UtxoScanFilter) NumScripts() int { return len(f.scripts) }
 
 // UtxoScanUnspent is one unspent output found by ScanUtxos.
 type UtxoScanUnspent struct {
@@ -79,16 +105,19 @@ const scanProgressInterval = 256
 // blocks can still connect while the scan walks the old snapshot.
 //
 // shouldAbort and progress may be nil.  progress receives a value from 0 to
-// 100.  When shouldAbort reports true the scan stops at the next abort
-// interval, Success is false and the outputs found so far are returned.
+// 100.  When shouldAbort reports true the scan stops before the flush or at the
+// next abort interval, Success is false and the outputs found so far are
+// returned.
+//
+// It fails with ErrFastSyncUnfinished while fast sync downloads the UTXO set,
+// as its workers write the set without the chain lock.
 func (b *BlockChain) ScanUtxos(filter *UtxoScanFilter, shouldAbort func() bool, progress func(int32)) (*UtxoScanResult, error) {
-	needles := make(map[string]struct{}, len(filter.Scripts))
-	for _, script := range filter.Scripts {
-		needles[string(script)] = struct{}{}
-	}
-	tokenIDs := make(map[[32]byte]struct{}, len(filter.TokenCategories))
-	for _, category := range filter.TokenCategories {
-		tokenIDs[category] = struct{}{}
+	if b.fastSync {
+		select {
+		case <-b.fastSyncDone:
+		default:
+			return nil, ErrFastSyncUnfinished
+		}
 	}
 
 	b.chainLock.Lock()
@@ -98,6 +127,9 @@ func (b *BlockChain) ScanUtxos(filter *UtxoScanFilter, shouldAbort func() bool, 
 			b.chainLock.Unlock()
 		}
 	}()
+	if shouldAbort != nil && shouldAbort() {
+		return &UtxoScanResult{}, nil
+	}
 	if err := b.flushUtxoCache(FlushRequired, b.stateSnapshot); err != nil {
 		return nil, err
 	}
@@ -111,7 +143,7 @@ func (b *BlockChain) ScanUtxos(filter *UtxoScanFilter, shouldAbort func() bool, 
 		b.chainLock.Unlock()
 
 		var scanErr error
-		result, scanErr = scanUtxoSet(dbTx, needles, tokenIDs, shouldAbort, progress)
+		result, scanErr = scanUtxoSet(dbTx, filter, shouldAbort, progress)
 		return scanErr
 	})
 	if err != nil {
@@ -121,10 +153,9 @@ func (b *BlockChain) ScanUtxos(filter *UtxoScanFilter, shouldAbort func() bool, 
 }
 
 // scanUtxoSet walks the UTXO set bucketed in the passed database transaction
-// and returns the entries matching the needles and token IDs.
-func scanUtxoSet(dbTx database.Tx, needles map[string]struct{},
-	tokenIDs map[[32]byte]struct{}, shouldAbort func() bool,
-	progress func(int32)) (*UtxoScanResult, error) {
+// and returns the entries matching the filter.
+func scanUtxoSet(dbTx database.Tx, filter *UtxoScanFilter,
+	shouldAbort func() bool, progress func(int32)) (*UtxoScanResult, error) {
 
 	result := &UtxoScanResult{
 		Unspents: make([]UtxoScanUnspent, 0),
@@ -139,8 +170,6 @@ func scanUtxoSet(dbTx database.Tx, needles map[string]struct{},
 	}
 
 	cursor := bucket.Cursor()
-	matchScripts := len(needles) > 0
-	matchTokens := len(tokenIDs) > 0
 	for ok := cursor.First(); ok; ok = cursor.Next() {
 		result.SearchedItems++
 		count := result.SearchedItems
@@ -166,12 +195,9 @@ func scanUtxoSet(dbTx database.Tx, needles map[string]struct{},
 		}
 
 		tokenData := entry.TokenData()
-		matched := false
-		if matchScripts {
-			_, matched = needles[string(entry.PkScript())]
-		}
-		if !matched && matchTokens && !tokenData.IsEmpty() {
-			_, matched = tokenIDs[tokenData.CategoryID]
+		_, matched := filter.scripts[string(entry.PkScript())]
+		if !matched && !tokenData.IsEmpty() {
+			_, matched = filter.tokenCategories[tokenData.CategoryID]
 		}
 		if !matched {
 			continue
