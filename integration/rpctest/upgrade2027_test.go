@@ -87,7 +87,7 @@ func TestUpgrade2027EnvTime(t *testing.T) {
 		Upgrade2027InThePast)
 	if got := upgrade2027ArgTime(args); got != Upgrade2027Never {
 		t.Errorf("test's own time: got %d, want %d", got,
-			Upgrade2027Never)
+			uint64(Upgrade2027Never))
 	}
 }
 
