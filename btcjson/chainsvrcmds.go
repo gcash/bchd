@@ -1099,6 +1099,68 @@ func NewGetTxOutSetInfoCmd() *GetTxOutSetInfoCmd {
 	return &GetTxOutSetInfoCmd{}
 }
 
+// ScantxoutsetScanObject defines one scan object of the scantxoutset command.
+// It is given to the server as a string descriptor or as an object with a
+// "desc" member and an optional "range" member.
+type ScantxoutsetScanObject struct {
+	Desc  string `json:"desc"`
+	Range *int   `json:"range,omitempty"`
+}
+
+// UnmarshalJSON accepts either a descriptor string or an object with "desc"
+// and "range" members, as BCHN's scantxoutset does.
+func (o *ScantxoutsetScanObject) UnmarshalJSON(b []byte) error {
+	trimmed := bytes.TrimSpace(b)
+	if len(trimmed) > 0 && trimmed[0] == '"' {
+		return json.Unmarshal(trimmed, &o.Desc)
+	}
+	if len(trimmed) == 0 || trimmed[0] != '{' {
+		return errors.New("scan object needs to be either a string or an object")
+	}
+
+	var obj struct {
+		Desc  *string `json:"desc"`
+		Range *int    `json:"range"`
+	}
+	if err := json.Unmarshal(trimmed, &obj); err != nil {
+		return err
+	}
+	if obj.Desc == nil {
+		return errors.New("descriptor needs to be provided in scan object")
+	}
+	o.Desc = *obj.Desc
+	o.Range = obj.Range
+	return nil
+}
+
+// MarshalJSON writes the object form when a range is set and the descriptor
+// string otherwise.
+func (o ScantxoutsetScanObject) MarshalJSON() ([]byte, error) {
+	if o.Range == nil {
+		return json.Marshal(o.Desc)
+	}
+	return json.Marshal(struct {
+		Desc  string `json:"desc"`
+		Range *int   `json:"range"`
+	}{o.Desc, o.Range})
+}
+
+// ScantxoutsetCmd defines the scantxoutset JSON-RPC command.
+type ScantxoutsetCmd struct {
+	Action      string
+	ScanObjects *[]ScantxoutsetScanObject
+}
+
+// NewScantxoutsetCmd returns a new instance which can be used to issue a
+// scantxoutset JSON-RPC command.
+func NewScantxoutsetCmd(action string, scanObjects []ScantxoutsetScanObject) *ScantxoutsetCmd {
+	cmd := &ScantxoutsetCmd{Action: action}
+	if scanObjects != nil {
+		cmd.ScanObjects = &scanObjects
+	}
+	return cmd
+}
+
 // GetWorkCmd defines the getwork JSON-RPC command.
 type GetWorkCmd struct {
 	Data *string
@@ -1419,6 +1481,7 @@ func init() {
 	MustRegisterCmd("ping", (*PingCmd)(nil), flags)
 	MustRegisterCmd("preciousblock", (*PreciousBlockCmd)(nil), flags)
 	MustRegisterCmd("reconsiderblock", (*ReconsiderBlockCmd)(nil), flags)
+	MustRegisterCmd("scantxoutset", (*ScantxoutsetCmd)(nil), flags)
 	MustRegisterCmd("searchrawtransactions", (*SearchRawTransactionsCmd)(nil), flags)
 	MustRegisterCmd("sendrawtransaction", (*SendRawTransactionCmd)(nil), flags)
 	MustRegisterCmd("setgenerate", (*SetGenerateCmd)(nil), flags)

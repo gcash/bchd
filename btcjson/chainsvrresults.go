@@ -544,6 +544,31 @@ type GetTxOutResult struct {
 	Coinbase      bool               `json:"coinbase"`
 }
 
+// ScantxoutsetUnspent models one unspent output found by scantxoutset.
+type ScantxoutsetUnspent struct {
+	Txid         string           `json:"txid"`
+	Vout         uint32           `json:"vout"`
+	ScriptPubKey string           `json:"scriptPubKey"`
+	Amount       float64          `json:"amount"`
+	Height       int32            `json:"height"`
+	TokenData    *TokenDataResult `json:"tokenData,omitempty"`
+}
+
+// ScantxoutsetResult models the data returned by scantxoutset action "start".
+type ScantxoutsetResult struct {
+	Success           bool                  `json:"success"`
+	SearchedItems     int64                 `json:"searched_items"`
+	Unspents          []ScantxoutsetUnspent `json:"unspents"`
+	TotalAmount       float64               `json:"total_amount"`
+	TokenTotalAmounts map[string]string     `json:"token_total_amounts,omitempty"`
+}
+
+// ScantxoutsetStatusResult models the data returned by scantxoutset action
+// "status" while a scan is in progress.
+type ScantxoutsetStatusResult struct {
+	Progress int32 `json:"progress"`
+}
+
 // GetNetTotalsResult models the data returned from the getnettotals command.
 type GetNetTotalsResult struct {
 	TotalBytesRecv uint64 `json:"totalbytesrecv"`

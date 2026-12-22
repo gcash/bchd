@@ -2113,7 +2113,7 @@ out:
 func (c *wsClient) runCmd(r *parsedRPCCmd) (interface{}, error) {
 	wsHandler, ok := wsHandlers[r.method]
 	if !ok {
-		return c.server.standardCmdResult(r, nil)
+		return c.server.standardCmdResultFrom(r, c.quit, c.addr)
 	}
 	return runRPCHandler(r.method, func() (interface{}, error) {
 		return wsHandler(c, r.cmd)

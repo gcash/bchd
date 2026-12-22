@@ -8,9 +8,11 @@ import (
 	"fmt"
 	"io"
 	"math/big"
+	"net"
 	"net/http"
 	"net/netip"
 	"reflect"
+	"sort"
 	"strconv"
 	"sync"
 	"sync/atomic"
@@ -23,6 +25,7 @@ import (
 	"github.com/gcash/bchd/chaincfg"
 	"github.com/gcash/bchd/chaincfg/chainhash"
 	"github.com/gcash/bchd/database"
+	"github.com/gcash/bchd/internal/utxoscan"
 	"github.com/gcash/bchd/mempool"
 	"github.com/gcash/bchd/mining"
 	"github.com/gcash/bchd/txscript"
@@ -33,6 +36,7 @@ import (
 	"github.com/gcash/goslp/v1parser"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/peer"
 	"google.golang.org/grpc/reflection"
 	"google.golang.org/grpc/status"
@@ -125,6 +129,17 @@ type GrpcServerConfig struct {
 	// bound.  The filter also keeps at most as many outpoints of the
 	// outputs it matched, dropping the oldest.
 	MaxFilterEntries int
+
+	// ScanTxOutSet enables the ScanTxOutSet RPC, off by default.
+	ScanTxOutSet bool
+
+	// ScanTxOutSetAllowNets are the networks allowed to call ScanTxOutSet.
+	// Nil means loopback only.
+	ScanTxOutSetAllowNets []*net.IPNet
+
+	// ScanTxOutSetManager holds the one UTXO scan's state, shared with
+	// JSON-RPC.  Nil creates one for this server.
+	ScanTxOutSetManager *utxoscan.Manager
 }
 
 // GrpcServer is the gRPC server implementation. It holds all the objects
@@ -163,6 +178,10 @@ type GrpcServer struct {
 
 	maxFilterEntries int
 
+	scanTxOutSet          bool
+	scanTxOutSetAllowNets []*net.IPNet
+	scanTxOutSetMgr       *utxoscan.Manager
+
 	wg       sync.WaitGroup
 	ready    atomic.Uint32 // atomic
 	shutdown int32         // atomic
@@ -192,6 +211,13 @@ func NewGrpcServer(cfg *GrpcServerConfig) *GrpcServer {
 
 		maxSubscriptions: cfg.MaxSubscriptions,
 		maxFilterEntries: cfg.MaxFilterEntries,
+
+		scanTxOutSet:          cfg.ScanTxOutSet,
+		scanTxOutSetAllowNets: cfg.ScanTxOutSetAllowNets,
+		scanTxOutSetMgr:       cfg.ScanTxOutSetManager,
+	}
+	if s.scanTxOutSetMgr == nil {
+		s.scanTxOutSetMgr = &utxoscan.Manager{}
 	}
 	if !cfg.AuthRequired {
 		s.maxClientShare = (cfg.MaxSubscriptions + 3) / 4
@@ -1673,6 +1699,128 @@ func (s *GrpcServer) GetAddressUnspentOutputs(ctx context.Context, req *pb.GetAd
 		TokenMetadata: tokenMetadata,
 	}
 	return resp, nil
+}
+
+// checkScanTxOutSetAccess enforces that ScanTxOutSet is enabled and that the
+// caller is one the operator allowed.  A call that a proxy relays is refused, as
+// its peer address is that of the proxy and not that of the caller.
+func (s *GrpcServer) checkScanTxOutSetAccess(ctx context.Context) error {
+	var remoteAddr string
+	if p, ok := peer.FromContext(ctx); ok && p.Addr != nil {
+		remoteAddr = p.Addr.String()
+	}
+	err := utxoscan.CheckAccess(s.scanTxOutSet, s.scanTxOutSetAllowNets,
+		remoteAddr)
+	if err != nil {
+		return err
+	}
+	md, _ := metadata.FromIncomingContext(ctx)
+	if len(md.Get("x-forwarded-for")) > 0 || len(md.Get("forwarded")) > 0 {
+		return utxoscan.ErrNotAllowed
+	}
+	return nil
+}
+
+// scanTxOutSetError returns the status of a scan that did not start or failed.
+// It names a refused scan object by its position only.
+func scanTxOutSetError(err error) error {
+	var objectErr *utxoscan.ScanObjectError
+	switch {
+	case errors.As(err, &objectErr):
+		return status.Error(codes.InvalidArgument, objectErr.Error())
+	case errors.Is(err, utxoscan.ErrScanInProgress):
+		return status.Error(codes.FailedPrecondition, err.Error())
+	case errors.Is(err, utxoscan.ErrShuttingDown):
+		return status.Error(codes.Unavailable, err.Error())
+	}
+	return status.Error(codes.Internal,
+		"failed to scan the unspent output set")
+}
+
+// ScanTxOutSet handles scantxoutset over gRPC: action "start" walks the UTXO
+// set for the scan objects' scripts and token categories, "status" reports a
+// running scan's progress, and "abort" marks a running scan to stop.  It has
+// the same default-off flag and per-IP allowlist as the JSON-RPC method, and
+// logs nothing of the request or the outputs found.
+func (s *GrpcServer) ScanTxOutSet(ctx context.Context, req *pb.ScanTxOutSetRequest) (*pb.ScanTxOutSetResponse, error) {
+	if err := s.checkScanTxOutSetAccess(ctx); err != nil {
+		return nil, status.Error(codes.FailedPrecondition, err.Error())
+	}
+
+	switch req.Action {
+	case "status":
+		running, progress := s.scanTxOutSetMgr.Status()
+		return &pb.ScanTxOutSetResponse{
+			Result: &pb.ScanTxOutSetResponse_Status{
+				Status: &pb.ScanTxOutSetStatus{
+					Running:  running,
+					Progress: progress,
+				},
+			},
+		}, nil
+	case "abort":
+		return &pb.ScanTxOutSetResponse{
+			Result: &pb.ScanTxOutSetResponse_Aborted{
+				Aborted: &pb.ScanTxOutSetAbort{
+					WasRunning: s.scanTxOutSetMgr.Abort(),
+				},
+			},
+		}, nil
+	case "start":
+	default:
+		return nil, status.Error(codes.InvalidArgument,
+			"invalid action, use \"start\", \"abort\" or \"status\"")
+	}
+
+	objects := make([]utxoscan.ScanObject, 0, len(req.ScanObjects))
+	for _, scanObject := range req.ScanObjects {
+		object := utxoscan.ScanObject{Desc: scanObject.GetDesc()}
+		if scanObject != nil && scanObject.Range != nil {
+			maxIndex := int(*scanObject.Range)
+			object.Range = &maxIndex
+		}
+		objects = append(objects, object)
+	}
+	scanResult, err := s.scanTxOutSetMgr.Start(s.chain, s.chainParams,
+		objects, ctx.Done())
+	if err != nil {
+		return nil, scanTxOutSetError(err)
+	}
+
+	reply := &pb.ScanTxOutSetResult{
+		Success:       scanResult.Success,
+		SearchedItems: scanResult.SearchedItems,
+		Unspents:      make([]*pb.ScanTxOutSetUnspent, 0, len(scanResult.Unspents)),
+		TotalAmount:   scanResult.TotalAmount(),
+	}
+	for i := range scanResult.Unspents {
+		unspent := &scanResult.Unspents[i]
+		result := &pb.ScanTxOutSetUnspent{
+			Txid:         unspent.OutPoint.Hash[:],
+			Vout:         unspent.OutPoint.Index,
+			PubkeyScript: unspent.PkScript,
+			Value:        unspent.Amount,
+			BlockHeight:  unspent.Height,
+		}
+		if !unspent.TokenData.IsEmpty() {
+			result.CashToken = getPbCashTokenDataFromTokenData(unspent.TokenData)
+		}
+		reply.Unspents = append(reply.Unspents, result)
+	}
+	for category, amount := range scanResult.TokenTotals() {
+		reply.TokenTotalAmounts = append(reply.TokenTotalAmounts,
+			&pb.ScanTxOutSetTokenTotal{
+				CategoryId: category[:],
+				Amount:     amount,
+			})
+	}
+	sort.Slice(reply.TokenTotalAmounts, func(i, j int) bool {
+		return bytes.Compare(reply.TokenTotalAmounts[i].CategoryId,
+			reply.TokenTotalAmounts[j].CategoryId) < 0
+	})
+	return &pb.ScanTxOutSetResponse{
+		Result: &pb.ScanTxOutSetResponse_Start{Start: reply},
+	}, nil
 }
 
 // GetUnspentOutput takes an unspent output in the utxo set and returns

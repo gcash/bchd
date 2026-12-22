@@ -38,6 +38,7 @@ import (
 	"github.com/gcash/bchd/chaincfg"
 	"github.com/gcash/bchd/chaincfg/chainhash"
 	"github.com/gcash/bchd/database"
+	"github.com/gcash/bchd/internal/utxoscan"
 	"github.com/gcash/bchd/mempool"
 	"github.com/gcash/bchd/mining"
 	"github.com/gcash/bchd/mining/cpuminer"
@@ -196,6 +197,7 @@ var rpcHandlersBeforeInit = map[string]commandHandler{
 	"node":                  handleNode,
 	"ping":                  handlePing,
 	"reconsiderblock":       handleReconsiderBlock,
+	"scantxoutset":          handleScantxoutset,
 	"searchrawtransactions": handleSearchRawTransactions,
 	"sendrawtransaction":    handleSendRawTransaction,
 	"setgenerate":           handleSetGenerate,
@@ -5960,6 +5962,10 @@ type rpcServer struct {
 	wsClientsMtx     sync.Mutex
 	wsAuthClients    int
 	wsPreAuthClients []*wsClient
+
+	// One UTXO scan at a time across JSON-RPC and bchrpc.  The coordinator
+	// is shared with the gRPC server when one runs.
+	scanTxOutSetMgr *utxoscan.Manager
 }
 
 // Stop is used by server.go to stop the rpc listener.
@@ -5969,6 +5975,7 @@ func (s *rpcServer) Stop() error {
 		return nil
 	}
 	rpcsLog.Warnf("RPC server shutting down")
+	s.scanTxOutSetManager().Stop()
 	for _, listener := range s.cfg.Listeners {
 		err := listener.Close()
 		if err != nil {
@@ -6108,6 +6115,12 @@ type parsedRPCCmd struct {
 // commands which are not recognized or not implemented will return an error
 // suitable for use in replies.
 func (s *rpcServer) standardCmdResult(cmd *parsedRPCCmd, closeNotifier <-chan struct{}) (interface{}, error) {
+	return s.standardCmdResultFrom(cmd, closeNotifier, "")
+}
+
+// standardCmdResultFrom is standardCmdResult with the caller's address, for
+// methods the operator may limit to particular clients.
+func (s *rpcServer) standardCmdResultFrom(cmd *parsedRPCCmd, closeNotifier <-chan struct{}, remoteAddr string) (interface{}, error) {
 	handler, ok := rpcHandlers[cmd.method]
 	if ok {
 		goto handled
@@ -6124,6 +6137,11 @@ func (s *rpcServer) standardCmdResult(cmd *parsedRPCCmd, closeNotifier <-chan st
 	}
 	return nil, btcjson.ErrRPCMethodNotFound
 handled:
+	if cmd.method == "scantxoutset" {
+		if err := s.checkScanTxOutSetAccess(remoteAddr); err != nil {
+			return nil, err
+		}
+	}
 	return runRPCHandler(cmd.method, func() (interface{}, error) {
 		return handler(s, cmd.cmd, closeNotifier)
 	})
@@ -6213,6 +6231,12 @@ func createMarshalledReply(rpcVersion string, id interface{}, result interface{}
 // processRequest determines the incoming request type (single or batched),
 // parses it and returns a marshalled response.
 func (s *rpcServer) processRequest(request *btcjson.Request, isAdmin bool, closeNotifier <-chan struct{}) []byte {
+	return s.processRequestFrom(request, isAdmin, closeNotifier, "")
+}
+
+// processRequestFrom is processRequest with the caller's address, for methods
+// the operator may limit to particular clients.
+func (s *rpcServer) processRequestFrom(request *btcjson.Request, isAdmin bool, closeNotifier <-chan struct{}, remoteAddr string) []byte {
 	var result interface{}
 	var jsonErr error
 
@@ -6237,17 +6261,24 @@ func (s *rpcServer) processRequest(request *btcjson.Request, isAdmin bool, close
 			return msg
 		}
 
-		// Attempt to parse the JSON-RPC request into a known
-		// concrete command.  A request without an id, or with a null
-		// id, is run and answered with a null id, as BCHN does, rather
-		// than taken for a JSON-RPC notification, which is neither run
-		// nor answered.
-		parsedCmd := parseCmd(request)
-		if parsedCmd.err != nil {
-			jsonErr = parsedCmd.err
-		} else {
-			result, jsonErr = s.standardCmdResult(parsedCmd,
-				closeNotifier)
+		// Refuse a scan from a caller the operator did not allow
+		// before parsing its scan objects.
+		if request.Method == "scantxoutset" {
+			jsonErr = s.checkScanTxOutSetAccess(remoteAddr)
+		}
+		if jsonErr == nil {
+			// Attempt to parse the JSON-RPC request into a known
+			// concrete command.  A request without an id, or with a
+			// null id, is run and answered with a null id, as BCHN
+			// does, rather than taken for a JSON-RPC notification,
+			// which is neither run nor answered.
+			parsedCmd := parseCmd(request)
+			if parsedCmd.err != nil {
+				jsonErr = parsedCmd.err
+			} else {
+				result, jsonErr = s.standardCmdResultFrom(parsedCmd,
+					closeNotifier, remoteAddr)
+			}
 		}
 	}
 
@@ -6316,7 +6347,8 @@ func (s *rpcServer) jsonRPCRead(w http.ResponseWriter, r *http.Request, isAdmin 
 		}
 
 		if err == nil {
-			resp = s.processRequest(&req, isAdmin, closeNotifier)
+			resp = s.processRequestFrom(&req, isAdmin, closeNotifier,
+				r.RemoteAddr)
 		}
 
 		if resp != nil {
@@ -6408,7 +6440,8 @@ func (s *rpcServer) jsonRPCRead(w http.ResponseWriter, r *http.Request, isAdmin 
 						continue
 					}
 
-					resp = s.processRequest(&req, isAdmin, closeNotifier)
+					resp = s.processRequestFrom(&req, isAdmin,
+						closeNotifier, r.RemoteAddr)
 					if resp != nil {
 						results = append(results, resp)
 					}
@@ -6763,6 +6796,17 @@ type rpcserverConfig struct {
 	// is closed. With keep-alives in a protected environment, 0 can be used
 	// for long polling.
 	RPCAuthTimeout uint
+
+	// ScanTxOutSet enables the scantxoutset RPC.
+	ScanTxOutSet bool
+
+	// ScanTxOutSetAllowNets are the networks allowed to call scantxoutset.
+	// Nil means loopback only.
+	ScanTxOutSetAllowNets []*net.IPNet
+
+	// ScanTxOutSetManager holds the one UTXO scan's state, shared with
+	// bchrpc.  Nil creates one for this server.
+	ScanTxOutSetManager *utxoscan.Manager
 }
 
 // newRPCServer returns a new instance of the rpcServer struct.
@@ -6774,6 +6818,10 @@ func newRPCServer(config *rpcserverConfig) (*rpcServer, error) {
 		helpCacher:             newHelpCacher(),
 		requestProcessShutdown: make(chan struct{}),
 		quit:                   make(chan int),
+		scanTxOutSetMgr:        config.ScanTxOutSetManager,
+	}
+	if rpc.scanTxOutSetMgr == nil {
+		rpc.scanTxOutSetMgr = &utxoscan.Manager{}
 	}
 	if cfg.RPCUser != "" && cfg.RPCPass != "" {
 		login := cfg.RPCUser + ":" + cfg.RPCPass

@@ -33,6 +33,7 @@ import (
 	"github.com/gcash/bchd/database"
 	_ "github.com/gcash/bchd/database/ffldb"
 	"github.com/gcash/bchd/internal/socks"
+	"github.com/gcash/bchd/internal/utxoscan"
 	"github.com/gcash/bchd/mempool"
 	"github.com/gcash/bchd/peer"
 	"github.com/gcash/bchd/version"
@@ -137,6 +138,8 @@ type config struct {
 	RPCMaxConcurrentReqs    int           `long:"rpcmaxconcurrentreqs" description:"Max number of concurrent RPC requests that may be processed concurrently"`
 	RPCQuirks               bool          `long:"rpcquirks" description:"Mirror some JSON-RPC quirks of Bitcoin Core -- NOTE: Discouraged unless interoperability issues need to be worked around"`
 	RPCAuthTimeout          uint          `long:"rpcauthtimeout" description:"The number of seconds a connection to the RPC server is allowed to stay open without authenticating. To disable the timeout use 0."`
+	ScanTxOutSet            bool          `long:"scantxoutset" description:"Enable the scantxoutset RPC and bchrpc ScanTxOutSet method, which scan the UTXO set for scripts or token categories the caller names. Disabled by default; only callers allowed by --scantxoutsetallowip are answered"`
+	ScanTxOutSetAllowIPs    []string      `long:"scantxoutsetallowip" description:"Allow scantxoutset and ScanTxOutSet from the given IP address (eg. 127.0.0.1 or ::1); one address per option, no ranges. Defaults to loopback only when none is given"`
 	DisableRPC              bool          `long:"norpc" description:"Disable built-in RPC server -- NOTE: The RPC server is disabled by default if no rpcuser/rpcpass or rpclimituser/rpclimitpass is specified"`
 	DisableTLS              bool          `long:"notls" description:"Disable TLS for the RPC server -- NOTE: This is only allowed if the RPC server is bound to localhost"`
 	DisableDNSSeed          bool          `long:"nodnsseed" description:"Disable DNS seeding for peers"`
@@ -225,6 +228,7 @@ type config struct {
 	minRelayTxFee           bchutil.Amount
 	maxTxFee                bchutil.Amount
 	whitelists              []*net.IPNet
+	scanTxOutSetAllowNets   []*net.IPNet
 }
 
 // serviceOptions defines the configuration options for the daemon as a service on
@@ -877,6 +881,21 @@ func loadConfig() (*config, []string, error) {
 		}
 	}
 
+	// Validate the networks scantxoutset answers, defaulting to loopback.
+	if len(cfg.ScanTxOutSetAllowIPs) > 0 {
+		nets, err := utxoscan.ParseAllowNets(cfg.ScanTxOutSetAllowIPs)
+		if err != nil {
+			str := "%s: The scantxoutsetallowip value is invalid: %v"
+			err = fmt.Errorf(str, funcName, err)
+			fmt.Fprintln(os.Stderr, err)
+			fmt.Fprintln(os.Stderr, usageMessage)
+			return nil, nil, err
+		}
+		cfg.scanTxOutSetAllowNets = nets
+	} else if cfg.ScanTxOutSet {
+		cfg.scanTxOutSetAllowNets = utxoscan.DefaultAllowNets()
+	}
+
 	// --addPeer and --connect do not mix.
 	if len(cfg.AddPeers) > 0 && len(cfg.ConnectPeers) > 0 {
 		str := "%s: the --addpeer and --connect options can not be " +
@@ -1157,6 +1176,31 @@ func loadConfig() (*config, []string, error) {
 	// duplicate addresses.
 	cfg.GrpcListeners = normalizeAddresses(cfg.GrpcListeners,
 		activeNetParams.gRRPPort)
+
+	// Warn when scantxoutset is enabled on a JSON-RPC or gRPC listener
+	// beyond loopback, since the call then needs --scantxoutsetallowip to
+	// name every client.
+	if cfg.ScanTxOutSet {
+		warnListeners := func(kind string, listeners []string) {
+			for _, addr := range listeners {
+				host, _, err := net.SplitHostPort(addr)
+				if err != nil {
+					host = addr
+				}
+				ip := net.ParseIP(host)
+				if (ip == nil && host != "localhost") ||
+					(ip != nil && !ip.IsLoopback()) {
+					bchdLog.Warnf("scantxoutset is enabled while the "+
+						"%s server listens beyond loopback on %s; "+
+						"only callers allowed by "+
+						"--scantxoutsetallowip are answered", kind, addr)
+					break
+				}
+			}
+		}
+		warnListeners("RPC", cfg.RPCListeners)
+		warnListeners("gRPC", cfg.GrpcListeners)
+	}
 
 	// Only allow TLS to be disabled if the RPC or gRPC is bound to localhost
 	// addresses.

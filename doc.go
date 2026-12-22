@@ -94,6 +94,15 @@ Application Options:
 	                               server is allowed to stay open without
 	                               authenticating. To disable the timeout use 0.
 	                               (default: 10)
+	    --scantxoutset             Enable the scantxoutset RPC and bchrpc
+	                               ScanTxOutSet method, which scan the UTXO set
+	                               for scripts or token categories the caller
+	                               names. Disabled by default; only callers
+	                               allowed by --scantxoutsetallowip are answered
+	    --scantxoutsetallowip=     Allow scantxoutset and ScanTxOutSet from the
+	                               given IP address (eg. 127.0.0.1 or ::1); one
+	                               address per option, no ranges. Defaults to
+	                               loopback only when none is given
 	    --norpc                    Disable built-in RPC server -- NOTE: The RPC
 	                               server is disabled by default if no
 	                               rpcuser/rpcpass or rpclimituser/rpclimitpass

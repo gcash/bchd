@@ -99,3 +99,15 @@ bchd --grpclisten=0.0.0.0 --txindex --addrindex
 the committed filter index, which is on unless `--nocfilters` or `--fastsync` is set.
 `GetBcmrIdentity` needs `--bcmrindex`, which `GetBlockchainInfo`'s `bcmr_index` reports. A call
 whose index is off fails with `Unavailable`.
+
+`ScanTxOutSet`, the gRPC form of JSON-RPC `scantxoutset`, needs `--scantxoutset` and is off by
+default. Because its caller names the scripts it scans for, it answers only loopback callers unless
+`--scantxoutsetallowip` names other IP addresses, one per option (no CIDR ranges or wildcards), and
+the node warns at startup when it is enabled while the RPC or gRPC server listens beyond loopback.
+It shares its one-scan-at-a-time state with the JSON-RPC method and logs nothing of the request or
+the outputs found. A call that is off or not allowed fails with `FailedPrecondition`.
+
+The REST gateway in `bchrpc/proxy` does not offer `ScanTxOutSet`: every call it relays comes from the
+address of the gateway, usually loopback, so the allowlist could not tell its callers apart. For the
+same reason bchd refuses a `ScanTxOutSet` call that carries an `X-Forwarded-For` or `Forwarded`
+header. Do not put a proxy that sets neither in front of a gRPC server with `--scantxoutset`.

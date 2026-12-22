@@ -5866,6 +5866,549 @@ func (x *GetBcmrIdentityResponse) GetProof() *GetBcmrIdentityResponse_Proof {
 	return nil
 }
 
+// ScanTxOutSetRequest asks for one scantxoutset action.
+type ScanTxOutSetRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// "start", "abort" or "status".
+	Action string `protobuf:"bytes,1,opt,name=action,proto3" json:"action,omitempty"`
+	// Scan objects for action "start".
+	ScanObjects   []*ScanTxOutSetScanObject `protobuf:"bytes,2,rep,name=scan_objects,json=scanObjects,proto3" json:"scan_objects,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ScanTxOutSetRequest) Reset() {
+	*x = ScanTxOutSetRequest{}
+	mi := &file_bchrpc_proto_msgTypes[73]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ScanTxOutSetRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ScanTxOutSetRequest) ProtoMessage() {}
+
+func (x *ScanTxOutSetRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_bchrpc_proto_msgTypes[73]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ScanTxOutSetRequest.ProtoReflect.Descriptor instead.
+func (*ScanTxOutSetRequest) Descriptor() ([]byte, []int) {
+	return file_bchrpc_proto_rawDescGZIP(), []int{73}
+}
+
+func (x *ScanTxOutSetRequest) GetAction() string {
+	if x != nil {
+		return x.Action
+	}
+	return ""
+}
+
+func (x *ScanTxOutSetRequest) GetScanObjects() []*ScanTxOutSetScanObject {
+	if x != nil {
+		return x.ScanObjects
+	}
+	return nil
+}
+
+// ScanTxOutSetScanObject is one descriptor to scan for.
+type ScanTxOutSetScanObject struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// A descriptor: raw(<hex script>), addr(<address>), combo(<pubkey>),
+	// pkh(<pubkey>), sh(multi(<n>,<pubkey>,...)) or tok(<category>).
+	Desc string `protobuf:"bytes,1,opt,name=desc,proto3" json:"desc,omitempty"`
+	// For a ranged descriptor, the highest wildcard index to derive, from 0;
+	// unset means 1000.  Ignored for a descriptor without a wildcard.
+	Range         *int32 `protobuf:"varint,2,opt,name=range,proto3,oneof" json:"range,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ScanTxOutSetScanObject) Reset() {
+	*x = ScanTxOutSetScanObject{}
+	mi := &file_bchrpc_proto_msgTypes[74]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ScanTxOutSetScanObject) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ScanTxOutSetScanObject) ProtoMessage() {}
+
+func (x *ScanTxOutSetScanObject) ProtoReflect() protoreflect.Message {
+	mi := &file_bchrpc_proto_msgTypes[74]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ScanTxOutSetScanObject.ProtoReflect.Descriptor instead.
+func (*ScanTxOutSetScanObject) Descriptor() ([]byte, []int) {
+	return file_bchrpc_proto_rawDescGZIP(), []int{74}
+}
+
+func (x *ScanTxOutSetScanObject) GetDesc() string {
+	if x != nil {
+		return x.Desc
+	}
+	return ""
+}
+
+func (x *ScanTxOutSetScanObject) GetRange() int32 {
+	if x != nil && x.Range != nil {
+		return *x.Range
+	}
+	return 0
+}
+
+// ScanTxOutSetResponse is the answer to one scantxoutset action.
+type ScanTxOutSetResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Types that are valid to be assigned to Result:
+	//
+	//	*ScanTxOutSetResponse_Start
+	//	*ScanTxOutSetResponse_Status
+	//	*ScanTxOutSetResponse_Aborted
+	Result        isScanTxOutSetResponse_Result `protobuf_oneof:"result"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ScanTxOutSetResponse) Reset() {
+	*x = ScanTxOutSetResponse{}
+	mi := &file_bchrpc_proto_msgTypes[75]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ScanTxOutSetResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ScanTxOutSetResponse) ProtoMessage() {}
+
+func (x *ScanTxOutSetResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_bchrpc_proto_msgTypes[75]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ScanTxOutSetResponse.ProtoReflect.Descriptor instead.
+func (*ScanTxOutSetResponse) Descriptor() ([]byte, []int) {
+	return file_bchrpc_proto_rawDescGZIP(), []int{75}
+}
+
+func (x *ScanTxOutSetResponse) GetResult() isScanTxOutSetResponse_Result {
+	if x != nil {
+		return x.Result
+	}
+	return nil
+}
+
+func (x *ScanTxOutSetResponse) GetStart() *ScanTxOutSetResult {
+	if x != nil {
+		if x, ok := x.Result.(*ScanTxOutSetResponse_Start); ok {
+			return x.Start
+		}
+	}
+	return nil
+}
+
+func (x *ScanTxOutSetResponse) GetStatus() *ScanTxOutSetStatus {
+	if x != nil {
+		if x, ok := x.Result.(*ScanTxOutSetResponse_Status); ok {
+			return x.Status
+		}
+	}
+	return nil
+}
+
+func (x *ScanTxOutSetResponse) GetAborted() *ScanTxOutSetAbort {
+	if x != nil {
+		if x, ok := x.Result.(*ScanTxOutSetResponse_Aborted); ok {
+			return x.Aborted
+		}
+	}
+	return nil
+}
+
+type isScanTxOutSetResponse_Result interface {
+	isScanTxOutSetResponse_Result()
+}
+
+type ScanTxOutSetResponse_Start struct {
+	// The result of action "start".
+	Start *ScanTxOutSetResult `protobuf:"bytes,1,opt,name=start,proto3,oneof"`
+}
+
+type ScanTxOutSetResponse_Status struct {
+	// The progress of action "status".
+	Status *ScanTxOutSetStatus `protobuf:"bytes,2,opt,name=status,proto3,oneof"`
+}
+
+type ScanTxOutSetResponse_Aborted struct {
+	// The answer of action "abort".
+	Aborted *ScanTxOutSetAbort `protobuf:"bytes,3,opt,name=aborted,proto3,oneof"`
+}
+
+func (*ScanTxOutSetResponse_Start) isScanTxOutSetResponse_Result() {}
+
+func (*ScanTxOutSetResponse_Status) isScanTxOutSetResponse_Result() {}
+
+func (*ScanTxOutSetResponse_Aborted) isScanTxOutSetResponse_Result() {}
+
+// ScanTxOutSetResult is the result of a finished or aborted scan.
+type ScanTxOutSetResult struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Whether the scan finished; false when aborted.
+	Success bool `protobuf:"varint,1,opt,name=success,proto3" json:"success,omitempty"`
+	// How many unspent outputs were visited.
+	SearchedItems int64 `protobuf:"varint,2,opt,name=searched_items,json=searchedItems,proto3" json:"searched_items,omitempty"`
+	// The unspent outputs found.
+	Unspents []*ScanTxOutSetUnspent `protobuf:"bytes,3,rep,name=unspents,proto3" json:"unspents,omitempty"`
+	// The total amount of the found outputs, in satoshis.
+	TotalAmount int64 `protobuf:"varint,4,opt,name=total_amount,json=totalAmount,proto3" json:"total_amount,omitempty"`
+	// The total fungible amount of each token category found.  Only
+	// categories with found token outputs are present.
+	TokenTotalAmounts []*ScanTxOutSetTokenTotal `protobuf:"bytes,5,rep,name=token_total_amounts,json=tokenTotalAmounts,proto3" json:"token_total_amounts,omitempty"`
+	unknownFields     protoimpl.UnknownFields
+	sizeCache         protoimpl.SizeCache
+}
+
+func (x *ScanTxOutSetResult) Reset() {
+	*x = ScanTxOutSetResult{}
+	mi := &file_bchrpc_proto_msgTypes[76]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ScanTxOutSetResult) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ScanTxOutSetResult) ProtoMessage() {}
+
+func (x *ScanTxOutSetResult) ProtoReflect() protoreflect.Message {
+	mi := &file_bchrpc_proto_msgTypes[76]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ScanTxOutSetResult.ProtoReflect.Descriptor instead.
+func (*ScanTxOutSetResult) Descriptor() ([]byte, []int) {
+	return file_bchrpc_proto_rawDescGZIP(), []int{76}
+}
+
+func (x *ScanTxOutSetResult) GetSuccess() bool {
+	if x != nil {
+		return x.Success
+	}
+	return false
+}
+
+func (x *ScanTxOutSetResult) GetSearchedItems() int64 {
+	if x != nil {
+		return x.SearchedItems
+	}
+	return 0
+}
+
+func (x *ScanTxOutSetResult) GetUnspents() []*ScanTxOutSetUnspent {
+	if x != nil {
+		return x.Unspents
+	}
+	return nil
+}
+
+func (x *ScanTxOutSetResult) GetTotalAmount() int64 {
+	if x != nil {
+		return x.TotalAmount
+	}
+	return 0
+}
+
+func (x *ScanTxOutSetResult) GetTokenTotalAmounts() []*ScanTxOutSetTokenTotal {
+	if x != nil {
+		return x.TokenTotalAmounts
+	}
+	return nil
+}
+
+// ScanTxOutSetUnspent is one unspent output found by a scan.
+type ScanTxOutSetUnspent struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The transaction hash, little-endian.
+	Txid []byte `protobuf:"bytes,1,opt,name=txid,proto3" json:"txid,omitempty"`
+	// The output index.
+	Vout uint32 `protobuf:"varint,2,opt,name=vout,proto3" json:"vout,omitempty"`
+	// The locking script.
+	PubkeyScript []byte `protobuf:"bytes,3,opt,name=pubkey_script,json=pubkeyScript,proto3" json:"pubkey_script,omitempty"`
+	// The amount in satoshis.
+	Value int64 `protobuf:"varint,4,opt,name=value,proto3" json:"value,omitempty"`
+	// The height of the block holding the output.
+	BlockHeight int32 `protobuf:"varint,5,opt,name=block_height,json=blockHeight,proto3" json:"block_height,omitempty"`
+	// The CashTokens data when the output carries tokens.
+	CashToken     *CashToken `protobuf:"bytes,6,opt,name=cash_token,json=cashToken,proto3" json:"cash_token,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ScanTxOutSetUnspent) Reset() {
+	*x = ScanTxOutSetUnspent{}
+	mi := &file_bchrpc_proto_msgTypes[77]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ScanTxOutSetUnspent) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ScanTxOutSetUnspent) ProtoMessage() {}
+
+func (x *ScanTxOutSetUnspent) ProtoReflect() protoreflect.Message {
+	mi := &file_bchrpc_proto_msgTypes[77]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ScanTxOutSetUnspent.ProtoReflect.Descriptor instead.
+func (*ScanTxOutSetUnspent) Descriptor() ([]byte, []int) {
+	return file_bchrpc_proto_rawDescGZIP(), []int{77}
+}
+
+func (x *ScanTxOutSetUnspent) GetTxid() []byte {
+	if x != nil {
+		return x.Txid
+	}
+	return nil
+}
+
+func (x *ScanTxOutSetUnspent) GetVout() uint32 {
+	if x != nil {
+		return x.Vout
+	}
+	return 0
+}
+
+func (x *ScanTxOutSetUnspent) GetPubkeyScript() []byte {
+	if x != nil {
+		return x.PubkeyScript
+	}
+	return nil
+}
+
+func (x *ScanTxOutSetUnspent) GetValue() int64 {
+	if x != nil {
+		return x.Value
+	}
+	return 0
+}
+
+func (x *ScanTxOutSetUnspent) GetBlockHeight() int32 {
+	if x != nil {
+		return x.BlockHeight
+	}
+	return 0
+}
+
+func (x *ScanTxOutSetUnspent) GetCashToken() *CashToken {
+	if x != nil {
+		return x.CashToken
+	}
+	return nil
+}
+
+// ScanTxOutSetTokenTotal is the total fungible amount of one token category.
+type ScanTxOutSetTokenTotal struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The token category ID, little-endian.
+	CategoryId []byte `protobuf:"bytes,1,opt,name=category_id,json=categoryId,proto3" json:"category_id,omitempty"`
+	// The total fungible amount.
+	Amount        uint64 `protobuf:"varint,2,opt,name=amount,proto3" json:"amount,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ScanTxOutSetTokenTotal) Reset() {
+	*x = ScanTxOutSetTokenTotal{}
+	mi := &file_bchrpc_proto_msgTypes[78]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ScanTxOutSetTokenTotal) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ScanTxOutSetTokenTotal) ProtoMessage() {}
+
+func (x *ScanTxOutSetTokenTotal) ProtoReflect() protoreflect.Message {
+	mi := &file_bchrpc_proto_msgTypes[78]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ScanTxOutSetTokenTotal.ProtoReflect.Descriptor instead.
+func (*ScanTxOutSetTokenTotal) Descriptor() ([]byte, []int) {
+	return file_bchrpc_proto_rawDescGZIP(), []int{78}
+}
+
+func (x *ScanTxOutSetTokenTotal) GetCategoryId() []byte {
+	if x != nil {
+		return x.CategoryId
+	}
+	return nil
+}
+
+func (x *ScanTxOutSetTokenTotal) GetAmount() uint64 {
+	if x != nil {
+		return x.Amount
+	}
+	return 0
+}
+
+// ScanTxOutSetStatus is the progress of a running scan.
+type ScanTxOutSetStatus struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Whether a scan is running.
+	Running bool `protobuf:"varint,1,opt,name=running,proto3" json:"running,omitempty"`
+	// How far the scan has got, in percent, while running.
+	Progress      int32 `protobuf:"varint,2,opt,name=progress,proto3" json:"progress,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ScanTxOutSetStatus) Reset() {
+	*x = ScanTxOutSetStatus{}
+	mi := &file_bchrpc_proto_msgTypes[79]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ScanTxOutSetStatus) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ScanTxOutSetStatus) ProtoMessage() {}
+
+func (x *ScanTxOutSetStatus) ProtoReflect() protoreflect.Message {
+	mi := &file_bchrpc_proto_msgTypes[79]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ScanTxOutSetStatus.ProtoReflect.Descriptor instead.
+func (*ScanTxOutSetStatus) Descriptor() ([]byte, []int) {
+	return file_bchrpc_proto_rawDescGZIP(), []int{79}
+}
+
+func (x *ScanTxOutSetStatus) GetRunning() bool {
+	if x != nil {
+		return x.Running
+	}
+	return false
+}
+
+func (x *ScanTxOutSetStatus) GetProgress() int32 {
+	if x != nil {
+		return x.Progress
+	}
+	return 0
+}
+
+// ScanTxOutSetAbort says whether a scan was running to abort.
+type ScanTxOutSetAbort struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	WasRunning    bool                   `protobuf:"varint,1,opt,name=was_running,json=wasRunning,proto3" json:"was_running,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ScanTxOutSetAbort) Reset() {
+	*x = ScanTxOutSetAbort{}
+	mi := &file_bchrpc_proto_msgTypes[80]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ScanTxOutSetAbort) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ScanTxOutSetAbort) ProtoMessage() {}
+
+func (x *ScanTxOutSetAbort) ProtoReflect() protoreflect.Message {
+	mi := &file_bchrpc_proto_msgTypes[80]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ScanTxOutSetAbort.ProtoReflect.Descriptor instead.
+func (*ScanTxOutSetAbort) Descriptor() ([]byte, []int) {
+	return file_bchrpc_proto_rawDescGZIP(), []int{80}
+}
+
+func (x *ScanTxOutSetAbort) GetWasRunning() bool {
+	if x != nil {
+		return x.WasRunning
+	}
+	return false
+}
+
 type GetMempoolResponse_TransactionData struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Either one of the two following is provided, depending on the request.
@@ -5881,7 +6424,7 @@ type GetMempoolResponse_TransactionData struct {
 
 func (x *GetMempoolResponse_TransactionData) Reset() {
 	*x = GetMempoolResponse_TransactionData{}
-	mi := &file_bchrpc_proto_msgTypes[73]
+	mi := &file_bchrpc_proto_msgTypes[81]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5893,7 +6436,7 @@ func (x *GetMempoolResponse_TransactionData) String() string {
 func (*GetMempoolResponse_TransactionData) ProtoMessage() {}
 
 func (x *GetMempoolResponse_TransactionData) ProtoReflect() protoreflect.Message {
-	mi := &file_bchrpc_proto_msgTypes[73]
+	mi := &file_bchrpc_proto_msgTypes[81]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -5965,7 +6508,7 @@ type GetSlpTrustedValidationRequest_Query struct {
 
 func (x *GetSlpTrustedValidationRequest_Query) Reset() {
 	*x = GetSlpTrustedValidationRequest_Query{}
-	mi := &file_bchrpc_proto_msgTypes[74]
+	mi := &file_bchrpc_proto_msgTypes[82]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -5977,7 +6520,7 @@ func (x *GetSlpTrustedValidationRequest_Query) String() string {
 func (*GetSlpTrustedValidationRequest_Query) ProtoMessage() {}
 
 func (x *GetSlpTrustedValidationRequest_Query) ProtoReflect() protoreflect.Message {
-	mi := &file_bchrpc_proto_msgTypes[74]
+	mi := &file_bchrpc_proto_msgTypes[82]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6034,7 +6577,7 @@ type GetSlpTrustedValidationResponse_ValidityResult struct {
 
 func (x *GetSlpTrustedValidationResponse_ValidityResult) Reset() {
 	*x = GetSlpTrustedValidationResponse_ValidityResult{}
-	mi := &file_bchrpc_proto_msgTypes[75]
+	mi := &file_bchrpc_proto_msgTypes[83]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6046,7 +6589,7 @@ func (x *GetSlpTrustedValidationResponse_ValidityResult) String() string {
 func (*GetSlpTrustedValidationResponse_ValidityResult) ProtoMessage() {}
 
 func (x *GetSlpTrustedValidationResponse_ValidityResult) ProtoReflect() protoreflect.Message {
-	mi := &file_bchrpc_proto_msgTypes[75]
+	mi := &file_bchrpc_proto_msgTypes[83]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6179,7 +6722,7 @@ type DoubleSpendProof_Spender struct {
 
 func (x *DoubleSpendProof_Spender) Reset() {
 	*x = DoubleSpendProof_Spender{}
-	mi := &file_bchrpc_proto_msgTypes[76]
+	mi := &file_bchrpc_proto_msgTypes[84]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6191,7 +6734,7 @@ func (x *DoubleSpendProof_Spender) String() string {
 func (*DoubleSpendProof_Spender) ProtoMessage() {}
 
 func (x *DoubleSpendProof_Spender) ProtoReflect() protoreflect.Message {
-	mi := &file_bchrpc_proto_msgTypes[76]
+	mi := &file_bchrpc_proto_msgTypes[84]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6269,7 +6812,7 @@ type Block_TransactionData struct {
 
 func (x *Block_TransactionData) Reset() {
 	*x = Block_TransactionData{}
-	mi := &file_bchrpc_proto_msgTypes[77]
+	mi := &file_bchrpc_proto_msgTypes[85]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6281,7 +6824,7 @@ func (x *Block_TransactionData) String() string {
 func (*Block_TransactionData) ProtoMessage() {}
 
 func (x *Block_TransactionData) ProtoReflect() protoreflect.Message {
-	mi := &file_bchrpc_proto_msgTypes[77]
+	mi := &file_bchrpc_proto_msgTypes[85]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6366,7 +6909,7 @@ type Transaction_Input struct {
 
 func (x *Transaction_Input) Reset() {
 	*x = Transaction_Input{}
-	mi := &file_bchrpc_proto_msgTypes[78]
+	mi := &file_bchrpc_proto_msgTypes[86]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6378,7 +6921,7 @@ func (x *Transaction_Input) String() string {
 func (*Transaction_Input) ProtoMessage() {}
 
 func (x *Transaction_Input) ProtoReflect() protoreflect.Message {
-	mi := &file_bchrpc_proto_msgTypes[78]
+	mi := &file_bchrpc_proto_msgTypes[86]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6482,7 +7025,7 @@ type Transaction_Output struct {
 
 func (x *Transaction_Output) Reset() {
 	*x = Transaction_Output{}
-	mi := &file_bchrpc_proto_msgTypes[79]
+	mi := &file_bchrpc_proto_msgTypes[87]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6494,7 +7037,7 @@ func (x *Transaction_Output) String() string {
 func (*Transaction_Output) ProtoMessage() {}
 
 func (x *Transaction_Output) ProtoReflect() protoreflect.Message {
-	mi := &file_bchrpc_proto_msgTypes[79]
+	mi := &file_bchrpc_proto_msgTypes[87]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6578,7 +7121,7 @@ type Transaction_Input_Outpoint struct {
 
 func (x *Transaction_Input_Outpoint) Reset() {
 	*x = Transaction_Input_Outpoint{}
-	mi := &file_bchrpc_proto_msgTypes[80]
+	mi := &file_bchrpc_proto_msgTypes[88]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6590,7 +7133,7 @@ func (x *Transaction_Input_Outpoint) String() string {
 func (*Transaction_Input_Outpoint) ProtoMessage() {}
 
 func (x *Transaction_Input_Outpoint) ProtoReflect() protoreflect.Message {
-	mi := &file_bchrpc_proto_msgTypes[80]
+	mi := &file_bchrpc_proto_msgTypes[88]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6636,7 +7179,7 @@ type SlpTokenMetadata_V1Fungible struct {
 
 func (x *SlpTokenMetadata_V1Fungible) Reset() {
 	*x = SlpTokenMetadata_V1Fungible{}
-	mi := &file_bchrpc_proto_msgTypes[81]
+	mi := &file_bchrpc_proto_msgTypes[89]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6648,7 +7191,7 @@ func (x *SlpTokenMetadata_V1Fungible) String() string {
 func (*SlpTokenMetadata_V1Fungible) ProtoMessage() {}
 
 func (x *SlpTokenMetadata_V1Fungible) ProtoReflect() protoreflect.Message {
-	mi := &file_bchrpc_proto_msgTypes[81]
+	mi := &file_bchrpc_proto_msgTypes[89]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6729,7 +7272,7 @@ type SlpTokenMetadata_V1NFT1Group struct {
 
 func (x *SlpTokenMetadata_V1NFT1Group) Reset() {
 	*x = SlpTokenMetadata_V1NFT1Group{}
-	mi := &file_bchrpc_proto_msgTypes[82]
+	mi := &file_bchrpc_proto_msgTypes[90]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6741,7 +7284,7 @@ func (x *SlpTokenMetadata_V1NFT1Group) String() string {
 func (*SlpTokenMetadata_V1NFT1Group) ProtoMessage() {}
 
 func (x *SlpTokenMetadata_V1NFT1Group) ProtoReflect() protoreflect.Message {
-	mi := &file_bchrpc_proto_msgTypes[82]
+	mi := &file_bchrpc_proto_msgTypes[90]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6820,7 +7363,7 @@ type SlpTokenMetadata_V1NFT1Child struct {
 
 func (x *SlpTokenMetadata_V1NFT1Child) Reset() {
 	*x = SlpTokenMetadata_V1NFT1Child{}
-	mi := &file_bchrpc_proto_msgTypes[83]
+	mi := &file_bchrpc_proto_msgTypes[91]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6832,7 +7375,7 @@ func (x *SlpTokenMetadata_V1NFT1Child) String() string {
 func (*SlpTokenMetadata_V1NFT1Child) ProtoMessage() {}
 
 func (x *SlpTokenMetadata_V1NFT1Child) ProtoReflect() protoreflect.Message {
-	mi := &file_bchrpc_proto_msgTypes[83]
+	mi := &file_bchrpc_proto_msgTypes[91]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6903,7 +7446,7 @@ type GetBcmrIdentityResponse_Publication struct {
 
 func (x *GetBcmrIdentityResponse_Publication) Reset() {
 	*x = GetBcmrIdentityResponse_Publication{}
-	mi := &file_bchrpc_proto_msgTypes[84]
+	mi := &file_bchrpc_proto_msgTypes[92]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6915,7 +7458,7 @@ func (x *GetBcmrIdentityResponse_Publication) String() string {
 func (*GetBcmrIdentityResponse_Publication) ProtoMessage() {}
 
 func (x *GetBcmrIdentityResponse_Publication) ProtoReflect() protoreflect.Message {
-	mi := &file_bchrpc_proto_msgTypes[84]
+	mi := &file_bchrpc_proto_msgTypes[92]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -6979,7 +7522,7 @@ type GetBcmrIdentityResponse_Link struct {
 
 func (x *GetBcmrIdentityResponse_Link) Reset() {
 	*x = GetBcmrIdentityResponse_Link{}
-	mi := &file_bchrpc_proto_msgTypes[85]
+	mi := &file_bchrpc_proto_msgTypes[93]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -6991,7 +7534,7 @@ func (x *GetBcmrIdentityResponse_Link) String() string {
 func (*GetBcmrIdentityResponse_Link) ProtoMessage() {}
 
 func (x *GetBcmrIdentityResponse_Link) ProtoReflect() protoreflect.Message {
-	mi := &file_bchrpc_proto_msgTypes[85]
+	mi := &file_bchrpc_proto_msgTypes[93]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7061,7 +7604,7 @@ type GetBcmrIdentityResponse_Proof struct {
 
 func (x *GetBcmrIdentityResponse_Proof) Reset() {
 	*x = GetBcmrIdentityResponse_Proof{}
-	mi := &file_bchrpc_proto_msgTypes[86]
+	mi := &file_bchrpc_proto_msgTypes[94]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -7073,7 +7616,7 @@ func (x *GetBcmrIdentityResponse_Proof) String() string {
 func (*GetBcmrIdentityResponse_Proof) ProtoMessage() {}
 
 func (x *GetBcmrIdentityResponse_Proof) ProtoReflect() protoreflect.Message {
-	mi := &file_bchrpc_proto_msgTypes[86]
+	mi := &file_bchrpc_proto_msgTypes[94]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -7634,7 +8177,43 @@ const file_bchrpc_proto_rawDesc = "" +
 	"\n" +
 	"\x06ACTIVE\x10\x00\x12\n" +
 	"\n" +
-	"\x06BURNED\x10\x01*[\n" +
+	"\x06BURNED\x10\x01\"l\n" +
+	"\x13ScanTxOutSetRequest\x12\x16\n" +
+	"\x06action\x18\x01 \x01(\tR\x06action\x12=\n" +
+	"\fscan_objects\x18\x02 \x03(\v2\x1a.pb.ScanTxOutSetScanObjectR\vscanObjects\"Q\n" +
+	"\x16ScanTxOutSetScanObject\x12\x12\n" +
+	"\x04desc\x18\x01 \x01(\tR\x04desc\x12\x19\n" +
+	"\x05range\x18\x02 \x01(\x05H\x00R\x05range\x88\x01\x01B\b\n" +
+	"\x06_range\"\xb5\x01\n" +
+	"\x14ScanTxOutSetResponse\x12.\n" +
+	"\x05start\x18\x01 \x01(\v2\x16.pb.ScanTxOutSetResultH\x00R\x05start\x120\n" +
+	"\x06status\x18\x02 \x01(\v2\x16.pb.ScanTxOutSetStatusH\x00R\x06status\x121\n" +
+	"\aaborted\x18\x03 \x01(\v2\x15.pb.ScanTxOutSetAbortH\x00R\aabortedB\b\n" +
+	"\x06result\"\xf9\x01\n" +
+	"\x12ScanTxOutSetResult\x12\x18\n" +
+	"\asuccess\x18\x01 \x01(\bR\asuccess\x12%\n" +
+	"\x0esearched_items\x18\x02 \x01(\x03R\rsearchedItems\x123\n" +
+	"\bunspents\x18\x03 \x03(\v2\x17.pb.ScanTxOutSetUnspentR\bunspents\x12!\n" +
+	"\ftotal_amount\x18\x04 \x01(\x03R\vtotalAmount\x12J\n" +
+	"\x13token_total_amounts\x18\x05 \x03(\v2\x1a.pb.ScanTxOutSetTokenTotalR\x11tokenTotalAmounts\"\xc9\x01\n" +
+	"\x13ScanTxOutSetUnspent\x12\x12\n" +
+	"\x04txid\x18\x01 \x01(\fR\x04txid\x12\x12\n" +
+	"\x04vout\x18\x02 \x01(\rR\x04vout\x12#\n" +
+	"\rpubkey_script\x18\x03 \x01(\fR\fpubkeyScript\x12\x14\n" +
+	"\x05value\x18\x04 \x01(\x03R\x05value\x12!\n" +
+	"\fblock_height\x18\x05 \x01(\x05R\vblockHeight\x12,\n" +
+	"\n" +
+	"cash_token\x18\x06 \x01(\v2\r.pb.CashTokenR\tcashToken\"U\n" +
+	"\x16ScanTxOutSetTokenTotal\x12\x1f\n" +
+	"\vcategory_id\x18\x01 \x01(\fR\n" +
+	"categoryId\x12\x1a\n" +
+	"\x06amount\x18\x02 \x01(\x04B\x020\x01R\x06amount\"J\n" +
+	"\x12ScanTxOutSetStatus\x12\x18\n" +
+	"\arunning\x18\x01 \x01(\bR\arunning\x12\x1a\n" +
+	"\bprogress\x18\x02 \x01(\x05R\bprogress\"4\n" +
+	"\x11ScanTxOutSetAbort\x12\x1f\n" +
+	"\vwas_running\x18\x01 \x01(\bR\n" +
+	"wasRunning*[\n" +
 	"\fSlpTokenType\x12\x13\n" +
 	"\x0fVERSION_NOT_SET\x10\x00\x12\x0f\n" +
 	"\vV1_FUNGIBLE\x10\x01\x12\x11\n" +
@@ -7653,7 +8232,7 @@ const file_bchrpc_proto_rawDesc = "" +
 	"\x16SLP_V1_NFT1_GROUP_SEND\x10\t\x12$\n" +
 	" SLP_V1_NFT1_UNIQUE_CHILD_GENESIS\x10\n" +
 	"\x12!\n" +
-	"\x1dSLP_V1_NFT1_UNIQUE_CHILD_SEND\x10\v2\x9e\x13\n" +
+	"\x1dSLP_V1_NFT1_UNIQUE_CHILD_SEND\x10\v2\xe3\x13\n" +
 	"\x06bchrpc\x12I\n" +
 	"\x0eGetMempoolInfo\x12\x19.pb.GetMempoolInfoRequest\x1a\x1a.pb.GetMempoolInfoResponse\"\x00\x12=\n" +
 	"\n" +
@@ -7670,7 +8249,8 @@ const file_bchrpc_proto_rawDesc = "" +
 	"\x16GetAddressTransactions\x12!.pb.GetAddressTransactionsRequest\x1a\".pb.GetAddressTransactionsResponse\"\x00\x12j\n" +
 	"\x19GetRawAddressTransactions\x12$.pb.GetRawAddressTransactionsRequest\x1a%.pb.GetRawAddressTransactionsResponse\"\x00\x12g\n" +
 	"\x18GetAddressUnspentOutputs\x12#.pb.GetAddressUnspentOutputsRequest\x1a$.pb.GetAddressUnspentOutputsResponse\"\x00\x12O\n" +
-	"\x10GetUnspentOutput\x12\x1b.pb.GetUnspentOutputRequest\x1a\x1c.pb.GetUnspentOutputResponse\"\x00\x12I\n" +
+	"\x10GetUnspentOutput\x12\x1b.pb.GetUnspentOutputRequest\x1a\x1c.pb.GetUnspentOutputResponse\"\x00\x12C\n" +
+	"\fScanTxOutSet\x12\x17.pb.ScanTxOutSetRequest\x1a\x18.pb.ScanTxOutSetResponse\"\x00\x12I\n" +
 	"\x0eGetMerkleProof\x12\x19.pb.GetMerkleProofRequest\x1a\x1a.pb.GetMerkleProofResponse\"\x00\x12L\n" +
 	"\x0fGetBcmrIdentity\x12\x1a.pb.GetBcmrIdentityRequest\x1a\x1b.pb.GetBcmrIdentityResponse\"\x00\x12X\n" +
 	"\x13GetSlpTokenMetadata\x12\x1e.pb.GetSlpTokenMetadataRequest\x1a\x1f.pb.GetSlpTokenMetadataResponse\"\x00\x12U\n" +
@@ -7701,7 +8281,7 @@ func file_bchrpc_proto_rawDescGZIP() []byte {
 }
 
 var file_bchrpc_proto_enumTypes = make([]protoimpl.EnumInfo, 8)
-var file_bchrpc_proto_msgTypes = make([]protoimpl.MessageInfo, 87)
+var file_bchrpc_proto_msgTypes = make([]protoimpl.MessageInfo, 95)
 var file_bchrpc_proto_goTypes = []any{
 	(SlpTokenType)(0), // 0: pb.SlpTokenType
 	(SlpAction)(0),    // 1: pb.SlpAction
@@ -7784,23 +8364,31 @@ var file_bchrpc_proto_goTypes = []any{
 	(*SlpRequiredBurn)(nil),                                // 78: pb.SlpRequiredBurn
 	(*GetBcmrIdentityRequest)(nil),                         // 79: pb.GetBcmrIdentityRequest
 	(*GetBcmrIdentityResponse)(nil),                        // 80: pb.GetBcmrIdentityResponse
-	(*GetMempoolResponse_TransactionData)(nil),             // 81: pb.GetMempoolResponse.TransactionData
-	(*GetSlpTrustedValidationRequest_Query)(nil),           // 82: pb.GetSlpTrustedValidationRequest.Query
-	(*GetSlpTrustedValidationResponse_ValidityResult)(nil), // 83: pb.GetSlpTrustedValidationResponse.ValidityResult
-	(*DoubleSpendProof_Spender)(nil),                       // 84: pb.DoubleSpendProof.Spender
-	(*Block_TransactionData)(nil),                          // 85: pb.Block.TransactionData
-	(*Transaction_Input)(nil),                              // 86: pb.Transaction.Input
-	(*Transaction_Output)(nil),                             // 87: pb.Transaction.Output
-	(*Transaction_Input_Outpoint)(nil),                     // 88: pb.Transaction.Input.Outpoint
-	(*SlpTokenMetadata_V1Fungible)(nil),                    // 89: pb.SlpTokenMetadata.V1Fungible
-	(*SlpTokenMetadata_V1NFT1Group)(nil),                   // 90: pb.SlpTokenMetadata.V1NFT1Group
-	(*SlpTokenMetadata_V1NFT1Child)(nil),                   // 91: pb.SlpTokenMetadata.V1NFT1Child
-	(*GetBcmrIdentityResponse_Publication)(nil),            // 92: pb.GetBcmrIdentityResponse.Publication
-	(*GetBcmrIdentityResponse_Link)(nil),                   // 93: pb.GetBcmrIdentityResponse.Link
-	(*GetBcmrIdentityResponse_Proof)(nil),                  // 94: pb.GetBcmrIdentityResponse.Proof
+	(*ScanTxOutSetRequest)(nil),                            // 81: pb.ScanTxOutSetRequest
+	(*ScanTxOutSetScanObject)(nil),                         // 82: pb.ScanTxOutSetScanObject
+	(*ScanTxOutSetResponse)(nil),                           // 83: pb.ScanTxOutSetResponse
+	(*ScanTxOutSetResult)(nil),                             // 84: pb.ScanTxOutSetResult
+	(*ScanTxOutSetUnspent)(nil),                            // 85: pb.ScanTxOutSetUnspent
+	(*ScanTxOutSetTokenTotal)(nil),                         // 86: pb.ScanTxOutSetTokenTotal
+	(*ScanTxOutSetStatus)(nil),                             // 87: pb.ScanTxOutSetStatus
+	(*ScanTxOutSetAbort)(nil),                              // 88: pb.ScanTxOutSetAbort
+	(*GetMempoolResponse_TransactionData)(nil),             // 89: pb.GetMempoolResponse.TransactionData
+	(*GetSlpTrustedValidationRequest_Query)(nil),           // 90: pb.GetSlpTrustedValidationRequest.Query
+	(*GetSlpTrustedValidationResponse_ValidityResult)(nil), // 91: pb.GetSlpTrustedValidationResponse.ValidityResult
+	(*DoubleSpendProof_Spender)(nil),                       // 92: pb.DoubleSpendProof.Spender
+	(*Block_TransactionData)(nil),                          // 93: pb.Block.TransactionData
+	(*Transaction_Input)(nil),                              // 94: pb.Transaction.Input
+	(*Transaction_Output)(nil),                             // 95: pb.Transaction.Output
+	(*Transaction_Input_Outpoint)(nil),                     // 96: pb.Transaction.Input.Outpoint
+	(*SlpTokenMetadata_V1Fungible)(nil),                    // 97: pb.SlpTokenMetadata.V1Fungible
+	(*SlpTokenMetadata_V1NFT1Group)(nil),                   // 98: pb.SlpTokenMetadata.V1NFT1Group
+	(*SlpTokenMetadata_V1NFT1Child)(nil),                   // 99: pb.SlpTokenMetadata.V1NFT1Child
+	(*GetBcmrIdentityResponse_Publication)(nil),            // 100: pb.GetBcmrIdentityResponse.Publication
+	(*GetBcmrIdentityResponse_Link)(nil),                   // 101: pb.GetBcmrIdentityResponse.Link
+	(*GetBcmrIdentityResponse_Proof)(nil),                  // 102: pb.GetBcmrIdentityResponse.Proof
 }
 var file_bchrpc_proto_depIdxs = []int32{
-	81,  // 0: pb.GetMempoolResponse.transaction_data:type_name -> pb.GetMempoolResponse.TransactionData
+	89,  // 0: pb.GetMempoolResponse.transaction_data:type_name -> pb.GetMempoolResponse.TransactionData
 	2,   // 1: pb.GetBlockchainInfoResponse.bitcoin_net:type_name -> pb.GetBlockchainInfoResponse.BitcoinNet
 	63,  // 2: pb.GetBlockInfoResponse.info:type_name -> pb.BlockInfo
 	64,  // 3: pb.GetBlockResponse.block:type_name -> pb.Block
@@ -7811,7 +8399,7 @@ var file_bchrpc_proto_depIdxs = []int32{
 	66,  // 8: pb.GetAddressTransactionsResponse.unconfirmed_transactions:type_name -> pb.MempoolTransaction
 	67,  // 9: pb.GetAddressUnspentOutputsResponse.outputs:type_name -> pb.UnspentOutput
 	77,  // 10: pb.GetAddressUnspentOutputsResponse.token_metadata:type_name -> pb.SlpTokenMetadata
-	88,  // 11: pb.GetUnspentOutputResponse.outpoint:type_name -> pb.Transaction.Input.Outpoint
+	96,  // 11: pb.GetUnspentOutputResponse.outpoint:type_name -> pb.Transaction.Input.Outpoint
 	70,  // 12: pb.GetUnspentOutputResponse.slp_token:type_name -> pb.SlpToken
 	77,  // 13: pb.GetUnspentOutputResponse.token_metadata:type_name -> pb.SlpTokenMetadata
 	69,  // 14: pb.GetUnspentOutputResponse.cash_token:type_name -> pb.CashToken
@@ -7820,7 +8408,7 @@ var file_bchrpc_proto_depIdxs = []int32{
 	78,  // 17: pb.CheckSlpTransactionRequest.required_slp_burns:type_name -> pb.SlpRequiredBurn
 	68,  // 18: pb.SubscribeTransactionsRequest.subscribe:type_name -> pb.TransactionFilter
 	68,  // 19: pb.SubscribeTransactionsRequest.unsubscribe:type_name -> pb.TransactionFilter
-	88,  // 20: pb.GetDoubleSpendProofRequest.outpoint:type_name -> pb.Transaction.Input.Outpoint
+	96,  // 20: pb.GetDoubleSpendProofRequest.outpoint:type_name -> pb.Transaction.Input.Outpoint
 	62,  // 21: pb.GetDoubleSpendProofResponse.proof:type_name -> pb.DoubleSpendProof
 	62,  // 22: pb.GetDoubleSpendProofsResponse.proofs:type_name -> pb.DoubleSpendProof
 	77,  // 23: pb.GetSlpTokenMetadataResponse.token_metadata:type_name -> pb.SlpTokenMetadata
@@ -7831,8 +8419,8 @@ var file_bchrpc_proto_depIdxs = []int32{
 	74,  // 28: pb.GetSlpParsedScriptResponse.v1_send:type_name -> pb.SlpV1SendMetadata
 	75,  // 29: pb.GetSlpParsedScriptResponse.v1_nft1_child_genesis:type_name -> pb.SlpV1Nft1ChildGenesisMetadata
 	76,  // 30: pb.GetSlpParsedScriptResponse.v1_nft1_child_send:type_name -> pb.SlpV1Nft1ChildSendMetadata
-	82,  // 31: pb.GetSlpTrustedValidationRequest.queries:type_name -> pb.GetSlpTrustedValidationRequest.Query
-	83,  // 32: pb.GetSlpTrustedValidationResponse.results:type_name -> pb.GetSlpTrustedValidationResponse.ValidityResult
+	90,  // 31: pb.GetSlpTrustedValidationRequest.queries:type_name -> pb.GetSlpTrustedValidationRequest.Query
+	91,  // 32: pb.GetSlpTrustedValidationResponse.results:type_name -> pb.GetSlpTrustedValidationResponse.ValidityResult
 	3,   // 33: pb.BlockNotification.type:type_name -> pb.BlockNotification.Type
 	63,  // 34: pb.BlockNotification.block_info:type_name -> pb.BlockInfo
 	64,  // 35: pb.BlockNotification.marshaled_block:type_name -> pb.Block
@@ -7840,19 +8428,19 @@ var file_bchrpc_proto_depIdxs = []int32{
 	65,  // 37: pb.TransactionNotification.confirmed_transaction:type_name -> pb.Transaction
 	66,  // 38: pb.TransactionNotification.unconfirmed_transaction:type_name -> pb.MempoolTransaction
 	62,  // 39: pb.DoubleSpendProofNotification.proof:type_name -> pb.DoubleSpendProof
-	88,  // 40: pb.DoubleSpendProof.outpoint:type_name -> pb.Transaction.Input.Outpoint
-	84,  // 41: pb.DoubleSpendProof.first_spender:type_name -> pb.DoubleSpendProof.Spender
-	84,  // 42: pb.DoubleSpendProof.double_spender:type_name -> pb.DoubleSpendProof.Spender
+	96,  // 40: pb.DoubleSpendProof.outpoint:type_name -> pb.Transaction.Input.Outpoint
+	92,  // 41: pb.DoubleSpendProof.first_spender:type_name -> pb.DoubleSpendProof.Spender
+	92,  // 42: pb.DoubleSpendProof.double_spender:type_name -> pb.DoubleSpendProof.Spender
 	63,  // 43: pb.Block.info:type_name -> pb.BlockInfo
-	85,  // 44: pb.Block.transaction_data:type_name -> pb.Block.TransactionData
-	86,  // 45: pb.Transaction.inputs:type_name -> pb.Transaction.Input
-	87,  // 46: pb.Transaction.outputs:type_name -> pb.Transaction.Output
+	93,  // 44: pb.Block.transaction_data:type_name -> pb.Block.TransactionData
+	94,  // 45: pb.Transaction.inputs:type_name -> pb.Transaction.Input
+	95,  // 46: pb.Transaction.outputs:type_name -> pb.Transaction.Output
 	71,  // 47: pb.Transaction.slp_transaction_info:type_name -> pb.SlpTransactionInfo
 	65,  // 48: pb.MempoolTransaction.transaction:type_name -> pb.Transaction
-	88,  // 49: pb.UnspentOutput.outpoint:type_name -> pb.Transaction.Input.Outpoint
+	96,  // 49: pb.UnspentOutput.outpoint:type_name -> pb.Transaction.Input.Outpoint
 	70,  // 50: pb.UnspentOutput.slp_token:type_name -> pb.SlpToken
 	69,  // 51: pb.UnspentOutput.cash_token:type_name -> pb.CashToken
-	88,  // 52: pb.TransactionFilter.outpoints:type_name -> pb.Transaction.Input.Outpoint
+	96,  // 52: pb.TransactionFilter.outpoints:type_name -> pb.Transaction.Input.Outpoint
 	1,   // 53: pb.SlpToken.slp_action:type_name -> pb.SlpAction
 	0,   // 54: pb.SlpToken.token_type:type_name -> pb.SlpTokenType
 	1,   // 55: pb.SlpTransactionInfo.slp_action:type_name -> pb.SlpAction
@@ -7864,91 +8452,100 @@ var file_bchrpc_proto_depIdxs = []int32{
 	75,  // 61: pb.SlpTransactionInfo.v1_nft1_child_genesis:type_name -> pb.SlpV1Nft1ChildGenesisMetadata
 	76,  // 62: pb.SlpTransactionInfo.v1_nft1_child_send:type_name -> pb.SlpV1Nft1ChildSendMetadata
 	0,   // 63: pb.SlpTokenMetadata.token_type:type_name -> pb.SlpTokenType
-	89,  // 64: pb.SlpTokenMetadata.v1_fungible:type_name -> pb.SlpTokenMetadata.V1Fungible
-	90,  // 65: pb.SlpTokenMetadata.v1_nft1_group:type_name -> pb.SlpTokenMetadata.V1NFT1Group
-	91,  // 66: pb.SlpTokenMetadata.v1_nft1_child:type_name -> pb.SlpTokenMetadata.V1NFT1Child
-	88,  // 67: pb.SlpRequiredBurn.outpoint:type_name -> pb.Transaction.Input.Outpoint
+	97,  // 64: pb.SlpTokenMetadata.v1_fungible:type_name -> pb.SlpTokenMetadata.V1Fungible
+	98,  // 65: pb.SlpTokenMetadata.v1_nft1_group:type_name -> pb.SlpTokenMetadata.V1NFT1Group
+	99,  // 66: pb.SlpTokenMetadata.v1_nft1_child:type_name -> pb.SlpTokenMetadata.V1NFT1Child
+	96,  // 67: pb.SlpRequiredBurn.outpoint:type_name -> pb.Transaction.Input.Outpoint
 	0,   // 68: pb.SlpRequiredBurn.token_type:type_name -> pb.SlpTokenType
 	7,   // 69: pb.GetBcmrIdentityResponse.status:type_name -> pb.GetBcmrIdentityResponse.Status
-	93,  // 70: pb.GetBcmrIdentityResponse.head:type_name -> pb.GetBcmrIdentityResponse.Link
-	93,  // 71: pb.GetBcmrIdentityResponse.publication:type_name -> pb.GetBcmrIdentityResponse.Link
+	101, // 70: pb.GetBcmrIdentityResponse.head:type_name -> pb.GetBcmrIdentityResponse.Link
+	101, // 71: pb.GetBcmrIdentityResponse.publication:type_name -> pb.GetBcmrIdentityResponse.Link
 	69,  // 72: pb.GetBcmrIdentityResponse.identity_output:type_name -> pb.CashToken
-	93,  // 73: pb.GetBcmrIdentityResponse.authchain:type_name -> pb.GetBcmrIdentityResponse.Link
-	94,  // 74: pb.GetBcmrIdentityResponse.proof:type_name -> pb.GetBcmrIdentityResponse.Proof
-	65,  // 75: pb.GetMempoolResponse.TransactionData.transaction:type_name -> pb.Transaction
-	1,   // 76: pb.GetSlpTrustedValidationResponse.ValidityResult.slp_action:type_name -> pb.SlpAction
-	0,   // 77: pb.GetSlpTrustedValidationResponse.ValidityResult.token_type:type_name -> pb.SlpTokenType
-	65,  // 78: pb.Block.TransactionData.transaction:type_name -> pb.Transaction
-	88,  // 79: pb.Transaction.Input.outpoint:type_name -> pb.Transaction.Input.Outpoint
-	70,  // 80: pb.Transaction.Input.slp_token:type_name -> pb.SlpToken
-	69,  // 81: pb.Transaction.Input.cash_token:type_name -> pb.CashToken
-	70,  // 82: pb.Transaction.Output.slp_token:type_name -> pb.SlpToken
-	69,  // 83: pb.Transaction.Output.cash_token:type_name -> pb.CashToken
-	92,  // 84: pb.GetBcmrIdentityResponse.Link.publication:type_name -> pb.GetBcmrIdentityResponse.Publication
-	63,  // 85: pb.GetBcmrIdentityResponse.Proof.block:type_name -> pb.BlockInfo
-	8,   // 86: pb.bchrpc.GetMempoolInfo:input_type -> pb.GetMempoolInfoRequest
-	10,  // 87: pb.bchrpc.GetMempool:input_type -> pb.GetMempoolRequest
-	12,  // 88: pb.bchrpc.GetBlockchainInfo:input_type -> pb.GetBlockchainInfoRequest
-	14,  // 89: pb.bchrpc.GetBlockInfo:input_type -> pb.GetBlockInfoRequest
-	16,  // 90: pb.bchrpc.GetBlock:input_type -> pb.GetBlockRequest
-	18,  // 91: pb.bchrpc.GetRawBlock:input_type -> pb.GetRawBlockRequest
-	20,  // 92: pb.bchrpc.GetBlockFilter:input_type -> pb.GetBlockFilterRequest
-	22,  // 93: pb.bchrpc.GetHeaders:input_type -> pb.GetHeadersRequest
-	24,  // 94: pb.bchrpc.GetTransaction:input_type -> pb.GetTransactionRequest
-	26,  // 95: pb.bchrpc.GetRawTransaction:input_type -> pb.GetRawTransactionRequest
-	28,  // 96: pb.bchrpc.GetAddressTransactions:input_type -> pb.GetAddressTransactionsRequest
-	30,  // 97: pb.bchrpc.GetRawAddressTransactions:input_type -> pb.GetRawAddressTransactionsRequest
-	32,  // 98: pb.bchrpc.GetAddressUnspentOutputs:input_type -> pb.GetAddressUnspentOutputsRequest
-	34,  // 99: pb.bchrpc.GetUnspentOutput:input_type -> pb.GetUnspentOutputRequest
-	36,  // 100: pb.bchrpc.GetMerkleProof:input_type -> pb.GetMerkleProofRequest
-	79,  // 101: pb.bchrpc.GetBcmrIdentity:input_type -> pb.GetBcmrIdentityRequest
-	51,  // 102: pb.bchrpc.GetSlpTokenMetadata:input_type -> pb.GetSlpTokenMetadataRequest
-	53,  // 103: pb.bchrpc.GetSlpParsedScript:input_type -> pb.GetSlpParsedScriptRequest
-	55,  // 104: pb.bchrpc.GetSlpTrustedValidation:input_type -> pb.GetSlpTrustedValidationRequest
-	57,  // 105: pb.bchrpc.GetSlpGraphSearch:input_type -> pb.GetSlpGraphSearchRequest
-	40,  // 106: pb.bchrpc.CheckSlpTransaction:input_type -> pb.CheckSlpTransactionRequest
-	38,  // 107: pb.bchrpc.SubmitTransaction:input_type -> pb.SubmitTransactionRequest
-	42,  // 108: pb.bchrpc.SubscribeTransactions:input_type -> pb.SubscribeTransactionsRequest
-	42,  // 109: pb.bchrpc.SubscribeTransactionStream:input_type -> pb.SubscribeTransactionsRequest
-	43,  // 110: pb.bchrpc.SubscribeBlocks:input_type -> pb.SubscribeBlocksRequest
-	44,  // 111: pb.bchrpc.GetDoubleSpendProof:input_type -> pb.GetDoubleSpendProofRequest
-	46,  // 112: pb.bchrpc.GetDoubleSpendProofs:input_type -> pb.GetDoubleSpendProofsRequest
-	48,  // 113: pb.bchrpc.GetDoubleSpendProofScore:input_type -> pb.GetDoubleSpendProofScoreRequest
-	50,  // 114: pb.bchrpc.SubscribeDoubleSpendProofs:input_type -> pb.SubscribeDoubleSpendProofsRequest
-	9,   // 115: pb.bchrpc.GetMempoolInfo:output_type -> pb.GetMempoolInfoResponse
-	11,  // 116: pb.bchrpc.GetMempool:output_type -> pb.GetMempoolResponse
-	13,  // 117: pb.bchrpc.GetBlockchainInfo:output_type -> pb.GetBlockchainInfoResponse
-	15,  // 118: pb.bchrpc.GetBlockInfo:output_type -> pb.GetBlockInfoResponse
-	17,  // 119: pb.bchrpc.GetBlock:output_type -> pb.GetBlockResponse
-	19,  // 120: pb.bchrpc.GetRawBlock:output_type -> pb.GetRawBlockResponse
-	21,  // 121: pb.bchrpc.GetBlockFilter:output_type -> pb.GetBlockFilterResponse
-	23,  // 122: pb.bchrpc.GetHeaders:output_type -> pb.GetHeadersResponse
-	25,  // 123: pb.bchrpc.GetTransaction:output_type -> pb.GetTransactionResponse
-	27,  // 124: pb.bchrpc.GetRawTransaction:output_type -> pb.GetRawTransactionResponse
-	29,  // 125: pb.bchrpc.GetAddressTransactions:output_type -> pb.GetAddressTransactionsResponse
-	31,  // 126: pb.bchrpc.GetRawAddressTransactions:output_type -> pb.GetRawAddressTransactionsResponse
-	33,  // 127: pb.bchrpc.GetAddressUnspentOutputs:output_type -> pb.GetAddressUnspentOutputsResponse
-	35,  // 128: pb.bchrpc.GetUnspentOutput:output_type -> pb.GetUnspentOutputResponse
-	37,  // 129: pb.bchrpc.GetMerkleProof:output_type -> pb.GetMerkleProofResponse
-	80,  // 130: pb.bchrpc.GetBcmrIdentity:output_type -> pb.GetBcmrIdentityResponse
-	52,  // 131: pb.bchrpc.GetSlpTokenMetadata:output_type -> pb.GetSlpTokenMetadataResponse
-	54,  // 132: pb.bchrpc.GetSlpParsedScript:output_type -> pb.GetSlpParsedScriptResponse
-	56,  // 133: pb.bchrpc.GetSlpTrustedValidation:output_type -> pb.GetSlpTrustedValidationResponse
-	58,  // 134: pb.bchrpc.GetSlpGraphSearch:output_type -> pb.GetSlpGraphSearchResponse
-	41,  // 135: pb.bchrpc.CheckSlpTransaction:output_type -> pb.CheckSlpTransactionResponse
-	39,  // 136: pb.bchrpc.SubmitTransaction:output_type -> pb.SubmitTransactionResponse
-	60,  // 137: pb.bchrpc.SubscribeTransactions:output_type -> pb.TransactionNotification
-	60,  // 138: pb.bchrpc.SubscribeTransactionStream:output_type -> pb.TransactionNotification
-	59,  // 139: pb.bchrpc.SubscribeBlocks:output_type -> pb.BlockNotification
-	45,  // 140: pb.bchrpc.GetDoubleSpendProof:output_type -> pb.GetDoubleSpendProofResponse
-	47,  // 141: pb.bchrpc.GetDoubleSpendProofs:output_type -> pb.GetDoubleSpendProofsResponse
-	49,  // 142: pb.bchrpc.GetDoubleSpendProofScore:output_type -> pb.GetDoubleSpendProofScoreResponse
-	61,  // 143: pb.bchrpc.SubscribeDoubleSpendProofs:output_type -> pb.DoubleSpendProofNotification
-	115, // [115:144] is the sub-list for method output_type
-	86,  // [86:115] is the sub-list for method input_type
-	86,  // [86:86] is the sub-list for extension type_name
-	86,  // [86:86] is the sub-list for extension extendee
-	0,   // [0:86] is the sub-list for field type_name
+	101, // 73: pb.GetBcmrIdentityResponse.authchain:type_name -> pb.GetBcmrIdentityResponse.Link
+	102, // 74: pb.GetBcmrIdentityResponse.proof:type_name -> pb.GetBcmrIdentityResponse.Proof
+	82,  // 75: pb.ScanTxOutSetRequest.scan_objects:type_name -> pb.ScanTxOutSetScanObject
+	84,  // 76: pb.ScanTxOutSetResponse.start:type_name -> pb.ScanTxOutSetResult
+	87,  // 77: pb.ScanTxOutSetResponse.status:type_name -> pb.ScanTxOutSetStatus
+	88,  // 78: pb.ScanTxOutSetResponse.aborted:type_name -> pb.ScanTxOutSetAbort
+	85,  // 79: pb.ScanTxOutSetResult.unspents:type_name -> pb.ScanTxOutSetUnspent
+	86,  // 80: pb.ScanTxOutSetResult.token_total_amounts:type_name -> pb.ScanTxOutSetTokenTotal
+	69,  // 81: pb.ScanTxOutSetUnspent.cash_token:type_name -> pb.CashToken
+	65,  // 82: pb.GetMempoolResponse.TransactionData.transaction:type_name -> pb.Transaction
+	1,   // 83: pb.GetSlpTrustedValidationResponse.ValidityResult.slp_action:type_name -> pb.SlpAction
+	0,   // 84: pb.GetSlpTrustedValidationResponse.ValidityResult.token_type:type_name -> pb.SlpTokenType
+	65,  // 85: pb.Block.TransactionData.transaction:type_name -> pb.Transaction
+	96,  // 86: pb.Transaction.Input.outpoint:type_name -> pb.Transaction.Input.Outpoint
+	70,  // 87: pb.Transaction.Input.slp_token:type_name -> pb.SlpToken
+	69,  // 88: pb.Transaction.Input.cash_token:type_name -> pb.CashToken
+	70,  // 89: pb.Transaction.Output.slp_token:type_name -> pb.SlpToken
+	69,  // 90: pb.Transaction.Output.cash_token:type_name -> pb.CashToken
+	100, // 91: pb.GetBcmrIdentityResponse.Link.publication:type_name -> pb.GetBcmrIdentityResponse.Publication
+	63,  // 92: pb.GetBcmrIdentityResponse.Proof.block:type_name -> pb.BlockInfo
+	8,   // 93: pb.bchrpc.GetMempoolInfo:input_type -> pb.GetMempoolInfoRequest
+	10,  // 94: pb.bchrpc.GetMempool:input_type -> pb.GetMempoolRequest
+	12,  // 95: pb.bchrpc.GetBlockchainInfo:input_type -> pb.GetBlockchainInfoRequest
+	14,  // 96: pb.bchrpc.GetBlockInfo:input_type -> pb.GetBlockInfoRequest
+	16,  // 97: pb.bchrpc.GetBlock:input_type -> pb.GetBlockRequest
+	18,  // 98: pb.bchrpc.GetRawBlock:input_type -> pb.GetRawBlockRequest
+	20,  // 99: pb.bchrpc.GetBlockFilter:input_type -> pb.GetBlockFilterRequest
+	22,  // 100: pb.bchrpc.GetHeaders:input_type -> pb.GetHeadersRequest
+	24,  // 101: pb.bchrpc.GetTransaction:input_type -> pb.GetTransactionRequest
+	26,  // 102: pb.bchrpc.GetRawTransaction:input_type -> pb.GetRawTransactionRequest
+	28,  // 103: pb.bchrpc.GetAddressTransactions:input_type -> pb.GetAddressTransactionsRequest
+	30,  // 104: pb.bchrpc.GetRawAddressTransactions:input_type -> pb.GetRawAddressTransactionsRequest
+	32,  // 105: pb.bchrpc.GetAddressUnspentOutputs:input_type -> pb.GetAddressUnspentOutputsRequest
+	34,  // 106: pb.bchrpc.GetUnspentOutput:input_type -> pb.GetUnspentOutputRequest
+	81,  // 107: pb.bchrpc.ScanTxOutSet:input_type -> pb.ScanTxOutSetRequest
+	36,  // 108: pb.bchrpc.GetMerkleProof:input_type -> pb.GetMerkleProofRequest
+	79,  // 109: pb.bchrpc.GetBcmrIdentity:input_type -> pb.GetBcmrIdentityRequest
+	51,  // 110: pb.bchrpc.GetSlpTokenMetadata:input_type -> pb.GetSlpTokenMetadataRequest
+	53,  // 111: pb.bchrpc.GetSlpParsedScript:input_type -> pb.GetSlpParsedScriptRequest
+	55,  // 112: pb.bchrpc.GetSlpTrustedValidation:input_type -> pb.GetSlpTrustedValidationRequest
+	57,  // 113: pb.bchrpc.GetSlpGraphSearch:input_type -> pb.GetSlpGraphSearchRequest
+	40,  // 114: pb.bchrpc.CheckSlpTransaction:input_type -> pb.CheckSlpTransactionRequest
+	38,  // 115: pb.bchrpc.SubmitTransaction:input_type -> pb.SubmitTransactionRequest
+	42,  // 116: pb.bchrpc.SubscribeTransactions:input_type -> pb.SubscribeTransactionsRequest
+	42,  // 117: pb.bchrpc.SubscribeTransactionStream:input_type -> pb.SubscribeTransactionsRequest
+	43,  // 118: pb.bchrpc.SubscribeBlocks:input_type -> pb.SubscribeBlocksRequest
+	44,  // 119: pb.bchrpc.GetDoubleSpendProof:input_type -> pb.GetDoubleSpendProofRequest
+	46,  // 120: pb.bchrpc.GetDoubleSpendProofs:input_type -> pb.GetDoubleSpendProofsRequest
+	48,  // 121: pb.bchrpc.GetDoubleSpendProofScore:input_type -> pb.GetDoubleSpendProofScoreRequest
+	50,  // 122: pb.bchrpc.SubscribeDoubleSpendProofs:input_type -> pb.SubscribeDoubleSpendProofsRequest
+	9,   // 123: pb.bchrpc.GetMempoolInfo:output_type -> pb.GetMempoolInfoResponse
+	11,  // 124: pb.bchrpc.GetMempool:output_type -> pb.GetMempoolResponse
+	13,  // 125: pb.bchrpc.GetBlockchainInfo:output_type -> pb.GetBlockchainInfoResponse
+	15,  // 126: pb.bchrpc.GetBlockInfo:output_type -> pb.GetBlockInfoResponse
+	17,  // 127: pb.bchrpc.GetBlock:output_type -> pb.GetBlockResponse
+	19,  // 128: pb.bchrpc.GetRawBlock:output_type -> pb.GetRawBlockResponse
+	21,  // 129: pb.bchrpc.GetBlockFilter:output_type -> pb.GetBlockFilterResponse
+	23,  // 130: pb.bchrpc.GetHeaders:output_type -> pb.GetHeadersResponse
+	25,  // 131: pb.bchrpc.GetTransaction:output_type -> pb.GetTransactionResponse
+	27,  // 132: pb.bchrpc.GetRawTransaction:output_type -> pb.GetRawTransactionResponse
+	29,  // 133: pb.bchrpc.GetAddressTransactions:output_type -> pb.GetAddressTransactionsResponse
+	31,  // 134: pb.bchrpc.GetRawAddressTransactions:output_type -> pb.GetRawAddressTransactionsResponse
+	33,  // 135: pb.bchrpc.GetAddressUnspentOutputs:output_type -> pb.GetAddressUnspentOutputsResponse
+	35,  // 136: pb.bchrpc.GetUnspentOutput:output_type -> pb.GetUnspentOutputResponse
+	83,  // 137: pb.bchrpc.ScanTxOutSet:output_type -> pb.ScanTxOutSetResponse
+	37,  // 138: pb.bchrpc.GetMerkleProof:output_type -> pb.GetMerkleProofResponse
+	80,  // 139: pb.bchrpc.GetBcmrIdentity:output_type -> pb.GetBcmrIdentityResponse
+	52,  // 140: pb.bchrpc.GetSlpTokenMetadata:output_type -> pb.GetSlpTokenMetadataResponse
+	54,  // 141: pb.bchrpc.GetSlpParsedScript:output_type -> pb.GetSlpParsedScriptResponse
+	56,  // 142: pb.bchrpc.GetSlpTrustedValidation:output_type -> pb.GetSlpTrustedValidationResponse
+	58,  // 143: pb.bchrpc.GetSlpGraphSearch:output_type -> pb.GetSlpGraphSearchResponse
+	41,  // 144: pb.bchrpc.CheckSlpTransaction:output_type -> pb.CheckSlpTransactionResponse
+	39,  // 145: pb.bchrpc.SubmitTransaction:output_type -> pb.SubmitTransactionResponse
+	60,  // 146: pb.bchrpc.SubscribeTransactions:output_type -> pb.TransactionNotification
+	60,  // 147: pb.bchrpc.SubscribeTransactionStream:output_type -> pb.TransactionNotification
+	59,  // 148: pb.bchrpc.SubscribeBlocks:output_type -> pb.BlockNotification
+	45,  // 149: pb.bchrpc.GetDoubleSpendProof:output_type -> pb.GetDoubleSpendProofResponse
+	47,  // 150: pb.bchrpc.GetDoubleSpendProofs:output_type -> pb.GetDoubleSpendProofsResponse
+	49,  // 151: pb.bchrpc.GetDoubleSpendProofScore:output_type -> pb.GetDoubleSpendProofScoreResponse
+	61,  // 152: pb.bchrpc.SubscribeDoubleSpendProofs:output_type -> pb.DoubleSpendProofNotification
+	123, // [123:153] is the sub-list for method output_type
+	93,  // [93:123] is the sub-list for method input_type
+	93,  // [93:93] is the sub-list for extension type_name
+	93,  // [93:93] is the sub-list for extension extendee
+	0,   // [0:93] is the sub-list for field type_name
 }
 
 func init() { file_bchrpc_proto_init() }
@@ -8018,15 +8615,21 @@ func file_bchrpc_proto_init() {
 		(*SlpRequiredBurn_Amount)(nil),
 		(*SlpRequiredBurn_MintBatonVout)(nil),
 	}
-	file_bchrpc_proto_msgTypes[73].OneofWrappers = []any{
+	file_bchrpc_proto_msgTypes[74].OneofWrappers = []any{}
+	file_bchrpc_proto_msgTypes[75].OneofWrappers = []any{
+		(*ScanTxOutSetResponse_Start)(nil),
+		(*ScanTxOutSetResponse_Status)(nil),
+		(*ScanTxOutSetResponse_Aborted)(nil),
+	}
+	file_bchrpc_proto_msgTypes[81].OneofWrappers = []any{
 		(*GetMempoolResponse_TransactionData_TransactionHash)(nil),
 		(*GetMempoolResponse_TransactionData_Transaction)(nil),
 	}
-	file_bchrpc_proto_msgTypes[75].OneofWrappers = []any{
+	file_bchrpc_proto_msgTypes[83].OneofWrappers = []any{
 		(*GetSlpTrustedValidationResponse_ValidityResult_V1TokenAmount)(nil),
 		(*GetSlpTrustedValidationResponse_ValidityResult_V1MintBaton)(nil),
 	}
-	file_bchrpc_proto_msgTypes[77].OneofWrappers = []any{
+	file_bchrpc_proto_msgTypes[85].OneofWrappers = []any{
 		(*Block_TransactionData_TransactionHash)(nil),
 		(*Block_TransactionData_Transaction)(nil),
 	}
@@ -8036,7 +8639,7 @@ func file_bchrpc_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_bchrpc_proto_rawDesc), len(file_bchrpc_proto_rawDesc)),
 			NumEnums:      8,
-			NumMessages:   87,
+			NumMessages:   95,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

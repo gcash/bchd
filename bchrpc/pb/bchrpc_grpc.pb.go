@@ -33,6 +33,7 @@ const (
 	Bchrpc_GetRawAddressTransactions_FullMethodName  = "/pb.bchrpc/GetRawAddressTransactions"
 	Bchrpc_GetAddressUnspentOutputs_FullMethodName   = "/pb.bchrpc/GetAddressUnspentOutputs"
 	Bchrpc_GetUnspentOutput_FullMethodName           = "/pb.bchrpc/GetUnspentOutput"
+	Bchrpc_ScanTxOutSet_FullMethodName               = "/pb.bchrpc/ScanTxOutSet"
 	Bchrpc_GetMerkleProof_FullMethodName             = "/pb.bchrpc/GetMerkleProof"
 	Bchrpc_GetBcmrIdentity_FullMethodName            = "/pb.bchrpc/GetBcmrIdentity"
 	Bchrpc_GetSlpTokenMetadata_FullMethodName        = "/pb.bchrpc/GetSlpTokenMetadata"
@@ -114,6 +115,14 @@ type BchrpcClient interface {
 	//
 	// **Requires SlpIndex for slp related information **
 	GetUnspentOutput(ctx context.Context, in *GetUnspentOutputRequest, opts ...grpc.CallOption) (*GetUnspentOutputResponse, error)
+	// ScanTxOutSet scans the unspent transaction output set for entries that
+	// match the given output descriptors, walking it under one cursor with no
+	// index, as Bitcoin Cash Node's scantxoutset does.
+	//
+	// **Requires --scantxoutset**; disabled by default, and answered only to
+	// callers allowed by --scantxoutsetallowip (loopback by default).
+	// The REST gateway does not offer it.
+	ScanTxOutSet(ctx context.Context, in *ScanTxOutSetRequest, opts ...grpc.CallOption) (*ScanTxOutSetResponse, error)
 	// GetMerkleProof returns a Merkle (SPV) proof for a specific transaction
 	// in the provided block.
 	//
@@ -334,6 +343,16 @@ func (c *bchrpcClient) GetUnspentOutput(ctx context.Context, in *GetUnspentOutpu
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(GetUnspentOutputResponse)
 	err := c.cc.Invoke(ctx, Bchrpc_GetUnspentOutput_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *bchrpcClient) ScanTxOutSet(ctx context.Context, in *ScanTxOutSetRequest, opts ...grpc.CallOption) (*ScanTxOutSetResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ScanTxOutSetResponse)
+	err := c.cc.Invoke(ctx, Bchrpc_ScanTxOutSet_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -584,6 +603,14 @@ type BchrpcServer interface {
 	//
 	// **Requires SlpIndex for slp related information **
 	GetUnspentOutput(context.Context, *GetUnspentOutputRequest) (*GetUnspentOutputResponse, error)
+	// ScanTxOutSet scans the unspent transaction output set for entries that
+	// match the given output descriptors, walking it under one cursor with no
+	// index, as Bitcoin Cash Node's scantxoutset does.
+	//
+	// **Requires --scantxoutset**; disabled by default, and answered only to
+	// callers allowed by --scantxoutsetallowip (loopback by default).
+	// The REST gateway does not offer it.
+	ScanTxOutSet(context.Context, *ScanTxOutSetRequest) (*ScanTxOutSetResponse, error)
 	// GetMerkleProof returns a Merkle (SPV) proof for a specific transaction
 	// in the provided block.
 	//
@@ -710,6 +737,9 @@ func (UnimplementedBchrpcServer) GetAddressUnspentOutputs(context.Context, *GetA
 }
 func (UnimplementedBchrpcServer) GetUnspentOutput(context.Context, *GetUnspentOutputRequest) (*GetUnspentOutputResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method GetUnspentOutput not implemented")
+}
+func (UnimplementedBchrpcServer) ScanTxOutSet(context.Context, *ScanTxOutSetRequest) (*ScanTxOutSetResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ScanTxOutSet not implemented")
 }
 func (UnimplementedBchrpcServer) GetMerkleProof(context.Context, *GetMerkleProofRequest) (*GetMerkleProofResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method GetMerkleProof not implemented")
@@ -1028,6 +1058,24 @@ func _Bchrpc_GetUnspentOutput_Handler(srv interface{}, ctx context.Context, dec 
 	return interceptor(ctx, in, info, handler)
 }
 
+func _Bchrpc_ScanTxOutSet_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ScanTxOutSetRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(BchrpcServer).ScanTxOutSet(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: Bchrpc_ScanTxOutSet_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(BchrpcServer).ScanTxOutSet(ctx, req.(*ScanTxOutSetRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _Bchrpc_GetMerkleProof_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(GetMerkleProofRequest)
 	if err := dec(in); err != nil {
@@ -1328,6 +1376,10 @@ var Bchrpc_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "GetUnspentOutput",
 			Handler:    _Bchrpc_GetUnspentOutput_Handler,
+		},
+		{
+			MethodName: "ScanTxOutSet",
+			Handler:    _Bchrpc_ScanTxOutSet_Handler,
 		},
 		{
 			MethodName: "GetMerkleProof",

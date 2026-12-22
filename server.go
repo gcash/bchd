@@ -37,6 +37,7 @@ import (
 	"github.com/gcash/bchd/chaincfg/chainhash"
 	"github.com/gcash/bchd/connmgr"
 	"github.com/gcash/bchd/database"
+	"github.com/gcash/bchd/internal/utxoscan"
 	"github.com/gcash/bchd/mempool"
 	"github.com/gcash/bchd/mining"
 	"github.com/gcash/bchd/mining/cpuminer"
@@ -5052,6 +5053,9 @@ func newServer(listenAddrs, agentBlacklist, agentWhitelist []string, db database
 			return nil, errors.New("RPCS: No valid listen address")
 		}
 
+		// One UTXO scan state is shared by JSON-RPC and bchrpc.
+		scanTxOutSetMgr := &utxoscan.Manager{}
+
 		s.rpcServer, err = newRPCServer(&rpcserverConfig{
 			Listeners:      rpcListeners,
 			StartupTime:    s.startupTime,
@@ -5075,6 +5079,10 @@ func newServer(listenAddrs, agentBlacklist, agentWhitelist []string, db database
 			FeeEstimator:   s.feeEstimator,
 			Services:       s.services,
 			RPCAuthTimeout: cfg.RPCAuthTimeout,
+
+			ScanTxOutSet:          cfg.ScanTxOutSet,
+			ScanTxOutSetAllowNets: cfg.scanTxOutSetAllowNets,
+			ScanTxOutSetManager:   scanTxOutSetMgr,
 
 			ScriptFilterIndex: s.scriptFilterIndex,
 			RPAFilterIndex:    s.rpaFilterIndex,
@@ -5103,6 +5111,10 @@ func newServer(listenAddrs, agentBlacklist, agentWhitelist []string, db database
 			MaxSubscriptions: cfg.GrpcMaxSubscriptions,
 			AuthRequired:     cfg.GrpcAuthToken != "",
 			MaxFilterEntries: cfg.GrpcMaxFilterEntries,
+
+			ScanTxOutSet:          cfg.ScanTxOutSet,
+			ScanTxOutSetAllowNets: cfg.scanTxOutSetAllowNets,
+			ScanTxOutSetManager:   scanTxOutSetMgr,
 		}, &s)
 		if err != nil {
 			return nil, err
