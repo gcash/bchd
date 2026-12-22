@@ -154,7 +154,8 @@ the other chain, do one of the following:
 2. Restart the node. This clears the finalized block until the finalization
    delay has passed again, so the node can switch to the other chain if it
    has more work. To turn finalization off entirely, start it with
-   `--maxreorgticks=-1` (or `--maxreorgdepth=-1`).
+   `--maxreorgticks=-1` (or `--maxreorgdepth=-1`, if that is the one the
+   configuration file sets, as the two can't be combined).
 
 `finalizeblock` refuses a block that conflicts with the finalized block, so
 it can only be used to switch to the other chain once finalization has moved
@@ -204,10 +205,9 @@ noautomaticunparking=1
 ```
 
 Blocks parked before `noparkdeepreorg` was set stay parked until their chain
-has enough work. Unlike Bitcoin Cash Node, bchd does not choose its chain again
-when it starts, so a parked chain that already has enough work when the node
-starts with automatic unparking turned back on is connected when its next
-block arrives. The `unparkblock` RPC unparks a chain by hand, which is the only
+has enough work. As Bitcoin Cash Node does, bchd chooses its chain again when it
+starts, so a parked chain that already has enough work when the node starts with
+automatic unparking turned back on is connected at once. The `unparkblock` RPC unparks a chain by hand, which is the only
 way a chain is unparked with `noautomaticunparking`, and `parkblock` parks a
 block by hand. While unparking is automatic, a block parked by hand is
 connected again at once, since the main chain then has no work past the fork,

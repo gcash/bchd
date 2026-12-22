@@ -36,13 +36,21 @@ BCHN_BITCOIND=/path/to/bitcoind go test -tags interop -count=5 -run TestBCHNInte
 
 ## 3. Tempnet / chain replay (`-tags replay`)
 
-When validating a consensus upgrade against a captured chain dump (for example
-the `one-minute-blocks-tempnet` branch and its tempnet/chipnet chain data), run
-the replay test suite to verify every block across the activation seam:
+The replay test runs a dump of tempnet, the public test chain that forked off
+chipnet to run 1-minute blocks, through `ProcessBlock`. Run it when consensus
+code changed. It is only on the testing branch `one-minute-blocks-tempnet`, so
+put that branch's commits on top of the release's head first:
 
 ```sh
-go test -tags replay ./...
+BCHD_TEMPNET_DUMP=/path/to/bootstrap.dat go test -v -tags replay \
+    -run TestReplayTempnet -timeout 0 ./blockchain/
 ```
+
+The dump holds the blocks from genesis on, each as the network magic, its size
+and the block. The test's comment names the variables for files of expected
+hashes and ABLA states, which it checks too. Without `BCHD_TEMPNET_DUMP`, or on a
+branch without the test, nothing is replayed: check that the output has
+`--- PASS: TestReplayTempnet` and not `SKIP`.
 
 ## 4. Live network checks
 
