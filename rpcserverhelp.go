@@ -346,7 +346,7 @@ var helpDescsEnUS = map[string]string{
 	"txrawresult-fee":                 "The transaction fee in BCH (non-coinbase txns only, only when getblock verbosity>=2 or getrawtransaction verbosity=2)",
 	"txrawresult-blockhash":           "Hash of the block the transaction is part of",
 	"txrawresult-confirmations":       "Number of confirmations of the block, 0 for a block off the main chain",
-	"txrawresult-confirmations_ticks": "The confirmations in ticks (seconds): the sum of the target intervals of the block and of the blocks after it up to the tip, 0 for a block off the main chain (getrawtransaction only)",
+	"txrawresult-confirmations_ticks": "The confirmations in ticks (seconds): the sum of the target intervals of the block and of the blocks after it up to the tip, 0 for a block off the main chain",
 	"txrawresult-time":                "Transaction time in seconds since 1 Jan 1970 GMT",
 	"txrawresult-blocktime":           "Block time in seconds since the 1 Jan 1970 GMT",
 	"txrawresult-size":                "The size of the transaction in bytes",

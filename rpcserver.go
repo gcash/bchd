@@ -75,7 +75,12 @@ const (
 	// a new template is generated when the previous block hash has not
 	// changed and there have been changes to the available transactions
 	// in the memory pool.
-	gbtRegenerateSeconds = 60
+	gbtRegenerateSeconds = 5
+
+	// gbtLongPollSeconds is the number of seconds that must pass before long
+	// poll clients are notified of changes to the available transactions in
+	// the memory pool.
+	gbtLongPollSeconds = 60
 
 	// maxProtocolVersion is the max protocol version the server supports.
 	maxProtocolVersion = wire.ProtocolVersion
@@ -2455,8 +2460,8 @@ func handleGetBlockChainInfo(s *rpcServer, cmd interface{}, closeNotifier <-chan
 	}
 
 	// The headers and their ticks are counted to the best header, the
-	// tip's or that of a block whose header the chain keeps until the
-	// block arrives, as BCHN counts them.
+	// tip's, a parked chain's or that of a block whose header the chain
+	// keeps until the block arrives, as BCHN counts them.
 	bestHeader := chain.BestHeader()
 	headers := bestHeader.Height
 
@@ -2960,7 +2965,7 @@ func (state *gbtWorkState) NotifyMempoolTx(lastUpdated time.Time) {
 		}
 
 		if time.Now().After(state.lastGenerated.Add(time.Second *
-			gbtRegenerateSeconds)) {
+			gbtLongPollSeconds)) {
 
 			state.notifyLongPollers(state.prevHash, lastUpdated)
 		}
