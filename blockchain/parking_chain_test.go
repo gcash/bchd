@@ -549,6 +549,137 @@ func TestParkingInvalidBlock(t *testing.T) {
 	p.requireNoParkedMainChain()
 }
 
+// TestParkingInvalidBlockValidPart ensures the valid part of a parked chain
+// becomes the main chain when it has more work, once the block that gave the
+// chain enough work to be unparked shows a block of it to be invalid.
+func TestParkingInvalidBlockValidPart(t *testing.T) {
+	p := newParkingTest(t, upgrade2027Never, 10, nil)
+
+	// The main chain is 4 blocks past the fork, so 9 blocks are needed.
+	valid := p.mine(p.main[6], 5)
+	height := p.node(last(valid)).height
+	bad := procTestBlock(t, last(valid).MsgBlock(), height,
+		childSubsidy(p.chain, last(valid))+1, p.params.PowLimitBits, nil)
+	if _, _, err := p.chain.ProcessBlock(bad, BFNone); err != nil {
+		t.Fatal(err)
+	}
+	onBad := p.mine(bad, 2)
+	p.requireTip(p.main[10], "parked chain")
+
+	height = p.node(last(onBad)).height
+	enough := procTestBlock(t, last(onBad).MsgBlock(), height,
+		childSubsidy(p.chain, last(onBad)), p.params.PowLimitBits, nil)
+	_, _, err := p.chain.ProcessBlock(enough, BFNone)
+	var rerr RuleError
+	if !errors.As(err, &rerr) || rerr.ErrorCode != ErrBadCoinbaseValue {
+		t.Fatalf("got %v, want ErrBadCoinbaseValue", err)
+	}
+	p.requireTip(last(valid), "valid part of the chain")
+	p.requireNoParkedMainChain()
+}
+
+// TestInvalidateBlockInvalidChains ensures the search for the best chain passes
+// over two chains that are invalid with the same error for a valid one.
+func TestInvalidateBlockInvalidChains(t *testing.T) {
+	p := newParkingTest(t, upgrade2027Never, 10, nil)
+	valid := p.mine(p.main[6], 5)
+	for range 2 {
+		first := p.mine(p.main[6], 1)[0]
+		// Overpays by one satoshi whatever the salt of the branch.
+		bad := procTestBlock(t, first.MsgBlock(), p.node(first).height,
+			childSubsidy(p.chain, first)+1, p.params.PowLimitBits, nil)
+		if _, _, err := p.chain.ProcessBlock(bad, BFNone); err != nil {
+			t.Fatal(err)
+		}
+		p.mine(bad, 4)
+	}
+	p.requireTip(p.main[10], "parked chains")
+	if err := p.chain.InvalidateBlock(p.main[8].Hash()); err != nil {
+		t.Fatal(err)
+	}
+	p.requireTip(last(valid), "valid chain")
+}
+
+// TestReconsiderBelowParked ensures the best chain is found among the blocks
+// below a parked block, too, which can have more work than the main chain.
+func TestReconsiderBelowParked(t *testing.T) {
+	p := newParkingTest(t, upgrade2027Never, 10, func(c *Config) {
+		c.NoParkDeepReorg = true
+		c.NoAutomaticUnparking = true
+	})
+	branch := p.mine(p.main[8], 4)
+	p.requireTip(branch[3], "branch with more work")
+	if err := p.chain.ParkBlock(branch[3].Hash()); err != nil {
+		t.Fatal(err)
+	}
+	p.requireTip(branch[2], "branch with its last block parked")
+	if err := p.chain.InvalidateBlock(branch[0].Hash()); err != nil {
+		t.Fatal(err)
+	}
+	p.requireTip(p.main[10], "branch invalidated")
+	if err := p.chain.ReconsiderBlock(branch[0].Hash()); err != nil {
+		t.Fatal(err)
+	}
+	p.requireTip(branch[2], "branch reconsidered")
+	if !p.parked(branch[3]) {
+		t.Fatal("block no longer parked")
+	}
+}
+
+// TestBestHeaderParkedChain ensures the best header is that of a stored parked
+// chain with more work than the main chain, until the chain is invalid.
+func TestBestHeaderParkedChain(t *testing.T) {
+	p := newParkingTest(t, upgrade2027Never, 10, nil)
+	branch := p.mine(p.main[6], 5)
+	p.requireTip(p.main[10], "parked chain")
+	best := p.chain.BestHeader()
+	if best.Hash != *branch[4].Hash() || best.Height != 11 ||
+		best.Ticks != 11*600 || best.WorkCmp != 1 {
+
+		t.Fatalf("best header %+v, want the parked chain's", best)
+	}
+	if err := p.chain.InvalidateBlock(branch[0].Hash()); err != nil {
+		t.Fatal(err)
+	}
+	if best := p.chain.BestHeader(); best.Hash != *p.main[10].Hash() {
+		t.Fatalf("best header %+v, want the tip's", best)
+	}
+}
+
+// TestPreUpgradeDatabase ensures a database from a release without the upgrade
+// opens when its blocks passed the activation block, whether or not it has
+// blocks after it, and that the node can then follow the upgraded chain.
+func TestPreUpgradeDatabase(t *testing.T) {
+	for _, after := range []int{0, 1, 6} {
+		t.Run(fmt.Sprint(after, " blocks after"), func(t *testing.T) {
+			p := newParkingTest(t, upgrade2027Never, int32(14+after), nil)
+			err := p.db.Update(func(dbTx database.Tx) error {
+				return dbTx.Metadata().Delete(upgrade2027TimeKeyName)
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			p.params.Upgrade2027ActivationTime = uint64(p.node(p.main[14]).
+				CalcPastMedianTime().Unix())
+			p.reopen(nil)
+			p.requireTip(last(p.main), "reopened")
+
+			if after > 0 {
+				err := p.chain.InvalidateBlock(p.main[15].Hash())
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			p.requireTip(p.main[14], "activation block")
+			upgraded := p.mine(p.main[14], 3)
+			p.requireTip(last(upgraded), "upgraded chain")
+			if got := p.node(last(upgraded)).ticks; got != 14*600+3*60 {
+				t.Fatalf("tip has %d ticks", got)
+			}
+		})
+	}
+}
+
 // TestInvalidateBlockOtherChain ensures invalidating the tip connects the
 // chain with the most work the node has, unparking it when it has enough work
 // over the new tip, and passes over a chain that turns out invalid.

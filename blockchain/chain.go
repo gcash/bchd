@@ -223,6 +223,11 @@ type BlockChain struct {
 	// is checked when read.  It is protected by chainLock.
 	bestParked *blockNode
 
+	// chooseChainAgain is set when a block switched the main chain to a
+	// chain found invalid, so that the best chain is searched for again
+	// once the block is processed.  It is protected by processLock.
+	chooseChainAgain bool
+
 	// upgrade2027ActivationTime is the network's activation time of the
 	// 1-minute block upgrade, or its override.
 	upgrade2027ActivationTime uint64
@@ -1635,6 +1640,13 @@ func (b *BlockChain) connectBestChain(node *blockNode, block *bchutil.Block, fla
 	log.Infof("REORGANIZE: Block %v is causing a reorganize.", node.hash)
 	err := b.reorganizeChain(detachNodes, attachNodes)
 
+	// The valid part of the chain can have more work than the main chain
+	// when the chain was parked until now.
+	var ruleErr RuleError
+	if errors.As(err, &ruleErr) {
+		b.chooseChainAgain = true
+	}
+
 	// Either getReorganizeNodes or reorganizeChain could have made unsaved
 	// changes to the block index, so flush regardless of whether there was an
 	// error. The index would only be dirty if the block failed to connect, so
@@ -2325,6 +2337,7 @@ func (b *BlockChain) reconsiderBlock(hash *chainhash.Hash) error {
 //
 // This function MUST be called with processLock held.
 func (b *BlockChain) reorganizeToBestKnown() error {
+	var previousErr error
 	tips := b.index.tipsAbove(b.bestChain.Tip())
 	for len(tips) > 0 {
 		err := b.reorganizeToBest(tips)
@@ -2335,12 +2348,17 @@ func (b *BlockChain) reorganizeToBestKnown() error {
 		log.Infof("Not switching to a chain with an invalid block: %v",
 			err)
 
-		// The invalid block is marked, so its chain is left out now.
+		// The invalid block is marked, so its chain is left out now.  The
+		// tip of its chain can stay when the block is below a parked one,
+		// but then the next error is another.
 		previous := tips
 		tips = b.index.tipsAbove(b.bestChain.Tip())
-		if slices.Equal(tips, previous) {
+		if previousErr != nil && err.Error() == previousErr.Error() &&
+			slices.Equal(tips, previous) {
+
 			return err
 		}
+		previousErr = err
 	}
 	return nil
 }
@@ -2349,7 +2367,8 @@ func (b *BlockChain) reorganizeToBestKnown() error {
 // chain, if it has more work than the tip, its data, and no invalid ancestor.
 // At equal work the first one wins.  A candidate that forks the chain below
 // the finalized block, has a parked block it can't unpark, or lacks the data
-// of a block is passed over for the next one.
+// of a block is passed over for the next one, the part of its chain below that
+// block included.
 //
 // This function MUST be called with processLock held.
 func (b *BlockChain) reorganizeToBest(candidates []*blockNode) error {
@@ -2370,7 +2389,28 @@ func (b *BlockChain) reorganizeToBest(candidates []*blockNode) error {
 		return y.workSum.Cmp(x.workSum)
 	})
 
-	for _, n := range better {
+	// addBelow adds the parent of a block that keeps its chain off the main
+	// chain to the candidates, as the chain up to there can still be used.
+	addBelow := func(n *blockNode) {
+		p := n.parent
+		if p.workSum.Cmp(tip.workSum) <= 0 || slices.Contains(better, p) {
+			return
+		}
+		i := slices.IndexFunc(better, func(x *blockNode) bool {
+			c := x.workSum.Cmp(p.workSum)
+			return c < 0 || c == 0 && x.received > p.received
+		})
+		if i < 0 {
+			i = len(better)
+		}
+		better = slices.Insert(better, i, p)
+	}
+
+	// The parent has less work than its child, so it is always added after
+	// the candidate at hand.
+	for i := 0; i < len(better); i++ {
+		n := better[i]
+
 		// Such a chain can only come back once finalization moves
 		// back, and is not marked invalid, as it was valid when stored.
 		if b.forksBeforeFinalized(n) {
@@ -2380,10 +2420,16 @@ func (b *BlockChain) reorganizeToBest(candidates []*blockNode) error {
 		}
 		detachNodes, attachNodes := b.getReorganizeNodes(n)
 		if attachNodes.Len() == 0 {
+			// The blocks above the invalid one are marked now.
+			for b.index.NodeStatus(n.parent).KnownInvalid() {
+				n = n.parent
+			}
+			addBelow(n)
 			continue
 		}
 		fork := attachNodes.Front().Value.(*blockNode).parent
 		if !b.parkedChainUsable(n, fork, attachNodes) {
+			addBelow(b.firstParked(attachNodes))
 			continue
 		}
 		pruned, err := b.prunedNode(attachNodes)
@@ -2391,6 +2437,7 @@ func (b *BlockChain) reorganizeToBest(candidates []*blockNode) error {
 			return err
 		}
 		if pruned != nil {
+			addBelow(pruned)
 			continue
 		}
 		return b.reorganizeChain(detachNodes, attachNodes)
@@ -3258,6 +3305,7 @@ func New(config *Config) (*BlockChain, error) {
 		log.Info("Block parking and automatic unparking are disabled")
 	}
 
+	bestNode = b.bestChain.Tip()
 	log.Infof("Chain state (height %d, hash %v, totaltx %d, work %v)",
 		bestNode.height, bestNode.hash, b.stateSnapshot.TotalTxns,
 		bestNode.workSum)

@@ -242,14 +242,32 @@ func (b *BlockChain) ProcessBlock(block *bchutil.Block, flags BehaviorFlags) (bo
 
 // lockAndProcessBlock takes the chain lock and processes the block as
 // described for ProcessBlock, asking the node to shut down on a database
-// error.
+// error.  When a chain the block switched to is found invalid, the best chain
+// is then searched for again, as in Bitcoin Cash Node.
 //
 // This function MUST be called with processLock held.
 func (b *BlockChain) lockAndProcessBlock(block *bchutil.Block, flags BehaviorFlags) (bool, bool, error) {
-	b.chainLock.Lock()
-	defer b.chainLock.Unlock()
+	b.chooseChainAgain = false
+	isMainChain, isOrphan, err := func() (bool, bool, error) {
+		b.chainLock.Lock()
+		defer b.chainLock.Unlock()
+		return b.processBlock(block, flags)
+	}()
 
-	isMainChain, isOrphan, err := b.processBlock(block, flags)
+	if b.chooseChainAgain && !isDbErr(err) {
+		chooseErr := b.reorganizeToBestKnown()
+		if writeErr := b.index.flushToDB(); writeErr != nil {
+			log.Warnf("Error flushing block index changes to disk: %v",
+				writeErr)
+		}
+		if chooseErr != nil {
+			log.Errorf("Failed to switch to the best chain: %v",
+				chooseErr)
+		}
+		if isDbErr(chooseErr) {
+			err = chooseErr
+		}
+	}
 	if isDbErr(err) {
 		b.requestDatabaseErrorShutdown(err)
 	}

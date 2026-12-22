@@ -82,11 +82,7 @@ func parkedChainHasEnoughWorkToUnpark(tip, fork, candidate *blockNode) bool {
 //
 // This function MUST be called with the chain state lock held (for writes).
 func (b *BlockChain) parkedChainUsable(node, fork *blockNode, attachNodes *list.List) bool {
-	parked := false
-	for e := attachNodes.Front(); e != nil && !parked; e = e.Next() {
-		parked = b.index.NodeStatus(e.Value.(*blockNode)).Parked()
-	}
-	if !parked {
+	if b.firstParked(attachNodes) == nil {
 		return true
 	}
 
@@ -105,6 +101,17 @@ func (b *BlockChain) parkedChainUsable(node, fork *blockNode, attachNodes *list.
 	b.unparkNodes(attachNodes)
 	b.refreshBestParked()
 	return true
+}
+
+// firstParked returns the first of the passed nodes that is parked, or nil
+// when none is.
+func (b *BlockChain) firstParked(nodes *list.List) *blockNode {
+	for e := nodes.Front(); e != nil; e = e.Next() {
+		if n := e.Value.(*blockNode); b.index.NodeStatus(n).Parked() {
+			return n
+		}
+	}
+	return nil
 }
 
 // onParkedChain returns whether a block between the node and the main chain,
