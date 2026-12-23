@@ -360,6 +360,7 @@ func TestMpFiltersReplyBoundsAndBackpressure(t *testing.T) {
 	}
 	sp := newServerPeer(s, false)
 	listeners := newPeerConfig(sp).Listeners
+	started, returned := make(chan struct{}), make(chan struct{})
 	sp.Peer = peer.NewInboundPeer(&peer.Config{
 		ChainParams:            params,
 		ProtocolVersion:        peer.MaxProtocolVersion,
@@ -367,7 +368,11 @@ func TestMpFiltersReplyBoundsAndBackpressure(t *testing.T) {
 		TstAllowSelfConnection: true,
 		Listeners: peer.MessageListeners{
 			OnGetMpFilters: listeners.OnGetMpFilters,
-			OnGetMpTxs:     listeners.OnGetMpTxs,
+			OnGetMpTxs: func(p *peer.Peer, msg *wire.MsgGetMpTxs) {
+				defer close(returned)
+				close(started)
+				listeners.OnGetMpTxs(p, msg)
+			},
 		},
 	})
 	local, remote := net.Pipe()
@@ -431,6 +436,11 @@ func TestMpFiltersReplyBoundsAndBackpressure(t *testing.T) {
 		_ = wire.WriteMessage(remote, wire.NewMsgGetMpTxs(wire.GCSFilterScripts, 1, 10),
 			pver, params.Net)
 	}()
+	select {
+	case <-started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("getmptxs was not handled")
+	}
 	time.Sleep(50 * time.Millisecond)
 	sp.Disconnect()
 	_ = remote.Close()
@@ -443,6 +453,13 @@ func TestMpFiltersReplyBoundsAndBackpressure(t *testing.T) {
 	case <-gone:
 	case <-time.After(5 * time.Second):
 		t.Fatal("peer did not disconnect cleanly while mptxs reply was blocked")
+	}
+
+	// The handler reads the config, which the test puts back at its end.
+	select {
+	case <-returned:
+	case <-time.After(5 * time.Second):
+		t.Fatal("getmptxs handler did not return after the disconnect")
 	}
 }
 
