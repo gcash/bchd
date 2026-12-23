@@ -1029,11 +1029,9 @@ func testUtxoCacheMemoryAccounting(t *testing.T, n int) {
 }
 
 // checkUtxoCacheMemory adds n entries to a cache and checks its memory usage
-// against the heap growth.
+// against the heap it frees when dropped.  The heap before the cache was made
+// is no measure, as memory of earlier tests can be freed in the meantime.
 func checkUtxoCacheMemory(t *testing.T, n int, newEntry func(i int) *UtxoEntry) {
-	runtime.GC()
-	var before, after runtime.MemStats
-	runtime.ReadMemStats(&before)
 	cache := newUtxoCache(nil, math.MaxUint64)
 	for i := range n {
 		op := wire.OutPoint{Hash: chainhash.Hash{byte(i), byte(i >> 8), byte(i >> 16)}}
@@ -1041,17 +1039,24 @@ func checkUtxoCacheMemory(t *testing.T, n int, newEntry func(i int) *UtxoEntry) 
 			t.Fatal(err)
 		}
 	}
-	runtime.GC()
-	runtime.ReadMemStats(&after)
-	heap := after.HeapAlloc - before.HeapAlloc
 	counted := cache.totalMemoryUsage()
+
+	// What a sync.Pool holds is only freed by the second collection.
+	var with, without runtime.MemStats
+	runtime.GC()
+	runtime.GC()
+	runtime.ReadMemStats(&with)
+	runtime.KeepAlive(cache)
+	cache = nil
+	runtime.GC()
+	runtime.ReadMemStats(&without)
+	heap := with.HeapAlloc - without.HeapAlloc
 
 	// utxoMapEntrySize is below the map's measured peak, so the count can fall
 	// a little under the heap just after the map grows.
 	if counted < heap*96/100 || counted > heap*5/4 {
-		t.Fatalf("%d entries: cache counts %d bytes, heap grew %d", n, counted, heap)
+		t.Fatalf("%d entries: cache counts %d bytes, heap held %d", n, counted, heap)
 	}
-	runtime.KeepAlive(cache)
 }
 
 // TestDeserializeTokenUtxoScript checks that token entries read back keep
