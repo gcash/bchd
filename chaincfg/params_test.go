@@ -38,8 +38,9 @@ func TestMustRegisterPanic(t *testing.T) {
 func TestMainNetSeeds(t *testing.T) {
 	expectedSeeds := []DNSSeed{
 		{"seed.bchd.cash", true},
-		{"btccash-seeder.bitcoinunlimited.info", true},
-		{"seed.bch.loping.net", true},
+		{"seed.flowee.cash", true},
+		{"bchseed.c3-soft.com", true},
+		{"bch.bitjson.com", true},
 	}
 
 	if MainNetParams.DNSSeeds == nil {
@@ -64,7 +65,6 @@ func TestMainNetSeeds(t *testing.T) {
 func TestTestNet3Seeds(t *testing.T) {
 	expectedSeeds := []DNSSeed{
 		{"testnet-seed.bchd.cash", true},
-		{"testnet-seed-bch.bitcoinforks.org", true},
 		{"seed.tbch.loping.net", true},
 	}
 

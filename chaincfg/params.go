@@ -289,10 +289,11 @@ var MainNetParams = Params{
 	Name:        "mainnet",
 	Net:         wire.MainNet,
 	DefaultPort: "8333",
-	DNSSeeds: []DNSSeed{ // TODO change this to proper dns seed
+	DNSSeeds: []DNSSeed{
 		{"seed.bchd.cash", true},
-		{"btccash-seeder.bitcoinunlimited.info", true},
-		{"seed.bch.loping.net", true},
+		{"seed.flowee.cash", true},
+		{"bchseed.c3-soft.com", true},
+		{"bch.bitjson.com", true},
 	},
 
 	// Chain parameters
@@ -610,7 +611,6 @@ var TestNet3Params = Params{
 	DefaultPort: "18333",
 	DNSSeeds: []DNSSeed{
 		{"testnet-seed.bchd.cash", true},
-		{"testnet-seed-bch.bitcoinforks.org", true},
 		{"seed.tbch.loping.net", true},
 	},
 
@@ -890,8 +890,8 @@ var TestNet4Params = Params{
 		{"testnet4-seed.bchd.cash", true},
 		{"testnet4.imaginary.cash", true},
 		{"testnet4-seed-bch.toom.im", true},
-		{"seed.tbch4.loping.net", true},
 		{"testnet4-seed.flowee.cash", true},
+		{"testnet4.bitjson.com", true},
 	},
 
 	// Chain parameters

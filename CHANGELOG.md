@@ -31,6 +31,7 @@ This release keeps the websocket notifications from missing a transaction that s
 - A banned host isn't dialed, as an outbound peer that was banned was dialed again right away, only to be disconnected after its handshake. As in Bitcoin Cash Node, a ban doesn't apply to persistent and whitelisted peers, and a whitelisted peer was refused after its handshake.
 - A peer's `getcfmempool` adds 10 to its ban score and its `mempool` 20, rather than 33 each, so that a wallet can ask for the mempool three times in a row, with the filter first, as mobile wallets ask each time they start or wake. A wallet that asked twice within about a minute was banned for a day.
 - Serve Simplified Header Verification (CHIP-2026-02) header proofs over P2P, so BIP37 and Neutrino wallets can check headers against a small accumulator instead of storing them: the `NODE_SHV` service bit (bit 9, `SFNodeSHV`, which replaces the unused `SFNodeXThinner`, kept as a deprecated alias) and the `getshv` and `shv` messages. See [docs/shv.md](docs/shv.md).
+- The DNS seeds follow Bitcoin Cash Node's, without those that no longer answer and without Bitcoin Unlimited's, which no longer serves BCH nodes: mainnet adds seed.flowee.cash, bchseed.c3-soft.com and bch.bitjson.com, testnet4 adds testnet4.bitjson.com, and testnet3 keeps testnet-seed.bchd.cash, which now serves only BCH nodes, where it served eCash's testnet nodes, with seed.tbch.loping.net in case it answers again.
 
 ### RPC & gRPC
 
