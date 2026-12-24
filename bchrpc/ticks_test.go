@@ -18,6 +18,7 @@ import (
 	"github.com/gcash/bchd/chaincfg/chainhash"
 	"github.com/gcash/bchd/database"
 	_ "github.com/gcash/bchd/database/ffldb"
+	"github.com/gcash/bchd/internal/utxoscan"
 	"github.com/gcash/bchd/mempool"
 	"github.com/gcash/bchd/mining"
 	"github.com/gcash/bchd/txscript"
@@ -25,6 +26,7 @@ import (
 	"github.com/gcash/bchutil"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/metadata"
+	"google.golang.org/protobuf/proto"
 )
 
 type testBlockStream struct {
@@ -218,6 +220,40 @@ func TestGrpcTickFields(t *testing.T) {
 			infoPre.BestHeight, infoPre.BestTicks, infoPre.TargetTime, infoPre.NextTargetTime, 104*600)
 	}
 
+	// checkUpgrade checks the best header, which is the tip, and the upgrade
+	// status.  Blocks 105 and 106 are its activation blocks once mined.
+	checkUpgrade := func(info *pb.GetBlockchainInfoResponse) {
+		t.Helper()
+		if info.Headers != info.BestHeight ||
+			info.HeadersTicks != info.BestTicks {
+
+			t.Errorf("tip %d: headers %d, headers_ticks %d, want the "+
+				"tip's %d", info.BestHeight, info.Headers,
+				info.HeadersTicks, info.BestTicks)
+		}
+		want := &pb.UpgradeStatus{
+			Name:                 "May 2027 Upgrade (regtestnet)",
+			MempoolActivated:     info.BestHeight >= 105,
+			MempoolActivationMtp: activationTime,
+		}
+		activationBlock := func(height int32) *pb.UpgradeStatus_ActivationBlock {
+			if info.BestHeight < height {
+				return nil
+			}
+			return &pb.UpgradeStatus_ActivationBlock{
+				Height: height,
+				Hash:   blocks[height].Hash().CloneBytes(),
+			}
+		}
+		want.BlockPreactivation = activationBlock(105)
+		want.BlockPostactivation = activationBlock(106)
+		if !proto.Equal(info.UpgradeStatus, want) {
+			t.Errorf("tip %d: upgrade_status %v, want %v",
+				info.BestHeight, info.UpgradeStatus, want)
+		}
+	}
+	checkUpgrade(infoPre)
+
 	// Block 105 is the activation block (blocks 100..105 are 6 of last 11).
 	blocks[105] = mineBlock(105)
 	infoAct, err := s.GetBlockchainInfo(ctx, &pb.GetBlockchainInfoRequest{})
@@ -229,6 +265,7 @@ func TestGrpcTickFields(t *testing.T) {
 		t.Fatalf("GetBlockchainInfo act: got height=%d ticks=%d target=%d next=%d, want 105 %d 600 60",
 			infoAct.BestHeight, infoAct.BestTicks, infoAct.TargetTime, infoAct.NextTargetTime, 105*600)
 	}
+	checkUpgrade(infoAct)
 
 	// Block 106: first 60-second block! Include a CashToken genesis + BCMR
 	// publication tx spending block 1's matured OP_TRUE coinbase output 0.
@@ -267,6 +304,82 @@ func TestGrpcTickFields(t *testing.T) {
 		infoPost.TargetTime != 60 || infoPost.NextTargetTime != 60 {
 		t.Fatalf("GetBlockchainInfo post: got height=%d ticks=%d target=%d next=%d, want 107 %d 60 60",
 			infoPost.BestHeight, infoPost.BestTicks, infoPost.TargetTime, infoPost.NextTargetTime, ticks107)
+	}
+	checkUpgrade(infoPost)
+
+	// A header kept until its block arrives is the best header.
+	kept := wire.BlockHeader{
+		Version:   4,
+		PrevBlock: *blocks[107].Hash(),
+		Timestamp: time.Unix(baseTime+108, 0),
+		Bits:      params.PowLimitBits,
+	}
+	for hash := kept.BlockHash(); blockchain.HashToBig(&hash).Cmp(
+		params.PowLimit) > 0; hash = kept.BlockHash() {
+
+		kept.Nonce++
+	}
+	if _, _, err := chain.ProcessBlockHeaders([]*wire.BlockHeader{&kept},
+		1); err != nil {
+
+		t.Fatal(err)
+	}
+	infoKept, err := s.GetBlockchainInfo(ctx, &pb.GetBlockchainInfoRequest{})
+	if err != nil {
+		t.Fatalf("GetBlockchainInfo with a kept header: %v", err)
+	}
+	if infoKept.BestHeight != 107 || infoKept.Headers != 108 ||
+		infoKept.HeadersTicks != ticks107+60 {
+
+		t.Errorf("kept header: best_height %d, headers %d, headers_ticks "+
+			"%d, want 107, 108 and %d", infoKept.BestHeight,
+			infoKept.Headers, infoKept.HeadersTicks, ticks107+60)
+	}
+
+	// ScanTxOutSet at tip 107 gives the outputs of blocks on both sides of
+	// the activation, whose blocks have different target times.
+	s.scanTxOutSet = true
+	s.scanTxOutSetAllowNets = utxoscan.DefaultAllowNets()
+	s.scanTxOutSetMgr = &utxoscan.Manager{}
+	scanResp, err := s.ScanTxOutSet(scanPeerCtx("127.0.0.1"),
+		&pb.ScanTxOutSetRequest{
+			Action: "start",
+			ScanObjects: []*pb.ScanTxOutSetScanObject{{
+				Desc: "raw(" + bytesToHex(p2pkh) + ")",
+			}},
+		})
+	if err != nil {
+		t.Fatalf("ScanTxOutSet: %v", err)
+	}
+	scan := scanResp.GetStart()
+	if scan.BestHeight != 107 || scan.BestTicks != ticks107 ||
+		!bytes.Equal(scan.BestBlockHash, blocks[107].Hash()[:]) {
+
+		t.Errorf("ScanTxOutSet: tip %d, ticks %d, hash %x, want 107, %d "+
+			"and %x", scan.BestHeight, scan.BestTicks, scan.BestBlockHash,
+			ticks107, blocks[107].Hash()[:])
+	}
+	// Each coinbase pays to the script, and so does bcmrGenesis in block 106.
+	if len(scan.Unspents) != 108 {
+		t.Errorf("ScanTxOutSet found %d outputs, want 108",
+			len(scan.Unspents))
+	}
+	genesisHash := bcmrGenesis.TxHash()
+	for _, unspent := range scan.Unspents {
+		height := unspent.BlockHeight
+		ticks, interval := int64(height)*600, int64(600)
+		if height > 105 {
+			ticks, interval = ticks105+int64(height-105)*60, 60
+		}
+		if unspent.IsCoinbase == bytes.Equal(unspent.Txid, genesisHash[:]) ||
+			unspent.BlockTicks != ticks ||
+			!bytes.Equal(unspent.BlockHash, blocks[height].Hash()[:]) ||
+			unspent.Confirmations != 107-height+1 ||
+			unspent.ConfirmationsTicks != ticks107-ticks+interval {
+
+			t.Errorf("ScanTxOutSet: output of block %d: %+v", height,
+				unspent)
+		}
 	}
 
 	// 2. GetBlockInfo for pre-activation (104), activation (105), post-activation (106, 107).

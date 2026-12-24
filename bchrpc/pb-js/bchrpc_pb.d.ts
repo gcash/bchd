@@ -180,6 +180,17 @@ export class GetBlockchainInfoResponse extends jspb.Message {
   getNextTargetTime(): number;
   setNextTargetTime(value: number): void;
 
+  getHeaders(): number;
+  setHeaders(value: number): void;
+
+  getHeadersTicks(): number;
+  setHeadersTicks(value: number): void;
+
+  hasUpgradeStatus(): boolean;
+  clearUpgradeStatus(): void;
+  getUpgradeStatus(): UpgradeStatus | undefined;
+  setUpgradeStatus(value?: UpgradeStatus): void;
+
   serializeBinary(): Uint8Array;
   toObject(includeInstance?: boolean): GetBlockchainInfoResponse.AsObject;
   static toObject(includeInstance: boolean, msg: GetBlockchainInfoResponse): GetBlockchainInfoResponse.AsObject;
@@ -205,6 +216,9 @@ export namespace GetBlockchainInfoResponse {
     bestTicks: number,
     targetTime: number,
     nextTargetTime: number,
+    headers: number,
+    headersTicks: number,
+    upgradeStatus?: UpgradeStatus.AsObject,
   }
 
   export interface BitcoinNetMap {
@@ -217,6 +231,76 @@ export namespace GetBlockchainInfoResponse {
   }
 
   export const BitcoinNet: BitcoinNetMap;
+}
+
+export class UpgradeStatus extends jspb.Message {
+  getName(): string;
+  setName(value: string): void;
+
+  getMempoolActivated(): boolean;
+  setMempoolActivated(value: boolean): void;
+
+  getMempoolActivationMtp(): number;
+  setMempoolActivationMtp(value: number): void;
+
+  hasBlockPreactivation(): boolean;
+  clearBlockPreactivation(): void;
+  getBlockPreactivation(): UpgradeStatus.ActivationBlock | undefined;
+  setBlockPreactivation(value?: UpgradeStatus.ActivationBlock): void;
+
+  hasBlockPostactivation(): boolean;
+  clearBlockPostactivation(): void;
+  getBlockPostactivation(): UpgradeStatus.ActivationBlock | undefined;
+  setBlockPostactivation(value?: UpgradeStatus.ActivationBlock): void;
+
+  getSoftwareExpirationTime(): number;
+  setSoftwareExpirationTime(value: number): void;
+
+  serializeBinary(): Uint8Array;
+  toObject(includeInstance?: boolean): UpgradeStatus.AsObject;
+  static toObject(includeInstance: boolean, msg: UpgradeStatus): UpgradeStatus.AsObject;
+  static extensions: {[key: number]: jspb.ExtensionFieldInfo<jspb.Message>};
+  static extensionsBinary: {[key: number]: jspb.ExtensionFieldBinaryInfo<jspb.Message>};
+  static serializeBinaryToWriter(message: UpgradeStatus, writer: jspb.BinaryWriter): void;
+  static deserializeBinary(bytes: Uint8Array): UpgradeStatus;
+  static deserializeBinaryFromReader(message: UpgradeStatus, reader: jspb.BinaryReader): UpgradeStatus;
+}
+
+export namespace UpgradeStatus {
+  export type AsObject = {
+    name: string,
+    mempoolActivated: boolean,
+    mempoolActivationMtp: number,
+    blockPreactivation?: UpgradeStatus.ActivationBlock.AsObject,
+    blockPostactivation?: UpgradeStatus.ActivationBlock.AsObject,
+    softwareExpirationTime: number,
+  }
+
+  export class ActivationBlock extends jspb.Message {
+    getHeight(): number;
+    setHeight(value: number): void;
+
+    getHash(): Uint8Array | string;
+    getHash_asU8(): Uint8Array;
+    getHash_asB64(): string;
+    setHash(value: Uint8Array | string): void;
+
+    serializeBinary(): Uint8Array;
+    toObject(includeInstance?: boolean): ActivationBlock.AsObject;
+    static toObject(includeInstance: boolean, msg: ActivationBlock): ActivationBlock.AsObject;
+    static extensions: {[key: number]: jspb.ExtensionFieldInfo<jspb.Message>};
+    static extensionsBinary: {[key: number]: jspb.ExtensionFieldBinaryInfo<jspb.Message>};
+    static serializeBinaryToWriter(message: ActivationBlock, writer: jspb.BinaryWriter): void;
+    static deserializeBinary(bytes: Uint8Array): ActivationBlock;
+    static deserializeBinaryFromReader(message: ActivationBlock, reader: jspb.BinaryReader): ActivationBlock;
+  }
+
+  export namespace ActivationBlock {
+    export type AsObject = {
+      height: number,
+      hash: Uint8Array | string,
+    }
+  }
 }
 
 export class GetBlockInfoRequest extends jspb.Message {
@@ -3436,6 +3520,17 @@ export class ScanTxOutSetResult extends jspb.Message {
   setTokenTotalAmountsList(value: Array<ScanTxOutSetTokenTotal>): void;
   addTokenTotalAmounts(value?: ScanTxOutSetTokenTotal, index?: number): ScanTxOutSetTokenTotal;
 
+  getBestHeight(): number;
+  setBestHeight(value: number): void;
+
+  getBestTicks(): number;
+  setBestTicks(value: number): void;
+
+  getBestBlockHash(): Uint8Array | string;
+  getBestBlockHash_asU8(): Uint8Array;
+  getBestBlockHash_asB64(): string;
+  setBestBlockHash(value: Uint8Array | string): void;
+
   serializeBinary(): Uint8Array;
   toObject(includeInstance?: boolean): ScanTxOutSetResult.AsObject;
   static toObject(includeInstance: boolean, msg: ScanTxOutSetResult): ScanTxOutSetResult.AsObject;
@@ -3453,6 +3548,9 @@ export namespace ScanTxOutSetResult {
     unspentsList: Array<ScanTxOutSetUnspent.AsObject>,
     totalAmount: number,
     tokenTotalAmountsList: Array<ScanTxOutSetTokenTotal.AsObject>,
+    bestHeight: number,
+    bestTicks: number,
+    bestBlockHash: Uint8Array | string,
   }
 }
 
@@ -3481,6 +3579,23 @@ export class ScanTxOutSetUnspent extends jspb.Message {
   getCashToken(): CashToken | undefined;
   setCashToken(value?: CashToken): void;
 
+  getIsCoinbase(): boolean;
+  setIsCoinbase(value: boolean): void;
+
+  getBlockTicks(): number;
+  setBlockTicks(value: number): void;
+
+  getBlockHash(): Uint8Array | string;
+  getBlockHash_asU8(): Uint8Array;
+  getBlockHash_asB64(): string;
+  setBlockHash(value: Uint8Array | string): void;
+
+  getConfirmations(): number;
+  setConfirmations(value: number): void;
+
+  getConfirmationsTicks(): number;
+  setConfirmationsTicks(value: number): void;
+
   serializeBinary(): Uint8Array;
   toObject(includeInstance?: boolean): ScanTxOutSetUnspent.AsObject;
   static toObject(includeInstance: boolean, msg: ScanTxOutSetUnspent): ScanTxOutSetUnspent.AsObject;
@@ -3499,6 +3614,11 @@ export namespace ScanTxOutSetUnspent {
     value: number,
     blockHeight: number,
     cashToken?: CashToken.AsObject,
+    isCoinbase: boolean,
+    blockTicks: number,
+    blockHash: Uint8Array | string,
+    confirmations: number,
+    confirmationsTicks: number,
   }
 }
 

@@ -25,6 +25,7 @@ import (
 	"github.com/gcash/bchd/chaincfg"
 	"github.com/gcash/bchd/chaincfg/chainhash"
 	"github.com/gcash/bchd/database"
+	"github.com/gcash/bchd/internal/upgradestatus"
 	"github.com/gcash/bchd/internal/utxoscan"
 	"github.com/gcash/bchd/mempool"
 	"github.com/gcash/bchd/mining"
@@ -745,6 +746,8 @@ func (s *GrpcServer) GetBlockchainInfo(ctx context.Context, req *pb.GetBlockchai
 		gsEnabled = s.slpIndex.GraphSearchEnabled()
 	}
 
+	bestHeader := s.chain.BestHeader()
+
 	resp := &pb.GetBlockchainInfoResponse{
 		AddrIndex:      s.addrIndex != nil,
 		TxIndex:        s.txIndex != nil,
@@ -759,8 +762,32 @@ func (s *GrpcServer) GetBlockchainInfo(ctx context.Context, req *pb.GetBlockchai
 		MedianTime:     bestSnapShot.MedianTime.Unix(),
 		TargetTime:     bestSnapShot.TickSchedule.BlockInterval(bestSnapShot.Height),
 		NextTargetTime: bestSnapShot.NextBlockInterval,
+		Headers:        bestHeader.Height,
+		HeadersTicks:   bestHeader.Ticks,
+		UpgradeStatus: getPbUpgradeStatus(upgradestatus.Upgrade2027(s.chain,
+			s.chainParams, bestSnapShot)),
 	}
 	return resp, nil
+}
+
+// getPbUpgradeStatus returns the status of an upgrade for GetBlockchainInfo.
+func getPbUpgradeStatus(status *upgradestatus.Status) *pb.UpgradeStatus {
+	block := func(block *upgradestatus.Block) *pb.UpgradeStatus_ActivationBlock {
+		if block == nil {
+			return nil
+		}
+		return &pb.UpgradeStatus_ActivationBlock{
+			Height: block.Height,
+			Hash:   block.Hash[:],
+		}
+	}
+	return &pb.UpgradeStatus{
+		Name:                 status.Name,
+		MempoolActivated:     status.MempoolActivated,
+		MempoolActivationMtp: status.MempoolActivationMTP,
+		BlockPreactivation:   block(status.PreActivation),
+		BlockPostactivation:  block(status.PostActivation),
+	}
 }
 
 // GetBlockInfo returns metadata and info for a specified block.
@@ -1849,17 +1876,25 @@ func (s *GrpcServer) ScanTxOutSet(ctx context.Context, req *pb.ScanTxOutSetReque
 	reply := &pb.ScanTxOutSetResult{
 		Success:       scanResult.Success,
 		SearchedItems: scanResult.SearchedItems,
+		BestHeight:    scanResult.Height,
+		BestTicks:     scanResult.Ticks,
+		BestBlockHash: scanResult.BestBlock[:],
 		Unspents:      make([]*pb.ScanTxOutSetUnspent, 0, len(scanResult.Unspents)),
 		TotalAmount:   scanResult.TotalAmount(),
 	}
 	for i := range scanResult.Unspents {
 		unspent := &scanResult.Unspents[i]
 		result := &pb.ScanTxOutSetUnspent{
-			Txid:         unspent.OutPoint.Hash[:],
-			Vout:         unspent.OutPoint.Index,
-			PubkeyScript: unspent.PkScript,
-			Value:        unspent.Amount,
-			BlockHeight:  unspent.Height,
+			Txid:               unspent.OutPoint.Hash[:],
+			Vout:               unspent.OutPoint.Index,
+			PubkeyScript:       unspent.PkScript,
+			Value:              unspent.Amount,
+			BlockHeight:        unspent.Height,
+			IsCoinbase:         unspent.Coinbase,
+			BlockTicks:         unspent.Ticks,
+			BlockHash:          unspent.BlockHash[:],
+			Confirmations:      unspent.Confirmations,
+			ConfirmationsTicks: unspent.ConfirmationsTicks,
 		}
 		if !unspent.TokenData.IsEmpty() {
 			result.CashToken = getPbCashTokenDataFromTokenData(unspent.TokenData)

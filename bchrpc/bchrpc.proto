@@ -266,6 +266,40 @@ message GetBlockchainInfoResponse {
     int64 target_time = 12;
     // The target block interval in seconds of the next block (600 or 60).
     int64 next_target_time = 13;
+    // The height of the best header: that of the block with the most work
+    // among the tip, the best parked chain and the blocks whose validated
+    // headers the node keeps until the blocks arrive.
+    int32 headers = 14;
+    // The ticks (seconds) of the best header.
+    int64 headers_ticks = 15;
+    // Details about the next scheduled network upgrade.
+    UpgradeStatus upgrade_status = 16;
+}
+
+// UpgradeStatus describes the next scheduled network upgrade.
+message UpgradeStatus {
+
+    // A block at the activation of the upgrade.
+    message ActivationBlock {
+        int32 height = 1;
+        // The block hash, little-endian.
+        bytes hash = 2;
+    }
+
+    // Human-readable upgrade name.
+    string name = 1;
+    // Whether the upgrade has activated for the mempool, that is for the next
+    // block.
+    bool mempool_activated = 2;
+    // The median time past at which the upgrade activates.
+    uint64 mempool_activation_mtp = 3;
+    // The last block before the upgrade applies, unset before activation.
+    ActivationBlock block_preactivation = 4;
+    // The first block the upgrade applies to, unset until it is mined.
+    ActivationBlock block_postactivation = 5;
+    // When this build of the node expires, in unix time.  Always 0, as BCHD
+    // does not expire.
+    int64 software_expiration_time = 6;
 }
 
 message GetBlockInfoRequest {
@@ -1377,6 +1411,13 @@ message ScanTxOutSetResult {
     // fungible amounts are counted: a category of which only NFTs without a
     // fungible amount were found is absent.
     repeated ScanTxOutSetTokenTotal token_total_amounts = 5;
+    // The height of the tip whose unspent output set was scanned.
+    int32 best_height = 6;
+    // The ticks (seconds) of that tip: the sum of the target block intervals
+    // up to and including it.
+    int64 best_ticks = 7;
+    // The hash of that tip, little-endian.
+    bytes best_block_hash = 8;
 }
 
 // ScanTxOutSetUnspent is one unspent output found by a scan.
@@ -1393,6 +1434,17 @@ message ScanTxOutSetUnspent {
     int32 block_height = 5;
     // The CashTokens data when the output carries tokens.
     CashToken cash_token = 6;
+    // Whether the output is of a coinbase transaction.
+    bool is_coinbase = 7;
+    // The ticks (seconds) of the block holding the output.
+    int64 block_ticks = 8;
+    // The hash of the block holding the output, little-endian.
+    bytes block_hash = 9;
+    // The number of confirmations of the output at the tip of the scan.
+    int32 confirmations = 10;
+    // The confirmations in ticks (seconds): the sum of the target intervals of
+    // the block and of the blocks after it up to the tip of the scan.
+    int64 confirmations_ticks = 11;
 }
 
 // ScanTxOutSetTokenTotal is the total fungible amount of one token category.

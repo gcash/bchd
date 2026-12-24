@@ -131,7 +131,8 @@ func TestScanTxOutSetGateAndState(t *testing.T) {
 		t.Errorf("start while scanning: %v", err)
 	}
 	cancel()
-	if result := <-ended; result == nil || result.Success {
+	if result := <-ended; result == nil || result.Success ||
+		!bytes.Equal(result.BestBlockHash, chaincfg.RegressionNetParams.GenesisHash[:]) {
 
 		t.Errorf("scan of a caller that is gone = %+v", result)
 	}
