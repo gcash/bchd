@@ -273,8 +273,8 @@ func TestUpgrade2027ActivationTime(t *testing.T) {
 
 // TestBcmrIndexOptions checks the options that --bcmrindex can't be used
 // with: those that keep no blocks from before CashTokens activated, and a
-// finalization depth deeper than the index can undo (1,000 1-minute blocks =
-// 60,000 ticks).
+// finalization depth or delay past what the index can undo (1,000 1-minute
+// blocks = 60,000 ticks or seconds).
 func TestBcmrIndexOptions(t *testing.T) {
 	// Keep the config file, data and logs out of the home directory.
 	tmpDir := t.TempDir()
@@ -291,6 +291,11 @@ func TestBcmrIndexOptions(t *testing.T) {
 		{[]string{"--bcmrindex", "--maxreorgdepth=100"}, true},
 		{[]string{"--bcmrindex", "--maxreorgdepth=-1"}, true},
 		{[]string{"--bcmrindex", "--maxreorgdepth=101"}, false},
+		{[]string{"--bcmrindex", "--finalizationdelay=60000"}, true},
+		{[]string{"--bcmrindex", "--finalizationdelay=60001"}, false},
+		{[]string{"--bcmrindex", "--finalizationdelay=60001",
+			"--maxreorgticks=-1"}, true},
+		{[]string{"--finalizationdelay=60001"}, true},
 		{[]string{"--bcmrindex", "--prune"}, false},
 		{[]string{"--bcmrindex", "--fastsync"}, false},
 	}

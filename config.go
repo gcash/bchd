@@ -748,6 +748,21 @@ func loadConfig() (*config, []string, error) {
 		return nil, nil, err
 	}
 
+	// A block is not final before it has been known for the finalization
+	// delay either, in which the 1-minute chain grows by a block for every
+	// 60 seconds.  Without finalization the delay has no effect.
+	if cfg.BcmrIndex && cfg.maxReorgTicks >= 0 &&
+		cfg.FinalizationDelay > maxBcmrReorgTicks {
+
+		str := "%s: bcmrindex can not be used with a finalizationdelay " +
+			"above %d seconds (%d blocks after the 1-minute block upgrade)"
+		err := fmt.Errorf(str, funcName, maxBcmrReorgTicks,
+			indexers.BcmrUndoDepth)
+		fmt.Fprintln(os.Stderr, err)
+		fmt.Fprintln(os.Stderr, usageMessage)
+		return nil, nil, err
+	}
+
 	// Checkpoints must not be disabled in fast sync mode
 	if cfg.FastSync && cfg.DisableCheckpoints {
 		str := "%s: disablecheckpoints can not be used with fast sync mode"
