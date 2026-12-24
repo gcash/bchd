@@ -30,9 +30,10 @@ sha256 1b00f7bc609aa5c18a32dc445192879f91d32a8d0527606390b905f5dc5f05d6
 To check a published file, run it with the published height and compare the
 SHA-256. A different hash means a different file, whoever made it.
 
-The height must be at least 100 blocks below the tip, so that a reorganization
-can't make two nodes disagree. The tip doesn't otherwise matter: only what the
-blocks up to that height say goes in the file.
+The height must be at least 60,000 ticks below the tip, which is 100 10-minute
+blocks or 1000 1-minute blocks, so that a reorganization can't make two nodes
+disagree. The tip doesn't otherwise matter: only what the blocks up to that
+height say goes in the file.
 
 Reading a token whose authchain moved past the height takes that authchain's
 transactions from the node, so a height far below the tip takes longer.

@@ -15,9 +15,10 @@ import (
 	"github.com/gcash/bchd/chaincfg/chainhash"
 )
 
-// minDepth is how far below the tip the height must be, so that a
-// reorganization can't change the file between two nodes.
-const minDepth = 100
+// minDepthTicks is how far below the tip the height must be, in seconds of
+// target block time, so that a reorganization can't change the file between two
+// nodes.  It is 100 10-minute blocks or 1000 1-minute blocks.
+const minDepthTicks = 100 * 600
 
 // firstPageLinks is how many links a walk asks for first.  Most tokens reach a
 // link another's walk did within a few, so a full page of up to 1000, which the
@@ -27,9 +28,28 @@ const firstPageLinks = 16
 // source is what generating hints needs of a node.
 type source interface {
 	GetBlockCount() (int64, error)
+	GetBlockHash(height int64) (*chainhash.Hash, error)
+	GetBlockHeaderVerbose(hash *chainhash.Hash) (*btcjson.GetBlockHeaderVerboseResult, error)
 	ListBcmrIdentities(after *chainhash.Hash, limit int) (*btcjson.ListBcmrIdentitiesResult, error)
 	GetBcmrIdentity(authbase *chainhash.Hash, includeAuthchain bool, after *chainhash.Hash,
 		limit int) (*btcjson.GetBcmrIdentityResult, error)
+}
+
+// blockTicks returns the ticks of the block at the passed height.
+func blockTicks(node source, height int64) (int64, error) {
+	hash, err := node.GetBlockHash(height)
+	if err != nil {
+		return 0, err
+	}
+	header, err := node.GetBlockHeaderVerbose(hash)
+	if err != nil {
+		return 0, err
+	}
+	if header.Ticks == 0 && height > 0 {
+		return 0, fmt.Errorf("the node doesn't give the ticks of a block; it needs a " +
+			"release with 1-minute blocks")
+	}
+	return header.Ticks, nil
 }
 
 // generate returns the hints of every token as of the passed height: only
@@ -40,9 +60,22 @@ func generate(node source, height int32) ([]bcmr.Hint, error) {
 	if err != nil {
 		return nil, err
 	}
-	if height <= 0 || int64(height) > tip-minDepth {
-		return nil, fmt.Errorf("height %d must be above 0 and at least %d blocks "+
-			"below the tip at %d", height, minDepth, tip)
+	if height <= 0 || int64(height) > tip {
+		return nil, fmt.Errorf("height %d must be above 0 and below the tip at %d",
+			height, tip)
+	}
+	tipTicks, err := blockTicks(node, tip)
+	if err != nil {
+		return nil, err
+	}
+	ticks, err := blockTicks(node, int64(height))
+	if err != nil {
+		return nil, err
+	}
+	if tipTicks-ticks < minDepthTicks {
+		return nil, fmt.Errorf("height %d is %d ticks below the tip at %d, and must "+
+			"be at least %d ticks below it: 100 10-minute blocks or 1000 "+
+			"1-minute blocks", height, tipTicks-ticks, tip, minDepthTicks)
 	}
 
 	walker := &chainWalker{node: node, height: height,

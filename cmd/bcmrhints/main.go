@@ -25,7 +25,7 @@ type config struct {
 	RPCPass   string `short:"P" long:"rpcpass" env:"BCMRHINTS_RPCPASS" default-mask:"-" description:"RPC password, better given in BCMRHINTS_RPCPASS, as a process's arguments can be read"`
 	RPCCert   string `short:"c" long:"rpccert" description:"RPC server certificate chain for validation"`
 	NoTLS     bool   `long:"notls" description:"Disable TLS"`
-	Height    int32  `long:"height" required:"true" description:"The height to describe the chain at, at least 100 blocks below the tip"`
+	Height    int32  `long:"height" required:"true" description:"The height to describe the chain at, at least 100 10-minute blocks or 1000 1-minute blocks below the tip"`
 	Out       string `short:"o" long:"out" required:"true" description:"The file to write"`
 }
 
