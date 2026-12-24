@@ -241,6 +241,7 @@ as in Bitcoin Cash Node:
   (`block_preactivation_height`, `block_preactivation_hash`) and of the first
   60-second block (`block_postactivation_height`,
   `block_postactivation_hash`) of the main chain, or null until they exist.
+  Its `software_expiration_time` is always null, as BCHD does not expire.
 - getmininginfo: `blocks_ticks`, `target_time` and `next_target_time`.
 - getchaintips: `ticks` and `branchlen_ticks`.
 - getblockstats: `ticks`, `target_time` and `next_target_time`.

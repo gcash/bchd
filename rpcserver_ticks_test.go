@@ -308,6 +308,10 @@ func checkUpgradeStatus(t *testing.T, regime tickRegime, tip int32, hashes []cha
 	if status == nil {
 		t.Fatalf("%s: tip %d: no upgrade_status", regime.name, tip)
 	}
+	if status.SoftwareExpirationTime != nil {
+		t.Errorf("%s: tip %d: software_expiration_time %d, want null",
+			regime.name, tip, *status.SoftwareExpirationTime)
+	}
 	wantMTP := chaincfg.RegressionNetParams.Upgrade2027ActivationTime
 	if regime.activation != nil {
 		wantMTP = *regime.activation

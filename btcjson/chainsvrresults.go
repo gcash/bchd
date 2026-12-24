@@ -226,6 +226,10 @@ type UpgradeStatus struct {
 	BlockPreActivationHash    *string `json:"block_preactivation_hash"`
 	BlockPostActivationHeight *int32  `json:"block_postactivation_height"`
 	BlockPostActivationHash   *string `json:"block_postactivation_hash"`
+
+	// SoftwareExpirationTime is when the build of the node expires, in unix
+	// seconds, or null when it doesn't, as BCHD's never does.
+	SoftwareExpirationTime *int64 `json:"software_expiration_time"`
 }
 
 // GetChainTipsResult models each tip of the block tree the getchaintips

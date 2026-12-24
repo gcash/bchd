@@ -329,6 +329,7 @@ var helpDescsEnUS = map[string]string{
 	"upgradestatus-block_preactivation_hash":    "The hash of the preactivation block, or null before activation",
 	"upgradestatus-block_postactivation_height": "The height of the first block the upgrade applies to, or null until it is mined",
 	"upgradestatus-block_postactivation_hash":   "The hash of the postactivation block, or null until it is mined",
+	"upgradestatus-software_expiration_time":    "The time this build of the node expires in seconds since 1 Jan 1970 GMT; always null, as BCHD does not expire",
 
 	// SoftForkDescription help.
 	"softforkdescription-reject":  "The current activation status of the softfork",

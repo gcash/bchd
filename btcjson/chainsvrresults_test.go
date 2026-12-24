@@ -294,7 +294,7 @@ func TestChainSvrCustomResults(t *testing.T) {
 			expected: `{"name":"May 2027 Upgrade (mainnet)","mempool_activated":false,` +
 				`"mempool_activation_mtp":1810382400,"block_preactivation_height":null,` +
 				`"block_preactivation_hash":null,"block_postactivation_height":null,` +
-				`"block_postactivation_hash":null}`,
+				`"block_postactivation_hash":null,"software_expiration_time":null}`,
 		},
 		{
 			name: "upgrade status after activation",
@@ -310,7 +310,7 @@ func TestChainSvrCustomResults(t *testing.T) {
 			expected: `{"name":"May 2027 Upgrade (chipnet)","mempool_activated":true,` +
 				`"mempool_activation_mtp":1792065600,"block_preactivation_height":327988,` +
 				`"block_preactivation_hash":"aa","block_postactivation_height":327989,` +
-				`"block_postactivation_hash":"bb"}`,
+				`"block_postactivation_hash":"bb","software_expiration_time":null}`,
 		},
 		{
 			name: "getblockheader tick fields",
