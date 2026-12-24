@@ -9,8 +9,6 @@ package rpctest
 
 import (
 	"bytes"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -58,18 +56,16 @@ func TestUpgrade2027ActivatedHarness(t *testing.T) {
 		t.Fatalf("chain height is %d, want 10", info.Blocks)
 	}
 
-	// Wall clock timestamps put the median time past above the activation
-	// time either way, so check that bchd took the override instead.
-	// TODO: check the activation state over RPC once bchd reports it.
-	logFile := filepath.Join(h.node.config.logDir,
-		chaincfg.RegressionNetParams.Name, "bchd.log")
-	log, err := os.ReadFile(logFile)
-	if err != nil {
-		t.Fatalf("unable to read the node log: %v", err)
-	}
-	want := "Using upgrade 2027 activation time override: 1605451779"
-	if !strings.Contains(string(log), want) {
-		t.Fatalf("node log lacks %q", want)
+	// Wall clock timestamps put the median time past above the default
+	// activation time too once that is past, so check that the node took
+	// the override.
+	status := info.UpgradeStatus
+	if status == nil || status.MempoolActivationMTP != 1605451779 ||
+		!status.MempoolActivated ||
+		status.BlockPreActivationHeight == nil {
+
+		t.Fatalf("upgrade status %+v, want it activated at 1605451779",
+			status)
 	}
 
 	// Every coinbase is version 2, including those up to the activation
@@ -87,6 +83,10 @@ func TestUpgrade2027ActivatedHarness(t *testing.T) {
 	}
 	if activation < 1 || activation > 4 {
 		t.Fatalf("activation block at %d, want one before block 5",
+			activation)
+	}
+	if got := *status.BlockPreActivationHeight; got != activation {
+		t.Fatalf("node has the activation block at %d, want %d", got,
 			activation)
 	}
 	for i, hash := range hashes {
