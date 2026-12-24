@@ -4997,7 +4997,7 @@ func parkOrUnparkBlock(s *rpcServer, blockHash string, park func(*chainhash.Hash
 	if err != nil {
 		return rpcDecodeHexError(blockHash)
 	}
-	if _, err := s.cfg.Chain.HeaderByHash(hash); err != nil {
+	if !s.cfg.Chain.HaveHeader(hash) {
 		return &btcjson.RPCError{
 			Code:    btcjson.ErrRPCBlockNotFound,
 			Message: "Block not found",

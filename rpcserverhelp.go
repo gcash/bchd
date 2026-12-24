@@ -996,11 +996,12 @@ var helpDescsEnUS = map[string]string{
 	// ParkBlockCmd
 	"parkblock--synopsis": "Parks a block, so that its chain is not connected until it has enough more work than the main chain or is unparked.\n" +
 		"When the block is in the main chain, the main chain is disconnected down to its parent.\n" +
-		"While automatic unparking is on, the default, the block's chain is connected again at once, since the main chain then has no work past the fork, so a parked block only stays off with --noautomaticunparking.",
+		"While automatic unparking is on, the default, the block's chain is connected again at once, since the main chain then has no work past the fork, so a parked block only stays off with --noautomaticunparking.\n" +
+		"A block of which the node only has the header can be parked too, and is then parked when it arrives.",
 	"parkblock-blockhash": "Hash of the block to park",
 
 	// UnparkBlockCmd
-	"unparkblock--synopsis": "Unparks a block, the blocks between it and the main chain, and the blocks built on it, and connects the best chain among them if it has more work than the main chain.",
+	"unparkblock--synopsis": "Unparks a block, the blocks between it and the main chain, and the blocks built on it, and connects the best chain among them if it has more work than the main chain.  A block of which the node only has the header can be given too.",
 	"unparkblock-blockhash": "Hash of the block to unpark",
 
 	// SetGenerateCmd help.

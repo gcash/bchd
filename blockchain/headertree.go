@@ -107,7 +107,8 @@ func (h *leafHeap) setIndex(i, place int) {
 // work that nothing builds on makes room, but not one on a chain with at least
 // the tip's work, whose blocks are about to be requested.
 //
-// The header tree is protected by the chain lock.
+// The header tree is protected by the chain lock, and so is the status of its
+// nodes, which only tells whether the block is parked.
 type headerTree struct {
 	entries map[chainhash.Hash]*headerEntry
 

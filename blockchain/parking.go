@@ -220,14 +220,19 @@ func (b *BlockChain) unparkNodes(nodes *list.List) []*blockNode {
 // main chain then has no work past the fork.  Parking a parked block is not
 // an error.
 //
+// A block whose header is kept until the block arrives can be parked too.
+// Only that block is, not the ones it builds on, which may be in the main
+// chain, and it is no longer parked once the header tree drops its header.
+//
 // This function is safe for concurrent access.
 func (b *BlockChain) ParkBlock(hash *chainhash.Hash) error {
 	b.processLock.Lock()
 	defer b.processLock.Unlock()
 
+	// A kept header can't move to the block index while processLock is held.
 	node := b.index.LookupNode(hash)
 	if node == nil {
-		return fmt.Errorf("block %s is not known", hash)
+		return b.parkHeader(hash)
 	}
 	if node.parent == nil {
 		return fmt.Errorf("block %s has no parent", hash)
@@ -265,26 +270,58 @@ func (b *BlockChain) ParkBlock(hash *chainhash.Hash) error {
 	return err
 }
 
+// parkHeader parks the block whose header is kept under the given hash, so
+// that it is parked when it arrives.  The main chain doesn't change.
+//
+// This function MUST be called with processLock held.
+func (b *BlockChain) parkHeader(hash *chainhash.Hash) error {
+	b.chainLock.Lock()
+	defer b.chainLock.Unlock()
+
+	node := b.headers.lookup(hash)
+	if node == nil {
+		return fmt.Errorf("block %s is not known", hash)
+	}
+	node.status |= statusParked
+	log.Debugf("Parked header %v (height %d)", node.hash, node.height)
+	return nil
+}
+
 // UnparkBlock unparks the block with the given hash, the blocks between it
 // and the main chain and the blocks built on it, as Bitcoin Cash Node's
 // unparkblock does, and connects the best chain among them if it has more
 // work than the main chain.  Unparking a block that is not parked is not an
-// error.
+// error.  The block can be one whose header is kept until the block arrives,
+// which unparks the blocks it builds on.
 //
 // This function is safe for concurrent access.
 func (b *BlockChain) UnparkBlock(hash *chainhash.Hash) error {
 	b.processLock.Lock()
 	defer b.processLock.Unlock()
 
+	// No block builds on a kept header, and none can arrive while
+	// processLock is held.
 	node := b.index.LookupNode(hash)
-	if node == nil {
-		return fmt.Errorf("block %s is not known", hash)
+	var descendants []*blockNode
+	if node != nil {
+		descendants = b.index.descendants(node)
 	}
-	descendants := b.index.descendants(node)
 
 	b.chainLock.Lock()
+	if node == nil {
+		node = b.headers.lookup(hash)
+	}
+	if node == nil {
+		b.chainLock.Unlock()
+		return fmt.Errorf("block %s is not known", hash)
+	}
 	unpark := func(n *blockNode) {
-		if b.index.NodeStatus(n).Parked() {
+		switch {
+		case b.headers.contains(n):
+			// The node of a kept header is not written to the
+			// block index.
+			n.status &^= statusParked
+		case b.index.NodeStatus(n).Parked():
 			b.index.UnsetStatusFlags(n, statusParked)
 		}
 	}
@@ -293,6 +330,13 @@ func (b *BlockChain) UnparkBlock(hash *chainhash.Hash) error {
 	}
 	for _, n := range descendants {
 		unpark(n)
+	}
+	for _, e := range b.headers.entries {
+		if e.node.status.Parked() &&
+			e.node.Ancestor(node.height) == node {
+
+			unpark(e.node)
+		}
 	}
 	b.refreshBestParked()
 	b.chainLock.Unlock()

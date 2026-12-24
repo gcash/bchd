@@ -17,6 +17,7 @@ import (
 	"github.com/gcash/bchd/chaincfg/chainhash"
 	"github.com/gcash/bchd/database"
 	"github.com/gcash/bchd/txscript"
+	"github.com/gcash/bchd/wire"
 	"github.com/gcash/bchutil"
 )
 
@@ -1185,4 +1186,137 @@ func TestParkingRestartAutoUnpark(t *testing.T) {
 	p.reopen(nil)
 	p.requireTip(last(branch), "auto-unparked on restart")
 	p.requireNoParkedMainChain()
+}
+
+// next returns n blocks on prev, a block at the passed height, without
+// processing them.  They differ from those of any other branch.
+func (p *parkingTest) next(prev *bchutil.Block, height int32, n int) []*bchutil.Block {
+	p.t.Helper()
+	salt := p.salt
+	p.salt++
+	blocks := make([]*bchutil.Block, 0, n)
+	for range n {
+		prev = procTestBlock(p.t, prev.MsgBlock(), height,
+			legacySubsidy(height+1, &p.params)-salt,
+			p.params.PowLimitBits, nil)
+		height++
+		blocks = append(blocks, prev)
+	}
+	return blocks
+}
+
+// keepHeaders gives the chain the headers of the blocks.
+func (p *parkingTest) keepHeaders(blocks []*bchutil.Block) {
+	p.t.Helper()
+	headers := make([]*wire.BlockHeader, 0, len(blocks))
+	for _, block := range blocks {
+		headers = append(headers, &block.MsgBlock().Header)
+	}
+	processHeaders(p.t, p.chain, 1, headers...)
+}
+
+// process processes the blocks.
+func (p *parkingTest) process(blocks ...*bchutil.Block) {
+	p.t.Helper()
+	for _, block := range blocks {
+		if _, _, err := p.chain.ProcessBlock(block, BFNone); err != nil {
+			p.t.Fatal(err)
+		}
+	}
+}
+
+// TestParkKeptHeader ensures parking a block whose header is kept leaves the
+// main chain it builds on alone and holds the block back once it arrives, and
+// that only the block itself is given as parked.
+func TestParkKeptHeader(t *testing.T) {
+	p := newParkingTest(t, upgrade2027Never, 10, func(c *Config) {
+		c.NoAutomaticUnparking = true
+	})
+	blocks := p.next(p.main[10], 10, 3)
+	p.keepHeaders(blocks)
+	status := func(block *bchutil.Block) ChainTipStatus {
+		t.Helper()
+		for _, tip := range p.chain.ChainTips() {
+			if tip.Hash == *block.Hash() {
+				return tip.Status
+			}
+		}
+		t.Fatalf("block %v is not a tip", block.Hash())
+		return 0
+	}
+
+	if err := p.chain.ParkBlock(blocks[2].Hash()); err != nil {
+		t.Fatal(err)
+	}
+	if got := status(blocks[2]); got != ChainTipParked {
+		t.Fatalf("parked header is %v", got)
+	}
+	if err := p.chain.UnparkBlock(blocks[2].Hash()); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.chain.ParkBlock(blocks[1].Hash()); err != nil {
+		t.Fatal(err)
+	}
+	if got := status(blocks[2]); got != ChainTipHeadersOnly {
+		t.Fatalf("header on a parked one is %v", got)
+	}
+	p.requireTip(p.main[10], "parked header")
+
+	p.process(blocks...)
+	p.requireTip(blocks[0], "block below the parked one")
+	p.requireStatus(blocks[1], true, false)
+	p.requireStatus(blocks[2], false, false)
+	if err := p.chain.UnparkBlock(blocks[2].Hash()); err != nil {
+		t.Fatal(err)
+	}
+	p.requireTip(blocks[2], "unparked chain")
+	p.requireNoParkedMainChain()
+}
+
+// TestUnparkKeptHeader ensures unparking a block whose header is kept unparks
+// the blocks it builds on, but no other branch, and that unparking a block
+// unparks the kept headers built on it.
+func TestUnparkKeptHeader(t *testing.T) {
+	noUnparking := func(c *Config) { c.NoAutomaticUnparking = true }
+	p := newParkingTest(t, upgrade2027Never, 10, noUnparking)
+	branch := p.mine(p.main[8], 3)
+	other := p.mine(branch[0], 1)
+	if err := p.chain.ParkBlock(other[0].Hash()); err != nil {
+		t.Fatal(err)
+	}
+	headers := p.next(last(branch), 11, 2)
+	p.keepHeaders(headers)
+	p.requireTip(p.main[10], "parked chain")
+
+	if err := p.chain.UnparkBlock(last(headers).Hash()); err != nil {
+		t.Fatal(err)
+	}
+	p.requireTip(last(branch), "unparked chain")
+	p.requireNoParkedMainChain()
+	p.requireStatus(other[0], true, false)
+
+	// The blocks on a header parked and then unparked through the block it
+	// builds on are connected.
+	if err := p.chain.ParkBlock(headers[0].Hash()); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.chain.UnparkBlock(last(branch).Hash()); err != nil {
+		t.Fatal(err)
+	}
+	p.process(headers[0])
+	p.requireTip(headers[0], "block of an unparked header")
+
+	// Neither writes the kept header to the block index.
+	for _, change := range []func(*chainhash.Hash) error{
+		p.chain.ParkBlock, p.chain.UnparkBlock,
+	} {
+		if err := change(headers[1].Hash()); err != nil {
+			t.Fatal(err)
+		}
+	}
+	p.reopen(noUnparking)
+	if p.chain.index.LookupNode(headers[1].Hash()) != nil {
+		t.Fatal("the kept header was written to the block index")
+	}
+	p.requireTip(headers[0], "reopened chain")
 }

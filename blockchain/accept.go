@@ -76,7 +76,7 @@ func (b *BlockChain) maybeAcceptBlock(block *bchutil.Block, prevHash *chainhash.
 	// on a side chain.  A block whose header is kept gets the kept header's
 	// node, which the kept headers built on it have as their parent, and a
 	// block being reconsidered keeps its node, which the blocks built on it
-	// have as theirs.
+	// have as theirs.  A kept header that was parked stays parked.
 	newNode := b.index.LookupNode(block.Hash())
 	if newNode == nil {
 		blockHeader := &block.MsgBlock().Header
@@ -85,7 +85,7 @@ func (b *BlockChain) maybeAcceptBlock(block *bchutil.Block, prevHash *chainhash.
 			newNode = newBlockNode(blockHeader, prevNode,
 				b.upgrade2027ActivationTime)
 		}
-		newNode.status = statusDataStored
+		newNode.status |= statusDataStored
 		if newNode.received == 0 {
 			newNode.received = uint32(time.Now().Unix())
 		}
