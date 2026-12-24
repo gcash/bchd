@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"path/filepath"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -91,6 +92,7 @@ func submitBlockHex(t *testing.T, trailing bool) string {
 type noTxSource struct{}
 
 func (noTxSource) LastUpdated() time.Time               { return time.Time{} }
+func (noTxSource) Changes() uint64                      { return 0 }
 func (noTxSource) MiningDescs() []*mining.TxDesc        { return nil }
 func (noTxSource) HaveTransaction(*chainhash.Hash) bool { return false }
 
@@ -566,7 +568,9 @@ func TestGBTLongPollReplies(t *testing.T) {
 	}()
 	var got reply
 	for wait := true; wait; {
-		state.NotifyBlockConnected(&chainhash.Hash{2})
+		state.Lock()
+		state.notifyLongPollers(&chainhash.Hash{2}, false)
+		state.Unlock()
 		select {
 		case got = <-done:
 			wait = false
@@ -650,5 +654,237 @@ func TestKnownBlockReasons(t *testing.T) {
 			t.Errorf("%s: proposal: got %v, %v, want %q", test.name,
 				res, err, test.proposal)
 		}
+	}
+}
+
+// countingTxSource is a mining.TxSource without transactions that counts
+// changes.
+type countingTxSource struct {
+	noTxSource
+	changes atomic.Uint64
+}
+
+func (s *countingTxSource) Changes() uint64 { return s.changes.Load() }
+
+// gbtTest is an RPC server that serves block templates.
+type gbtTest struct {
+	*testing.T
+	s   *rpcServer
+	src *countingTxSource
+}
+
+func newGbtTest(t *testing.T, chain *blockchain.BlockChain) *gbtTest {
+	timeSource := blockchain.NewMedianTime()
+	src := &countingTxSource{}
+	gen := mining.NewBlkTmplGenerator(&mining.Policy{BlockMaxSize: 1000000},
+		&chaincfg.RegressionNetParams, src, chain, timeSource,
+		txscript.NewSigCache(10), txscript.NewHashCache(10))
+	return &gbtTest{T: t, src: src, s: &rpcServer{
+		cfg:          rpcserverConfig{Chain: chain, Generator: gen},
+		gbtWorkState: newGbtWorkState(timeSource),
+	}}
+}
+
+// template returns the long poll ID of the template a caller gets.
+func (g *gbtTest) template() string {
+	g.Helper()
+	state := g.s.gbtWorkState
+	state.Lock()
+	defer state.Unlock()
+	if err := state.updateBlockTemplate(g.s, true); err != nil {
+		g.Fatal(err)
+	}
+	return encodeTemplateID(state.prevHash, state.lastGenerated)
+}
+
+// age makes the template older and returns its new long poll ID.
+func (g *gbtTest) age(by time.Duration) string {
+	state := g.s.gbtWorkState
+	state.Lock()
+	defer state.Unlock()
+	state.lastGenerated = state.lastGenerated.Add(-by)
+	return encodeTemplateID(state.prevHash, state.lastGenerated)
+}
+
+// longPoll starts a long poll and returns a channel that is closed once it is
+// answered.
+func (g *gbtTest) longPoll(id string) <-chan struct{} {
+	quit, done := make(chan struct{}), make(chan struct{})
+	ended := make(chan struct{})
+	g.Cleanup(func() {
+		close(quit)
+		<-ended
+	})
+	go func() {
+		defer close(ended)
+		_, err := handleGetBlockTemplateLongPoll(g.s, id, true, quit)
+		if err == nil {
+			close(done)
+		}
+	}()
+	return done
+}
+
+func (g *gbtTest) requireWaiting(what string, polls ...<-chan struct{}) {
+	g.Helper()
+	time.Sleep(200 * time.Millisecond)
+	for i, poll := range polls {
+		select {
+		case <-poll:
+			g.Fatalf("%s: long poll %d was answered", what, i)
+		default:
+		}
+	}
+}
+
+func (g *gbtTest) requireAnswered(what string, polls ...<-chan struct{}) {
+	g.Helper()
+	for i, poll := range polls {
+		select {
+		case <-poll:
+		case <-time.After(10 * time.Second):
+			g.Fatalf("%s: long poll %d was not answered", what, i)
+		}
+	}
+}
+
+// TestGBTRegeneratedForEveryChange ensures a template is replaced after 5
+// seconds for any change of the memory pool, also one in the same second as the
+// change before it.
+func TestGBTRegeneratedForEveryChange(t *testing.T) {
+	quietRPCLog(t)
+	g := newGbtTest(t, newTestChain(t))
+	g.src.changes.Add(1)
+	g.template()
+	id := g.age((gbtRegenerateSeconds + 1) * time.Second)
+	if got := g.template(); got != id {
+		t.Fatal("the template was replaced without a change")
+	}
+	g.src.changes.Add(1)
+	if got := g.template(); got == id {
+		t.Fatal("the template was not replaced after a change")
+	}
+}
+
+// TestGBTLongPollNewTransactions ensures a long poll is answered for new
+// transactions once its template is 60 seconds old, whether they came before or
+// after, and not when another caller has the template replaced before.
+func TestGBTLongPollNewTransactions(t *testing.T) {
+	quietRPCLog(t)
+	g := newGbtTest(t, newTestChain(t))
+
+	// Another caller has the template replaced.
+	g.template()
+	id := g.age((gbtRegenerateSeconds + 1) * time.Second)
+	first := g.longPoll(id)
+	g.requireWaiting("current template", first)
+	g.src.changes.Add(1)
+	g.s.gbtWorkState.NotifyMempoolTx()
+	if g.template() == id {
+		t.Fatal("the template was not replaced")
+	}
+	second := g.longPoll(id)
+	g.requireWaiting("replaced template", first, second)
+
+	// A transaction comes just before the template is old enough, and none
+	// after.
+	id = g.age((gbtLongPollSeconds - 3) * time.Second)
+	poll := g.longPoll(id)
+	g.requireWaiting("template 57 seconds old", poll)
+	g.src.changes.Add(1)
+	g.s.gbtWorkState.NotifyMempoolTx()
+	g.requireWaiting("template under 60 seconds old", poll)
+	g.requireAnswered("template 60 seconds old", poll)
+
+	// A transaction comes once the template is old enough.
+	g.template()
+	id = g.age(2 * gbtLongPollSeconds * time.Second)
+	poll = g.longPoll(id)
+	g.requireWaiting("old template without a change", poll)
+	g.src.changes.Add(1)
+	g.s.gbtWorkState.NotifyMempoolTx()
+	g.requireAnswered("transaction after 60 seconds", poll)
+}
+
+// TestGBTLongPollTipChanges ensures a long poll is answered when a block becomes
+// the tip, when the tip is parked or invalidated and no other block takes its
+// place, and when it is restored, but not for a block on a side chain.
+func TestGBTLongPollTipChanges(t *testing.T) {
+	quietRPCLog(t)
+	for name, remove := range map[string]func(*blockchain.BlockChain, *chainhash.Hash) error{
+		"park":       (*blockchain.BlockChain).ParkBlock,
+		"invalidate": (*blockchain.BlockChain).InvalidateBlock,
+	} {
+		t.Run(name, func(t *testing.T) {
+			blockchain.UseLogger(bchlog.Disabled)
+			mining.UseLogger(bchlog.Disabled)
+			t.Cleanup(func() {
+				blockchain.UseLogger(chanLog)
+				mining.UseLogger(minrLog)
+			})
+			db, err := database.Create("ffldb",
+				filepath.Join(t.TempDir(), "db"), wire.TestNet)
+			if err != nil {
+				t.Fatal(err)
+			}
+			t.Cleanup(func() { db.Close() })
+			chain, err := blockchain.New(&blockchain.Config{
+				DB:                   db,
+				ChainParams:          &chaincfg.RegressionNetParams,
+				TimeSource:           blockchain.NewMedianTime(),
+				ExcessiveBlockSize:   32000000,
+				NoAutomaticUnparking: true,
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			g := newGbtTest(t, chain)
+			g.s.ntfnMgr = newWsNotificationManager(g.s)
+			g.s.ntfnMgr.Start()
+			t.Cleanup(func() {
+				g.s.ntfnMgr.Shutdown()
+				g.s.ntfnMgr.WaitForShutdown()
+			})
+			chain.Subscribe(g.s.handleBlockchainNotification)
+			side := solvedBlock(t, chain, -1, nil)
+
+			poll := g.longPoll(g.template())
+			g.requireWaiting("current template", poll)
+			mineTestBlock(t, chain, nil)
+			g.requireAnswered("new tip", poll)
+
+			poll = g.longPoll(g.template())
+			g.requireWaiting("current template", poll)
+			tip := chain.BestSnapshot().Hash
+			if err := remove(chain, &tip); err != nil {
+				t.Fatal(err)
+			}
+			if height := chain.BestSnapshot().Height; height != 0 {
+				t.Fatalf("tip at height %d, want 0", height)
+			}
+			g.requireAnswered("tip moved back", poll)
+
+			poll = g.longPoll(g.template())
+			g.requireWaiting("template after the tip moved back", poll)
+			restore := chain.UnparkBlock
+			if name == "invalidate" {
+				restore = chain.ReconsiderBlock
+			}
+			if err := restore(&tip); err != nil {
+				t.Fatal(err)
+			}
+			if height := chain.BestSnapshot().Height; height != 1 {
+				t.Fatalf("tip at height %d, want 1", height)
+			}
+			g.requireAnswered("tip restored", poll)
+
+			poll = g.longPoll(g.template())
+			g.requireWaiting("template after the tip was restored", poll)
+			_, _, err = chain.ProcessBlock(side, blockchain.BFNone)
+			if err != nil {
+				t.Fatal(err)
+			}
+			g.requireWaiting("side chain block", poll)
+		})
 	}
 }

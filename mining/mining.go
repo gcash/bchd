@@ -67,6 +67,10 @@ type TxSource interface {
 	// removed from the source pool.
 	LastUpdated() time.Time
 
+	// Changes returns how many times a transaction was added to or removed
+	// from the source pool.
+	Changes() uint64
+
 	// MiningDescs returns a slice of mining descriptors for all the
 	// transactions in the source pool.
 	MiningDescs() []*TxDesc
