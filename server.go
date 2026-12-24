@@ -1209,6 +1209,11 @@ func (sp *serverPeer) processCompactBlock(msg *wire.MsgCmpctBlock) {
 			if score > 0 {
 				sp.server.Misbehaving(sp.Peer, score, reason)
 			}
+			// The block may be valid soon, so the headers after the
+			// tip are worth asking for again.
+			if rerr.ErrorCode == blockchain.ErrTimeTooNew {
+				sp.AllowRepeatedRequests()
+			}
 		}
 		sp.server.syncManager.QueueBlockError(&targetHash, sp.Peer)
 		return
