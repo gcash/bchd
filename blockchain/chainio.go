@@ -107,6 +107,17 @@ var (
 	// index was validated with.
 	upgrade2027TimeKeyName = []byte("upgrade2027activationtime")
 
+	// upgrade2027TipKeyName is the name of the db key used to store the
+	// hash of the best block along with the best chain state.  A release
+	// without the upgrade to 1-minute blocks updates only the state, so the
+	// two differ once such a release has moved the tip.
+	upgrade2027TipKeyName = []byte("upgrade2027tip")
+
+	// unvalidatedBlockKeyName is the name of the db key used to store the
+	// hash of the first main chain block past the activation block of the
+	// upgrade to 1-minute blocks that a release without it connected.
+	unvalidatedBlockKeyName = []byte("upgrade2027unvalidated")
+
 	// byteOrder is the preferred byte order used for serializing numeric
 	// fields for storage in the database.
 	byteOrder = binary.LittleEndian
@@ -1201,7 +1212,11 @@ func dbPutBestState(dbTx database.Tx, snapshot *BestState, workSum *big.Int) err
 	})
 
 	// Store the current best chain state into the database.
-	return dbTx.Metadata().Put(chainStateKeyName, serializedData)
+	meta := dbTx.Metadata()
+	if err := meta.Put(chainStateKeyName, serializedData); err != nil {
+		return err
+	}
+	return meta.Put(upgrade2027TipKeyName, snapshot.Hash[:])
 }
 
 // DBFetchBestHash uses an existing database transaction to return the hash of
@@ -1391,26 +1406,67 @@ func (b *BlockChain) upgrade2027TimeReached(activationTime uint64) bool {
 	return false
 }
 
-// warnPastUpgrade2027 warns when the main chain of a database without a stored
-// activation time has blocks past the activation block, which a release
-// without the upgrade validated by the old rules.
-//
-// This function MUST be called with the block index loaded and before the
-// chain is used.
-func (b *BlockChain) warnPastUpgrade2027() {
-	var first *blockNode
-	for n := b.bestChain.Tip(); n != nil && n.parent != nil &&
-		isUpgrade2027Active(n.parent); n = n.parent {
+// dbFetchNode returns the block of the index whose hash is stored under the
+// passed key, or nil when there is none.
+func (b *BlockChain) dbFetchNode(dbTx database.Tx, key []byte) *blockNode {
+	hash, err := chainhash.NewHash(dbTx.Metadata().Get(key))
+	if err != nil {
+		return nil
+	}
+	return b.index.LookupNode(hash)
+}
 
-		first = n
+// checkUnvalidatedBlocks warns while the main chain has blocks past the
+// activation block of the upgrade to 1-minute blocks that a release without
+// the upgrade connected, by the old rules.  The first of them is stored, so
+// the warning is repeated on every start until the main chain leaves it.
+//
+// This function MUST be called with the block index loaded, before the ABLA
+// state is and before the chain is used.
+func (b *BlockChain) checkUnvalidatedBlocks() error {
+	tip := b.bestChain.Tip()
+	var first *blockNode
+	err := b.db.Update(func(dbTx database.Tx) error {
+		meta := dbTx.Metadata()
+		first = b.dbFetchNode(dbTx, unvalidatedBlockKeyName)
+		if first != nil && !b.bestChain.Contains(first) {
+			first = nil
+		}
+
+		// The blocks up to the last tip stored with the upgrade were
+		// connected with it.  Without a stored tip, an ABLA
+		// configuration with the activation time shows that the
+		// database was last used with the upgrade.
+		validated := b.bestChain.Genesis()
+		if node := b.dbFetchNode(dbTx, upgrade2027TipKeyName); node != nil {
+			validated = lastCommonAncestor(tip, node)
+		} else if len(meta.Get(ablaConfigKeyName)) ==
+			len(b.serializeABLAConfig()) {
+
+			validated = tip
+		}
+
+		var found *blockNode
+		for n := tip; n != validated && isUpgrade2027Active(n.parent); n = n.parent {
+			found = n
+		}
+		if found != nil && (first == nil || found.height < first.height) {
+			first = found
+			err := meta.Put(unvalidatedBlockKeyName, first.hash[:])
+			if err != nil {
+				return err
+			}
+		}
+		return meta.Put(upgrade2027TipKeyName, tip.hash[:])
+	})
+	if err != nil || first == nil {
+		return err
 	}
-	if first == nil {
-		return
-	}
-	log.Warnf("The blocks from %v (height %d) on were stored by a release "+
-		"without the upgrade to 1-minute blocks.  If the node doesn't "+
-		"switch to the upgraded chain, run invalidateblock %v",
+	log.Warnf("The blocks from %v (height %d) on were connected by a "+
+		"release without the upgrade to 1-minute blocks.  If the node "+
+		"doesn't switch to the upgraded chain, run invalidateblock %v",
 		first.hash, first.height, first.hash)
+	return nil
 }
 
 // checkUpgrade2027Time stores the activation time of the upgrade to 1-minute
@@ -1430,9 +1486,6 @@ func (b *BlockChain) checkUpgrade2027Time() error {
 		effective := b.upgrade2027ActivationTime
 		if ok && stored == effective {
 			return nil
-		}
-		if !ok {
-			b.warnPastUpgrade2027()
 		}
 		if ok && b.upgrade2027TimeReached(min(stored, effective)) {
 			hint := fmt.Sprintf("start bchd with "+
@@ -1733,6 +1786,9 @@ func (b *BlockChain) initChainState(fastSync bool) error {
 	// The loaded block nodes took their intervals from the time in effect,
 	// so they match the stored statuses once the check passes.
 	if err := b.checkUpgrade2027Time(); err != nil {
+		return err
+	}
+	if err := b.checkUnvalidatedBlocks(); err != nil {
 		return err
 	}
 

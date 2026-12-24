@@ -5,9 +5,11 @@
 package blockchain
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -646,6 +648,124 @@ func TestBestHeaderParkedChain(t *testing.T) {
 	}
 }
 
+// updateMetadata changes the metadata of the database.
+func (p *parkingTest) updateMetadata(update func(database.Bucket) error) {
+	p.t.Helper()
+	err := p.db.Update(func(dbTx database.Tx) error {
+		return update(dbTx.Metadata())
+	})
+	if err != nil {
+		p.t.Fatal(err)
+	}
+}
+
+// asOldRelease leaves the database as a release without the upgrade to
+// 1-minute blocks does after it did what change does: with an ABLA
+// configuration without the activation time, and the other keys of the upgrade
+// as they were.
+func (p *parkingTest) asOldRelease(change func()) {
+	p.t.Helper()
+	var tip []byte
+	p.updateMetadata(func(meta database.Bucket) error {
+		tip = bytes.Clone(meta.Get(upgrade2027TipKeyName))
+		return nil
+	})
+	change()
+	p.updateMetadata(func(meta database.Bucket) error {
+		config := bytes.Clone(meta.Get(ablaConfigKeyName))
+		err := meta.Put(ablaConfigKeyName, config[:len(config)-8])
+		if err != nil {
+			return err
+		}
+		return meta.Put(upgrade2027TipKeyName, tip)
+	})
+}
+
+// requireUnvalidatedWarning opens the chain again and ensures that it warns of
+// blocks from the passed one on connected without the upgrade to 1-minute
+// blocks, or that it doesn't when first is nil.
+func (p *parkingTest) requireUnvalidatedWarning(what string, first *bchutil.Block) {
+	p.t.Helper()
+	logs := captureInfoLog(p.t)
+	p.reopen(nil)
+	const text = "release without the upgrade"
+	if first == nil {
+		if strings.Contains(logs.String(), text) {
+			p.t.Fatalf("%s: warned of validated blocks: %s", what,
+				logs.String())
+		}
+		return
+	}
+	want := fmt.Sprintf("The blocks from %v (height %d) on", first.Hash(),
+		p.node(first).height)
+	if !strings.Contains(logs.String(), want) ||
+		strings.Count(logs.String(), text) != 1 {
+
+		p.t.Fatalf("%s: got log %q, want one warning %q", what,
+			logs.String(), want)
+	}
+}
+
+// TestUnvalidatedBlocksWarning ensures that every start warns while the main
+// chain has blocks past the activation block that a release without the
+// upgrade to 1-minute blocks connected, and only then.
+func TestUnvalidatedBlocksWarning(t *testing.T) {
+	// Block 20 is the activation block.
+	p := newParkingTest(t, parkingActivation, 18, nil)
+	p.requireUnvalidatedWarning("before activation", nil)
+	p.asOldRelease(func() { p.main = append(p.main, p.mine(p.main[18], 2)...) })
+	p.requireUnvalidatedWarning("old release up to the activation block", nil)
+
+	// An old release that connects nothing leaves validated blocks.
+	p.main = append(p.main, p.mine(p.main[20], 2)...)
+	p.requireUnvalidatedWarning("validated blocks", nil)
+	p.asOldRelease(func() {})
+	p.requireUnvalidatedWarning("old release without new blocks", nil)
+
+	// Its blocks are reported from the first on, also after a second start
+	// and once validated blocks follow.
+	p.asOldRelease(func() { p.main = append(p.main, p.mine(p.main[22], 2)...) })
+	p.requireUnvalidatedWarning("old blocks", p.main[23])
+	p.requireUnvalidatedWarning("old blocks, second start", p.main[23])
+	p.main = append(p.main, p.mine(p.main[24], 2)...)
+	p.requireUnvalidatedWarning("validated blocks on old ones", p.main[23])
+	p.asOldRelease(func() { p.main = append(p.main, p.mine(p.main[26], 1)...) })
+	p.requireUnvalidatedWarning("old release again", p.main[23])
+
+	// The warning stops once the chain leaves them, and comes back with
+	// new ones.
+	if err := p.chain.InvalidateBlock(p.main[23].Hash()); err != nil {
+		t.Fatal(err)
+	}
+	p.requireTip(p.main[22], "invalidated")
+	p.requireUnvalidatedWarning("invalidated", nil)
+	valid := p.mine(p.main[22], 2)
+	p.requireUnvalidatedWarning("upgraded chain", nil)
+	var branch []*bchutil.Block
+	p.asOldRelease(func() {
+		if err := p.chain.InvalidateBlock(valid[0].Hash()); err != nil {
+			t.Fatal(err)
+		}
+		branch = p.mine(p.main[22], 3)
+	})
+	p.requireUnvalidatedWarning("old release on another branch", branch[0])
+
+	// A database without a stored tip that was last used with the upgrade
+	// has none, and one last used without it may have some from the first
+	// block after the activation block on.
+	forget := func(meta database.Bucket) error {
+		if err := meta.Delete(unvalidatedBlockKeyName); err != nil {
+			return err
+		}
+		return meta.Delete(upgrade2027TipKeyName)
+	}
+	p.updateMetadata(forget)
+	p.requireUnvalidatedWarning("no stored tip", nil)
+	p.asOldRelease(func() {})
+	p.updateMetadata(forget)
+	p.requireUnvalidatedWarning("no stored tip, old release", p.main[21])
+}
+
 // TestPreUpgradeDatabase ensures a database from a release without the upgrade
 // opens when its blocks passed the activation block, whether or not it has
 // blocks after it, and that the node can then follow the upgraded chain.
@@ -653,12 +773,13 @@ func TestPreUpgradeDatabase(t *testing.T) {
 	for _, after := range []int{0, 1, 6} {
 		t.Run(fmt.Sprint(after, " blocks after"), func(t *testing.T) {
 			p := newParkingTest(t, upgrade2027Never, int32(14+after), nil)
-			err := p.db.Update(func(dbTx database.Tx) error {
-				return dbTx.Metadata().Delete(upgrade2027TimeKeyName)
+			p.asOldRelease(func() {})
+			p.updateMetadata(func(meta database.Bucket) error {
+				if err := meta.Delete(upgrade2027TipKeyName); err != nil {
+					return err
+				}
+				return meta.Delete(upgrade2027TimeKeyName)
 			})
-			if err != nil {
-				t.Fatal(err)
-			}
 			p.params.Upgrade2027ActivationTime = uint64(p.node(p.main[14]).
 				CalcPastMedianTime().Unix())
 			p.reopen(nil)
