@@ -162,6 +162,15 @@ type TxDesc struct {
 	// it spends, so they are found once, when it is added.
 	dsProofPossible  bool
 	dsProofProtected bool
+
+	// spendsCoinbase is whether the transaction spends an output of a
+	// coinbase, which a reorganization can make immature or remove.
+	spendsCoinbase bool
+
+	// scriptFlags are the script flags the transaction last passed the
+	// checks with.  They are protected by the pool's lock, as they change
+	// when the transaction is checked again.
+	scriptFlags txscript.ScriptFlags
 }
 
 // orphanTx is normal transaction that references an ancestor transaction
@@ -544,6 +553,103 @@ func (mp *TxPool) Expire() int {
 	return n - len(mp.pool)
 }
 
+// Recheck removes the transactions that can't be mined in the next block of the
+// main chain any more, with the transactions that spend them, and returns how
+// many it removed.  It is for when the chain changed in a way that can make a
+// transaction invalid without confirming a double spend of it: a
+// reorganization can take back the time or the ticks its lock times or the
+// coinbases it spends had reached, or the script rules it was checked with.
+//
+// The other transactions stay as they are, so they keep their order and entry
+// times and are not announced again.  The double spend proofs of the removed
+// ones become orphans.
+//
+// This function is safe for concurrent access.
+func (mp *TxPool) Recheck() int {
+	mp.mtx.Lock()
+	defer mp.mtx.Unlock()
+
+	best := mp.cfg.BestSnapshot()
+	scriptFlags := mp.standardScriptFlags(best.Height+1, best.MedianTime)
+	n := len(mp.pool)
+	for hash, txDesc := range mp.pool {
+		err := mp.recheckTransaction(txDesc, best, scriptFlags)
+		if err == nil {
+			continue
+		}
+		var rerr RuleError
+		if !errors.As(err, &rerr) {
+			// The transaction wasn't found invalid.
+			log.Errorf("Failed to check transaction %v again: %v",
+				hash, err)
+			continue
+		}
+		log.Debugf("Removing transaction %v, which the next block can't "+
+			"hold any more: %v", hash, err)
+		mp.removeTransaction(txDesc.Tx, true)
+	}
+	return n - len(mp.pool)
+}
+
+// recheckTransaction returns an error when the passed transaction of the pool
+// can't be mined in the block after best, which has the passed script flags.
+// The outputs it spends are only looked up when something about them can have
+// changed, and its scripts only run again when the flags did, as a full pool is
+// checked under its lock.
+//
+// This function MUST be called with the mempool lock held (for writes).
+func (mp *TxPool) recheckTransaction(txDesc *TxDesc, best *blockchain.BestState, scriptFlags txscript.ScriptFlags) error {
+	tx := txDesc.Tx
+	flagsChanged := txDesc.scriptFlags != scriptFlags
+	if flagsChanged {
+		err := mp.checkTransactionAlone(tx, best, scriptFlags)
+		if err != nil {
+			return err
+		}
+	} else if !blockchain.IsFinalizedTransaction(tx,
+		best.TickSchedule.NextBlockTicks(), best.MedianTime,
+		best.Upgrade2027Active) {
+
+		return txRuleError(wire.RejectNonstandard, "bad-txns-nonfinal",
+			"transaction is not finalized in the next block")
+	}
+	if !flagsChanged && !txDesc.spendsCoinbase && !hasRelativeLock(tx) {
+		return nil
+	}
+
+	utxoView, err := mp.fetchInputUtxos(tx)
+	if err != nil {
+		return err
+	}
+	_, err = mp.checkTransactionInputs(tx, utxoView, best, scriptFlags)
+	if err != nil {
+		return err
+	}
+	if flagsChanged {
+		_, err := mp.checkTransactionScripts(tx, utxoView, scriptFlags)
+		if err != nil {
+			return err
+		}
+		txDesc.scriptFlags = scriptFlags
+	}
+	return nil
+}
+
+// hasRelativeLock returns whether an input of the transaction has a relative
+// lock time.  The version is compared as unsigned, as in the chain.
+func hasRelativeLock(tx *bchutil.Tx) bool {
+	msgTx := tx.MsgTx()
+	if uint32(msgTx.Version) < 2 {
+		return false
+	}
+	for _, txIn := range msgTx.TxIn {
+		if txIn.Sequence&wire.SequenceLockTimeDisabled == 0 {
+			return true
+		}
+	}
+	return false
+}
+
 // RemoveDoubleSpends removes all transactions which spend outputs spent by the
 // passed transaction from the memory pool.  Removing those transactions then
 // leads to removing all transactions which rely on them, recursively.  This is
@@ -569,7 +675,9 @@ func (mp *TxPool) RemoveDoubleSpends(tx *bchutil.Tx) {
 // helper for maybeAcceptTransaction.
 //
 // This function MUST be called with the mempool lock held (for writes).
-func (mp *TxPool) addTransaction(utxoView *blockchain.UtxoViewpoint, tx *bchutil.Tx, height int32, ticks int64, fee int64, isNew bool) *TxDesc {
+func (mp *TxPool) addTransaction(utxoView *blockchain.UtxoViewpoint, tx *bchutil.Tx, height int32, ticks int64, fee int64,
+	scriptFlags txscript.ScriptFlags, isNew bool) *TxDesc {
+
 	// Add the transaction to the pool and mark the referenced outpoints
 	// as spent by the pool.
 	txD := &TxDesc{
@@ -581,6 +689,14 @@ func (mp *TxPool) addTransaction(utxoView *blockchain.UtxoViewpoint, tx *bchutil
 			Fee:      fee,
 			FeePerKB: fee * 1000 / int64(tx.MsgTx().SerializeSize()),
 		},
+		scriptFlags: scriptFlags,
+	}
+	for _, txIn := range tx.MsgTx().TxIn {
+		entry := utxoView.LookupEntry(txIn.PreviousOutPoint)
+		if entry != nil && entry.IsCoinBase() {
+			txD.spendsCoinbase = true
+			break
+		}
 	}
 	if isNew {
 		txD.entrySeq = mp.nextEntrySeq
@@ -794,7 +910,7 @@ func (mp *TxPool) maybeAcceptTransaction(tx *bchutil.Tx, isNew, rejectDupOrphans
 
 	// Add to transaction pool.
 	txD := mp.addTransaction(result.utxoView, tx, result.bestHeight,
-		result.bestTicks, result.Fee, isNew)
+		result.bestTicks, result.Fee, result.scriptFlags, isNew)
 
 	// Check any orphan double spend proofs for the outputs it spends.
 	if !mp.cfg.DisableDSProofs {
