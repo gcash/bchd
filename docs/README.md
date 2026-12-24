@@ -8,6 +8,7 @@
       1. [Checkpoints and Initial Block Download](#Checkpoints)
       2. [Finalization and Deep Reorganizations](#Finalization)
       3. [Block Parking](#Parking)
+      4. [Upgrading or Downgrading Around the 1-Minute Block Activation](#Upgrade2027)
    3. [Controlling and Querying bchd via bchctl](#BchctlConfig)
    4. [Mining](#Mining)
    5. [Kubernetes](#Kubernetes)
@@ -144,13 +145,14 @@ The `getfinalizedblockhash` RPC returns the finalized block, and
 
 If the network reorganizes below the finalized block, for example after a chain
 split, the node stays on its own chain: it rejects the other chain's blocks
-without storing them and disconnects the peers that send them. To switch to
+without storing them, disconnects the peers that send them, and bans those that
+send its headers. To switch to
 the other chain, do one of the following:
 
 1. Call `invalidateblock` with the first block of the node's chain after the
    fork point. The node disconnects its chain back to the fork point, moves
    finalization back with it, and fetches the other chain from peers that
-   have it.
+   have it. Call `clearbanned` too, to lift the bans of those peers.
 2. Restart the node. This clears the finalized block until the finalization
    delay has passed again, so the node can switch to the other chain if it
    has more work. To turn finalization off entirely, start it with
@@ -207,11 +209,50 @@ noautomaticunparking=1
 Blocks parked before `noparkdeepreorg` was set stay parked until their chain
 has enough work. As Bitcoin Cash Node does, bchd chooses its chain again when it
 starts, so a parked chain that already has enough work when the node starts with
-automatic unparking turned back on is connected at once. The `unparkblock` RPC unparks a chain by hand, which is the only
-way a chain is unparked with `noautomaticunparking`, and `parkblock` parks a
-block by hand. While unparking is automatic, a block parked by hand is
+automatic unparking turned back on is connected at once.
+
+The `unparkblock` RPC unparks a chain by hand, which is the only way a chain is
+unparked with `noautomaticunparking`, and `parkblock` parks a block by hand.
+Both also take a block of which the node only has the header yet. Unparking it
+unparks the blocks it builds on. Parking it parks only that block once it
+arrives, and is forgotten if the node restarts before. `getchaintips` shows the
+tip of a parked chain as `parked`, and a header built on one as `headers-only`.
+While unparking is automatic, a block parked by hand is
 connected again at once, since the main chain then has no work past the fork,
 so `parkblock` is mostly useful together with `noautomaticunparking`.
+
+A few details differ from Bitcoin Cash Node. A chain that forks below the
+finalized block is passed over but not marked invalid, so the node can follow
+it once finalization moves back. A `finalizeblock` that fails restores the
+state before it, `invalidateblock` marks the blocks built on the block at once,
+and of chains with equal work the one whose tip's header arrived first is taken.
+
+<a name="Upgrade2027" />
+
+**2.2.4 Upgrading or Downgrading Around the 1-Minute Block Activation**
+
+A release without the upgrade rejects the 1-minute blocks after the activation
+block and may follow a chain of 10-minute blocks instead. A node upgraded after
+the activation, on chipnet November 2026 and on the other networks May 2027,
+keeps its data directory. While its main chain has blocks past the activation
+block that such a release connected, every start warns and names the first of
+them. If the node doesn't switch to the upgraded chain by itself:
+
+1. Call `invalidateblock` with the block the warning names, and
+   `reconsiderblock` with the first 1-minute block if it was marked invalid.
+2. Call `clearbanned` if the node has banned peers of the upgraded chain.
+   Without arguments it lifts the bans of `setban` too; `clearbanned false`
+   keeps those.
+
+Do this soon after the start. On an old chain more than 100 blocks past the
+activation block, a block that connects once the node has run for the
+finalization delay, two hours by default, finalizes old blocks past the
+activation, and the node then rejects the upgraded chain (see
+[Finalization](#Finalization)). `invalidateblock` still moves it off that chain.
+
+An older release can open the data directory of this one, but rebuilds every
+ABLA state, and can't follow the chain past the activation. Upgrading again
+rebuilds the states of the blocks past the activation.
 
 <a name="BchctlConfig" />
 
