@@ -178,13 +178,14 @@ func freePort(t *testing.T) int {
 // finalization at 6,000 ticks, also across the seam.
 //
 // The test needs a BCHN bitcoind with 1-minute block support at the path in
-// the BCHN_BITCOIND environment variable and is skipped without one:
+// the BCHN_BITCOIND environment variable.  It fails without one, since the
+// interop build tag already asks for it:
 //
-//	BCHN_BITCOIND=/path/to/bitcoind go test -tags interop -run TestBCHNInterop ./integration/
+//	BCHN_BITCOIND=/path/to/bitcoind go test -v -tags interop -run TestBCHNInterop ./integration/
 func TestBCHNInterop(t *testing.T) {
 	bitcoind := os.Getenv("BCHN_BITCOIND")
 	if bitcoind == "" {
-		t.Skip("BCHN_BITCOIND is not set")
+		t.Fatal("BCHN_BITCOIND is not set to the path of a BCHN bitcoind")
 	}
 
 	// A fixed activation time in the past.  The first blocks are mined

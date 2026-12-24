@@ -28,10 +28,11 @@ Confirm `TestSampleConfigEmbedded` passes (regenerating `bindata.go` with
 Build or point to a current Bitcoin Cash Node `bitcoind` binary with
 CHIP-2025-03 support, then run the interop suite multiple times to verify
 consensus, mining, header, and finalization parity across the activation seam
-without flakiness:
+without flakiness. The test fails if `BCHN_BITCOIND` is not set, and `-v` shows
+the activation block of each run:
 
 ```sh
-BCHN_BITCOIND=/path/to/bitcoind go test -tags interop -count=5 -run TestBCHNInterop ./integration/
+BCHN_BITCOIND=/path/to/bitcoind go test -v -tags interop -count=5 -run TestBCHNInterop ./integration/
 ```
 
 ## 3. Tempnet / chain replay (`-tags replay`)
