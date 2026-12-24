@@ -137,6 +137,7 @@ func TestScantxoutsetRequestGate(t *testing.T) {
 
 func TestScantxoutsetHandlerState(t *testing.T) {
 	s := &rpcServer{cfg: rpcserverConfig{ChainParams: &chaincfg.MainNetParams}}
+	s.cfg.Chain = newTestChain(t)
 	mgr := s.scanTxOutSetManager()
 
 	result, err := handleScantxoutset(s,
@@ -206,7 +207,9 @@ func TestScantxoutsetHandlerState(t *testing.T) {
 	}
 	ended := <-started
 	scan, ok := ended.result.(*btcjson.ScantxoutsetResult)
-	if !ok || scan.Success || scan.Unspents == nil || ended.err != nil {
+	if !ok || scan.Success || scan.Unspents == nil || ended.err != nil ||
+		scan.BestBlock != chaincfg.RegressionNetParams.GenesisHash.String() {
+
 		t.Fatalf("aborted scan: got %+v, %v", ended.result, ended.err)
 	}
 	result, err = handleScantxoutset(s,
@@ -462,14 +465,21 @@ func TestScantxoutsetScan(t *testing.T) {
 	}
 
 	// addr() finds vout 0.
+	tipHash := chain.BestSnapshot().Hash.String()
 	res := scan("addr(" + addr.EncodeAddress() + ")")
 	if !res.Success || len(res.Unspents) != 1 {
 		t.Fatalf("addr scan: %+v", res)
 	}
+	if res.Height != 102 || res.Ticks != 61200 || res.BestBlock != tipHash {
+		t.Errorf("addr scan at tip %d, ticks %d, %s, want 102, 61200, %s",
+			res.Height, res.Ticks, res.BestBlock, tipHash)
+	}
 	u := res.Unspents[0]
 	if u.Txid != spend.TxHash().String() || u.Vout != 0 ||
 		u.ScriptPubKey != hex.EncodeToString(pkhScript) ||
-		u.Amount != 0.001 || u.Height != 102 {
+		u.Amount != 0.001 || u.Coinbase || u.Height != 102 ||
+		u.Ticks != 61200 || u.BlockHash != tipHash ||
+		u.Confirmations != 1 || u.ConfirmationsTicks != 600 {
 		t.Errorf("addr unspent = %+v", u)
 	}
 	if res.TotalAmount != 0.001 {

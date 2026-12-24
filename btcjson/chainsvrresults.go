@@ -589,18 +589,26 @@ type GetTxOutResult struct {
 
 // ScantxoutsetUnspent models one unspent output found by scantxoutset.
 type ScantxoutsetUnspent struct {
-	Txid         string           `json:"txid"`
-	Vout         uint32           `json:"vout"`
-	ScriptPubKey string           `json:"scriptPubKey"`
-	Amount       float64          `json:"amount"`
-	Height       int32            `json:"height"`
-	TokenData    *TokenDataResult `json:"tokenData,omitempty"`
+	Txid               string           `json:"txid"`
+	Vout               uint32           `json:"vout"`
+	ScriptPubKey       string           `json:"scriptPubKey"`
+	Amount             float64          `json:"amount"`
+	Coinbase           bool             `json:"coinbase"`
+	Height             int32            `json:"height"`
+	Ticks              int64            `json:"ticks"`
+	BlockHash          string           `json:"blockhash"`
+	Confirmations      int64            `json:"confirmations"`
+	ConfirmationsTicks int64            `json:"confirmations_ticks"`
+	TokenData          *TokenDataResult `json:"tokenData,omitempty"`
 }
 
 // ScantxoutsetResult models the data returned by scantxoutset action "start".
 type ScantxoutsetResult struct {
 	Success           bool                  `json:"success"`
 	SearchedItems     int64                 `json:"searched_items"`
+	Height            int32                 `json:"height"`
+	Ticks             int64                 `json:"ticks"`
+	BestBlock         string                `json:"bestblock"`
 	Unspents          []ScantxoutsetUnspent `json:"unspents"`
 	TotalAmount       float64               `json:"total_amount"`
 	TokenTotalAmounts map[string]string     `json:"token_total_amounts,omitempty"`

@@ -6,6 +6,7 @@ package main
 
 import (
 	"bytes"
+	"encoding/hex"
 	"encoding/json"
 	"slices"
 	"testing"
@@ -391,6 +392,53 @@ func TestTxTickConfirmations(t *testing.T) {
 			if got := res.(*btcjson.GetTxOutResult).ConfirmationsTicks; got != want {
 				t.Errorf("%s: gettxout %d: confirmations_ticks %d, "+
 					"want %d", regime.name, height, got, want)
+			}
+		}
+	}
+}
+
+// TestScanTxOutSetTicks ensures scantxoutset gives the ticks of the tip and of
+// the block of each output, and its confirmations in ticks, on both sides of the
+// upgrade 2027 seam.
+func TestScanTxOutSetTicks(t *testing.T) {
+	for _, regime := range tickRegimes() {
+		s := newTickTestServer(t, regime)
+		hashes := []string{""}
+		var script []byte
+		for range 3 {
+			block := mineTestBlock(t, s.cfg.Chain, nil)
+			hashes = append(hashes, block.Hash().String())
+			script = block.MsgBlock().Transactions[0].TxOut[0].PkScript
+		}
+		const tip = 3
+
+		res, err := handleScantxoutset(s, newScanTxOutSetRequest("start",
+			[]btcjson.ScantxoutsetScanObject{{
+				Desc: "raw(" + hex.EncodeToString(script) + ")",
+			}}), nil)
+		if err != nil {
+			t.Fatalf("%s: %v", regime.name, err)
+		}
+		scan := res.(*btcjson.ScantxoutsetResult)
+		if scan.Height != tip || scan.Ticks != regime.ticks[tip] ||
+			scan.BestBlock != hashes[tip] || len(scan.Unspents) != tip {
+
+			t.Fatalf("%s: got %+v, want %d outputs at ticks %d",
+				regime.name, scan, tip, regime.ticks[tip])
+		}
+		for _, unspent := range scan.Unspents {
+			height := unspent.Height
+			wantConf := regime.ticks[tip] - regime.ticks[height] +
+				regime.targetTime[height]
+			if !unspent.Coinbase ||
+				unspent.Ticks != regime.ticks[height] ||
+				unspent.BlockHash != hashes[height] ||
+				unspent.Confirmations != int64(tip-height+1) ||
+				unspent.ConfirmationsTicks != wantConf {
+
+				t.Errorf("%s: output %+v, want ticks %d and "+
+					"confirmations_ticks %d", regime.name, unspent,
+					regime.ticks[height], wantConf)
 			}
 		}
 	}

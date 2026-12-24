@@ -180,6 +180,8 @@ func TestScanTxOutSetRPC(t *testing.T) {
 	if unspent.Txid != fundingTxID.String() || unspent.Vout != 1 ||
 		unspent.ScriptPubKey != p2pkHex ||
 		unspent.Amount != 0.5 || unspent.Height != fundingHeight ||
+		unspent.Ticks != int64(fundingHeight)*600 ||
+		unspent.Confirmations != 2 || unspent.ConfirmationsTicks != 1200 ||
 		unspent.TokenData != nil {
 		t.Errorf("raw unspent = %+v", unspent)
 	}

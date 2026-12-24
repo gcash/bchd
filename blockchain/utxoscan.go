@@ -6,8 +6,10 @@ package blockchain
 
 import (
 	"errors"
+	"fmt"
 	"math"
 
+	"github.com/gcash/bchd/chaincfg/chainhash"
 	"github.com/gcash/bchd/database"
 	"github.com/gcash/bchd/wire"
 )
@@ -50,12 +52,29 @@ type UtxoScanUnspent struct {
 	OutPoint  wire.OutPoint
 	Amount    int64
 	PkScript  []byte
-	Height    int32
+	Coinbase  bool
 	TokenData wire.TokenData
+
+	// Height, Ticks and BlockHash are those of the block holding the
+	// output.
+	Height    int32
+	Ticks     int64
+	BlockHash chainhash.Hash
+
+	// Confirmations and ConfirmationsTicks are the confirmations of that
+	// block, in blocks and in ticks, at the tip of the scan.
+	Confirmations      int32
+	ConfirmationsTicks int64
 }
 
 // UtxoScanResult is the result of a UTXO scan.
 type UtxoScanResult struct {
+	// Height, Ticks and BestBlock are those of the tip whose UTXO set was
+	// scanned.
+	Height    int32
+	Ticks     int64
+	BestBlock chainhash.Hash
+
 	Unspents      []UtxoScanUnspent
 	SearchedItems int64
 	Success       bool
@@ -102,7 +121,8 @@ const scanProgressInterval = 256
 // against a consistent snapshot of the UTXO set as of the tip at the start of
 // the call: the UTXO cache is flushed to disk while the chain lock is held and
 // a read-only database view is opened before the lock is released, so new
-// blocks can still connect while the scan walks the old snapshot.
+// blocks can still connect while the scan walks the old snapshot.  The heights,
+// ticks and confirmations of the result are those at that tip too.
 //
 // shouldAbort and progress may be nil.  progress receives a value from 0 to
 // 100.  When shouldAbort reports true the scan stops before the flush or at the
@@ -127,8 +147,9 @@ func (b *BlockChain) ScanUtxos(filter *UtxoScanFilter, shouldAbort func() bool, 
 			b.chainLock.Unlock()
 		}
 	}()
+	tip := b.bestChain.Tip()
 	if shouldAbort != nil && shouldAbort() {
-		return &UtxoScanResult{}, nil
+		return newUtxoScanResult(tip), nil
 	}
 	if err := b.flushUtxoCache(FlushRequired, b.stateSnapshot); err != nil {
 		return nil, err
@@ -143,7 +164,8 @@ func (b *BlockChain) ScanUtxos(filter *UtxoScanFilter, shouldAbort func() bool, 
 		b.chainLock.Unlock()
 
 		var scanErr error
-		result, scanErr = scanUtxoSet(dbTx, filter, shouldAbort, progress)
+		result, scanErr = scanUtxoSet(dbTx, tip, filter, shouldAbort,
+			progress)
 		return scanErr
 	})
 	if err != nil {
@@ -152,15 +174,23 @@ func (b *BlockChain) ScanUtxos(filter *UtxoScanFilter, shouldAbort func() bool, 
 	return result, nil
 }
 
-// scanUtxoSet walks the UTXO set bucketed in the passed database transaction
-// and returns the entries matching the filter.
-func scanUtxoSet(dbTx database.Tx, filter *UtxoScanFilter,
+// newUtxoScanResult returns the empty result of a scan of the UTXO set at tip.
+func newUtxoScanResult(tip *blockNode) *UtxoScanResult {
+	return &UtxoScanResult{
+		Height:    tip.height,
+		Ticks:     tip.ticks,
+		BestBlock: tip.hash,
+	}
+}
+
+// scanUtxoSet walks the UTXO set bucketed in the passed database transaction,
+// which is the one at tip, and returns the entries matching the filter.
+func scanUtxoSet(dbTx database.Tx, tip *blockNode, filter *UtxoScanFilter,
 	shouldAbort func() bool, progress func(int32)) (*UtxoScanResult, error) {
 
-	result := &UtxoScanResult{
-		Unspents: make([]UtxoScanUnspent, 0),
-		Success:  true,
-	}
+	result := newUtxoScanResult(tip)
+	result.Unspents = make([]UtxoScanUnspent, 0)
+	result.Success = true
 	bucket := dbTx.Metadata().Bucket(utxoSetBucketName)
 	if bucket == nil {
 		if progress != nil {
@@ -207,6 +237,14 @@ func scanUtxoSet(dbTx database.Tx, filter *UtxoScanFilter,
 		if outpoint == nil {
 			continue
 		}
+		// The nodes below the tip never change, so the chain lock isn't
+		// needed.
+		node := tip.Ancestor(entry.BlockHeight())
+		if node == nil {
+			return nil, AssertError(fmt.Sprintf("unspent output %v at "+
+				"height %d is above the tip at height %d", outpoint,
+				entry.BlockHeight(), tip.height))
+		}
 		pkScript := append([]byte(nil), entry.PkScript()...)
 		if tokenData.Commitment != nil {
 			tokenData.Commitment = append([]byte(nil),
@@ -216,8 +254,14 @@ func scanUtxoSet(dbTx database.Tx, filter *UtxoScanFilter,
 			OutPoint:  *outpoint,
 			Amount:    entry.Amount(),
 			PkScript:  pkScript,
-			Height:    entry.BlockHeight(),
+			Coinbase:  entry.IsCoinBase(),
 			TokenData: tokenData,
+
+			Height:             node.height,
+			Ticks:              node.ticks,
+			BlockHash:          node.hash,
+			Confirmations:      tip.height - node.height + 1,
+			ConfirmationsTicks: tip.ticks - node.ticks + blockInterval(node),
 		})
 	}
 	if result.Success && progress != nil {

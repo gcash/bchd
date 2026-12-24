@@ -12,6 +12,7 @@ import (
 	"path/filepath"
 	"reflect"
 	"testing"
+	"time"
 
 	"github.com/gcash/bchd/chaincfg"
 	"github.com/gcash/bchd/chaincfg/chainhash"
@@ -67,6 +68,14 @@ func TestScanUtxos(t *testing.T) {
 	}
 	putScanTestUtxos(t, chain, entries)
 
+	// The set has outputs of blocks up to numEntries, so the tip is there.
+	tip := chain.bestChain.Tip()
+	for range numEntries {
+		tip = newFakeNode(tip, 4, tip.bits,
+			time.Unix(tip.timestamp, 0).Add(time.Minute))
+	}
+	chain.bestChain.SetTip(tip)
+
 	needScript := makeScript(5)
 	wantTokenOp := wire.OutPoint{
 		Hash:  chainhash.Hash{byte(123), 0, 0x33},
@@ -113,7 +122,12 @@ func TestScanUtxos(t *testing.T) {
 			}
 		case bytes.Equal(unspent.PkScript, needScript):
 			foundScript = true
-			if unspent.Amount != 1005 || unspent.Height != 6 {
+			if unspent.Amount != 1005 || unspent.Height != 6 ||
+				unspent.Ticks != 3600 || unspent.Coinbase ||
+				unspent.BlockHash != tip.Ancestor(6).hash ||
+				unspent.Confirmations != numEntries-5 ||
+				unspent.ConfirmationsTicks != (numEntries-5)*600 {
+
 				t.Errorf("script unspent = %+v", unspent)
 			}
 		default:
@@ -135,6 +149,16 @@ func TestScanUtxos(t *testing.T) {
 	if !empty.Success || len(empty.Unspents) != 0 ||
 		empty.SearchedItems != numEntries {
 		t.Errorf("empty filter scan: %+v", empty)
+	}
+
+	// An output above the tip can't be of its set.
+	above := NewUtxoEntry(wire.NewTxOut(1, []byte{0x01, 0x02}, wire.TokenData{}),
+		numEntries+1, false)
+	putScanTestUtxos(t, chain, map[wire.OutPoint]*UtxoEntry{{}: above})
+	aboveFilter := &UtxoScanFilter{}
+	aboveFilter.AddScript(above.PkScript())
+	if result, err := chain.ScanUtxos(aboveFilter, nil, nil); err == nil {
+		t.Errorf("scan with an output above the tip: %+v", result)
 	}
 
 	// The abort callback is checked before the flush and every 8192 entries,
@@ -180,7 +204,10 @@ func TestScanUtxosAbortBeforeFlush(t *testing.T) {
 
 	result, err := r.chain.ScanUtxos(&UtxoScanFilter{},
 		func() bool { return true }, nil)
-	if err != nil || result.Success || result.SearchedItems != 0 {
+	if err != nil || result.Success || result.SearchedItems != 0 ||
+		result.BestBlock != tip || result.Height != 3 ||
+		result.Ticks != 1800 {
+
 		t.Fatalf("aborted scan: %+v, %v", result, err)
 	}
 	if r.chain.utxoCache.lastFlushHash == tip {
@@ -194,6 +221,43 @@ func TestScanUtxosAbortBeforeFlush(t *testing.T) {
 	}
 	if r.chain.utxoCache.lastFlushHash != tip {
 		t.Error("the scan did not flush the UTXO cache")
+	}
+}
+
+// TestScanUtxosTip checks that a scan gives the tip its UTXO set is of, and the
+// confirmations at that tip, when blocks connect while it walks the set.
+func TestScanUtxosTip(t *testing.T) {
+	p := newParkingTest(t, upgrade2027Never, 3, nil)
+	filter := &UtxoScanFilter{}
+	filter.AddScript(opTrueScript)
+
+	mined := false
+	result, err := p.chain.ScanUtxos(filter, nil, func(int32) {
+		if !mined {
+			mined = true
+			p.mine(p.main[3], 2)
+		}
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if height := p.chain.BestSnapshot().Height; height != 5 {
+		t.Fatalf("the tip is at height %d after the scan, want 5", height)
+	}
+	if result.BestBlock != *p.main[3].Hash() || result.Height != 3 ||
+		result.Ticks != 1800 || len(result.Unspents) != 3 {
+
+		t.Fatalf("scan: %+v, want 3 outputs at block 3", result)
+	}
+	for _, unspent := range result.Unspents {
+		if !unspent.Coinbase ||
+			unspent.BlockHash != *p.main[unspent.Height].Hash() ||
+			unspent.Ticks != int64(unspent.Height)*600 ||
+			unspent.Confirmations != 4-unspent.Height ||
+			unspent.ConfirmationsTicks != int64(4-unspent.Height)*600 {
+
+			t.Errorf("output %+v", unspent)
+		}
 	}
 }
 

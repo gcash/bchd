@@ -14,8 +14,11 @@ import (
 	"time"
 
 	"github.com/gcash/bchd/bchec"
+	"github.com/gcash/bchd/blockchain"
 	"github.com/gcash/bchd/chaincfg"
 	"github.com/gcash/bchd/chaincfg/chainhash"
+	"github.com/gcash/bchd/database"
+	_ "github.com/gcash/bchd/database/ffldb"
 	"github.com/gcash/bchd/txscript"
 	"github.com/gcash/bchutil"
 	"github.com/gcash/bchutil/base58"
@@ -576,7 +579,7 @@ func TestManagerState(t *testing.T) {
 }
 
 // TestManagerStartEnds checks that each of an abort, a caller that is gone and
-// a node shutdown ends a scan early.
+// a node shutdown ends a scan early, and that its result still names the tip.
 func TestManagerStartEnds(t *testing.T) {
 	params := &chaincfg.MainNetParams
 	root, err := hdkeychain.NewMaster(bytes.Repeat([]byte{7}, 32), params)
@@ -588,6 +591,22 @@ func TestManagerStartEnds(t *testing.T) {
 	addObjects := func(filter *Filter) error {
 		return filter.Add(ScanObject{Desc: "pkh(" + root.String() + "/*)",
 			Range: &keys})
+	}
+
+	regtest := &chaincfg.RegressionNetParams
+	db, err := database.Create("ffldb", t.TempDir(), regtest.Net)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	chain, err := blockchain.New(&blockchain.Config{
+		DB:                 db,
+		ChainParams:        regtest,
+		TimeSource:         blockchain.NewMedianTime(),
+		ExcessiveBlockSize: 32000000,
+	})
+	if err != nil {
+		t.Fatal(err)
 	}
 
 	for _, test := range []struct {
@@ -602,8 +621,10 @@ func TestManagerStartEnds(t *testing.T) {
 		gone := make(chan struct{})
 		ended := make(chan error, 1)
 		go func() {
-			result, err := m.Start(nil, params, addObjects, gone)
-			if err == nil && (result.Success || len(result.Unspents) != 0) {
+			result, err := m.Start(chain, params, addObjects, gone)
+			if err == nil && (result.Success || len(result.Unspents) != 0 ||
+				result.BestBlock != *regtest.GenesisHash) {
+
 				err = fmt.Errorf("result %+v", result)
 			}
 			ended <- err

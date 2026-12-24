@@ -685,10 +685,9 @@ func (m *Manager) Start(chain *blockchain.BlockChain, params *chaincfg.Params,
 		}
 	}
 	filter := &Filter{params: params, aborted: aborted}
-	if err := addObjects(filter); err != nil {
-		if errors.Is(err, errAborted) {
-			return &blockchain.UtxoScanResult{}, nil
-		}
+	// A scan aborted while its scripts are derived stops in ScanUtxos, which
+	// gives the tip.
+	if err := addObjects(filter); err != nil && !errors.Is(err, errAborted) {
 		return nil, err
 	}
 	return chain.ScanUtxos(&filter.utxos, aborted, m.progress.Store)

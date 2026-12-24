@@ -106,6 +106,7 @@ func TestScanTxOutSetGateAndState(t *testing.T) {
 	keys := int32(1000000)
 	ctx, cancel := context.WithCancel(scanPeerCtx("127.0.0.1"))
 	defer cancel()
+	s.chain = newAddrUnspentHarness(t).s.chain
 	ended := make(chan *pb.ScanTxOutSetResult, 1)
 	go func() {
 		resp, _ := s.ScanTxOutSet(ctx, &pb.ScanTxOutSetRequest{
@@ -131,6 +132,7 @@ func TestScanTxOutSetGateAndState(t *testing.T) {
 	}
 	cancel()
 	if result := <-ended; result == nil || result.Success {
+
 		t.Errorf("scan of a caller that is gone = %+v", result)
 	}
 
