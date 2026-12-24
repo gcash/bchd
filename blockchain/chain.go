@@ -316,6 +316,10 @@ type BlockChain struct {
 	pruneMode  bool
 	pruneDepth uint32
 
+	// prunedHeight is the stored prune height, 0 when the chain was never
+	// pruned.  It is protected by the chain lock.
+	prunedHeight int32
+
 	// isPruned is set to true if the chain was ever run in prune mode or fast
 	// sync mode.
 	isPruned bool
@@ -2085,12 +2089,18 @@ func (b *BlockChain) locateInventory(locator BlockLocator, hashStop *chainhash.H
 		}
 	}
 
-	// If we're in prune mode and the blocks that are being requested
-	// are below our prune depth then just return nil as we can't
-	// serve these blocks if requested.
-	if b.pruneMode && !headersOnly {
-		keep := b.bestChain.NodeByTickDepth(b.pruneTicks())
-		if keep != nil && startNode.height < keep.height {
+	// If the blocks that are being requested are below our prune depth, or
+	// were deleted when the node ran in prune mode before, then just return
+	// nil as we can't serve these blocks if requested.
+	if !headersOnly {
+		pruneHeight := b.prunedHeight
+		if b.pruneMode {
+			keep := b.bestChain.NodeByTickDepth(b.pruneTicks())
+			if keep != nil {
+				pruneHeight = max(pruneHeight, keep.height)
+			}
+		}
+		if startNode.height < pruneHeight {
 			return nil, 0
 		}
 	}
@@ -2554,7 +2564,8 @@ func (b *BlockChain) pruneTicks() int64 {
 //
 // This function MUST be called with the chain state lock held (for writes).
 func (b *BlockChain) prune() error {
-	return b.db.Update(func(tx database.Tx) error {
+	prunedHeight := b.prunedHeight
+	err := b.db.Update(func(tx database.Tx) error {
 		keep := b.bestChain.NodeByTickDepth(b.pruneTicks())
 		if keep == nil || keep.parent == nil {
 			return nil
@@ -2580,9 +2591,19 @@ func (b *BlockChain) prune() error {
 			}
 		}
 
-		// Put the prune height to the database
-		return dbPutPruneHeight(tx, uint32(keep.height))
+		// The prune height never goes down, as the blocks below it are
+		// gone.  The window can start below it when the chain gets
+		// 1-minute blocks, which it holds more of, by upgrading the node
+		// or by a reorganization.
+		pruneHeight = max(pruneHeight, uint32(keep.height))
+		prunedHeight = int32(pruneHeight)
+		return dbPutPruneHeight(tx, pruneHeight)
 	})
+	if err != nil {
+		return err
+	}
+	b.prunedHeight = prunedHeight
+	return nil
 }
 
 // ReIndexChainState will delete the UTXO database bucket and rebuild the UTXO
@@ -3251,7 +3272,12 @@ func New(config *Config) (*BlockChain, error) {
 		return nil, err
 	}
 
-	// Run an initial prune if prune mode is set
+	// Load the prune height, and run an initial prune if prune mode is set.
+	prunedHeight, pruneErr := b.PruneHeight()
+	if pruneErr != nil {
+		return nil, pruneErr
+	}
+	b.prunedHeight = prunedHeight
 	if b.pruneMode {
 		if err := b.Prune(); err != nil {
 			return nil, err

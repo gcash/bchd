@@ -180,3 +180,50 @@ func checkPruneWindow(t *testing.T, chain *BlockChain, blocks []*bchutil.Block,
 		}
 	}
 }
+
+// TestPruneHeightNeverLowered ensures the prune height stays, and no block below
+// it is offered, when a pruned node upgrades after the activation: its window
+// then holds more blocks than it kept.
+func TestPruneHeightNeverLowered(t *testing.T) {
+	prune := func(c *Config) { c.Prune, c.PruneDepth = true, 3 }
+	p := newParkingTest(t, upgrade2027Never, 40, prune)
+	before, err := p.chain.PruneHeight()
+	if err != nil || before != 37 {
+		t.Fatalf("prune height %d, %v, want 37", before, err)
+	}
+
+	p.asOldRelease(func() {})
+	p.updateMetadata(func(meta database.Bucket) error {
+		if err := meta.Delete(upgrade2027TipKeyName); err != nil {
+			return err
+		}
+		return meta.Delete(upgrade2027TimeKeyName)
+	})
+	p.params.Upgrade2027ActivationTime = uint64(
+		p.node(p.main[14]).CalcPastMedianTime().Unix())
+	p.reopen(prune)
+	if keep := p.chain.bestChain.NodeByTickDepth(p.chain.pruneTicks()); keep.height >= before {
+		t.Fatalf("the window starts at %d, not below %d", keep.height, before)
+	}
+	after, err := p.chain.PruneHeight()
+	if err != nil || after != before {
+		t.Fatalf("prune height %d after the upgrade, %v, want %d", after,
+			err, before)
+	}
+	requireOffered := func(what string) {
+		t.Helper()
+		for height, want := range map[int32]int{before - 1: 0, before: 3} {
+			hashes := p.chain.LocateBlocks(BlockLocator{
+				p.main[height].Hash()}, &chainhash.Hash{}, 500)
+			if len(hashes) != want {
+				t.Errorf("%s: %d blocks offered after block %d, want %d",
+					what, len(hashes), height, want)
+			}
+		}
+	}
+	requireOffered("after the upgrade")
+
+	// The blocks are still gone when the node stops pruning.
+	p.reopen(nil)
+	requireOffered("without pruning")
+}
