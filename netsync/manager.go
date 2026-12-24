@@ -641,8 +641,12 @@ func (sm *SyncManager) handleCheckSyncPeer() {
 
 	// Check if a majority of our sync peer candidates are at a greater height than our current sync peer.
 	// If they are, it is time to select a new peer, as ours is obviously behind.
+	// While the chain is current, a sync peer behind the tip is no reason: a
+	// peer that got a block from this node or another doesn't announce it
+	// back, so it can have the tip without this node knowing.
+	current := sm.current()
 	median := sm.medianSyncPeerCandidateBlockHeight(best.Height, parkedHeight)
-	if topBlock < median {
+	if topBlock < median && (!current || median > best.Height) {
 		sm.updateSyncPeer()
 		return
 	}
@@ -661,7 +665,8 @@ func (sm *SyncManager) handleCheckSyncPeer() {
 	// they make up a chain with less than the minimum chain work.  Then the
 	// sync peer can't bring this node to that work, and may be holding it on
 	// a low-work fork while it ignores other peers' block announcements.
-	haveAll := topBlock == best.Height && sm.chain.HasMinimumChainWork()
+	haveAll := (topBlock == best.Height || current && topBlock < best.Height) &&
+		sm.chain.HasMinimumChainWork()
 
 	if haveAll || sm.chain.UtxoCacheFlushInProgress() || (sm.fastSyncMode && best.Height == sm.lastCheckpoint().Height) {
 		// Update the time and violations to prevent disconnects.

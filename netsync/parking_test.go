@@ -5,6 +5,7 @@
 package netsync
 
 import (
+	"math/big"
 	"testing"
 
 	"github.com/gcash/bchd/blockchain"
@@ -103,7 +104,7 @@ func TestSyncPeerOnParkedChainKept(t *testing.T) {
 		{"all on the parked chain", 6, 6, true},
 		{"others above the parked chain", 5, 7, false},
 		{"sync peer on the parked chain, others above", 6, 7, false},
-		{"sync peer behind, others on the parked chain", 4, 6, false},
+		{"sync peer behind, others on the parked chain", 4, 6, true},
 	}
 	for _, test := range tests {
 		t.Run(test.name, func(t *testing.T) {
@@ -131,6 +132,56 @@ func TestSyncPeerOnParkedChainKept(t *testing.T) {
 				syncCandidate(t, h.sm, h.params, test.others)
 			}
 			setStalledSyncPeer(h.sm, peer)
+			h.sm.handleCheckSyncPeer()
+			kept := h.sm.syncPeer.Load() == peer && !isDisconnected(peer)
+			if kept != test.keep {
+				t.Fatalf("sync peer kept: %v, want %v", kept, test.keep)
+			}
+		})
+	}
+}
+
+// TestSyncPeerBehindTipKept ensures a sync peer the node knows no recent block
+// of is kept while the chain is current, as a peer doesn't announce a block it
+// got from this node or another, and is replaced when other peers are ahead
+// or the chain isn't current.
+func TestSyncPeerBehindTipKept(t *testing.T) {
+	tests := []struct {
+		name    string
+		current bool
+		others  int
+		height  int32 // of the others
+		keep    bool
+	}{
+		{"alone", true, 0, 0, true},
+		{"others at the tip", true, 2 * minSyncPeerMedianHeights, 5, true},
+		{"others ahead", true, 2 * minSyncPeerMedianHeights, 6, false},
+		{"alone, not current", false, 0, 0, false},
+		{"others at the tip, not current", false,
+			2 * minSyncPeerMedianHeights, 5, false},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			h := newRequestTestHarness(t)
+			for _, block := range h.chainOn(h.tip, 2, 4, 0) {
+				_, _, err := h.sm.chain.ProcessBlock(block,
+					blockchain.BFNone)
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			if !test.current {
+				h.params.MinimumChainWork = new(big.Int).Lsh(
+					big.NewInt(1), 128)
+			}
+			peer := syncCandidate(t, h.sm, h.params, 4)
+			for range test.others {
+				syncCandidate(t, h.sm, h.params, test.height)
+			}
+			setStalledSyncPeer(h.sm, peer)
+			if current := h.sm.current(); current != test.current {
+				t.Fatalf("current: %v, want %v", current, test.current)
+			}
 			h.sm.handleCheckSyncPeer()
 			kept := h.sm.syncPeer.Load() == peer && !isDisconnected(peer)
 			if kept != test.keep {
