@@ -96,7 +96,8 @@ type ChainTip struct {
 //     BLOCK_FAILED_MASK, or the tip is a kept header whose chain has such a
 //     block.
 //   - parked: the block or an ancestor between it and the main chain is parked
-//     (statusParked), BCHN's isOnParkedChain().
+//     (statusParked), BCHN's isOnParkedChain().  A kept header is only parked
+//     itself, as BCHN doesn't mark a header added on a parked block.
 //   - headers-only: the tip is a kept header, which BCHN keeps in its block
 //     index without data and BCHD in the header tree, or a block without data
 //     (no statusDataStored), as a fastsync header is; BCHN's
@@ -179,7 +180,7 @@ func (b *BlockChain) ChainTips() []ChainTip {
 		switch {
 		case b.headerChainInvalid(e.node):
 			addTip(e.node, ChainTipInvalid)
-		case onParkedChain(e.node):
+		case e.node.status.Parked():
 			addTip(e.node, ChainTipParked)
 		default:
 			addTip(e.node, ChainTipHeadersOnly)

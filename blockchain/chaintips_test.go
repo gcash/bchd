@@ -82,8 +82,9 @@ func TestChainTips(t *testing.T) {
 	parkedInvalid := sideNodeAt(parkedRoot, 12*time.Minute, statusDataStored|statusValidateFailed)
 	noData := sideNode(nodes[1], statusValid)
 
-	// Kept headers on the main chain's tip, on a parked block, and on a
-	// block found invalid after they were kept.
+	// Kept headers on the main chain's tip, on a parked block, which are
+	// not parked themselves, and on a block found invalid after they were
+	// kept.
 	onTip := testHeader(nodes[5].hash, after(nodes[5], 10*time.Minute),
 		bits, 0)
 	processHeaders(t, chain, 1, onTip)
@@ -111,7 +112,7 @@ func TestChainTips(t *testing.T) {
 		ChainTip{Hash: hashOf(onTip), Height: 6, Ticks: 3600, BranchLen: 1,
 			BranchLenTicks: 600, Status: ChainTipHeadersOnly},
 		ChainTip{Hash: hashOf(onParked), Height: 5, Ticks: 3000, BranchLen: 2,
-			BranchLenTicks: 1200, Status: ChainTipParked},
+			BranchLenTicks: 1200, Status: ChainTipHeadersOnly},
 		ChainTip{Hash: hashOf(kept2), Height: 5, Ticks: 3000, BranchLen: 3,
 			BranchLenTicks: 1800, Status: ChainTipInvalid},
 	)
