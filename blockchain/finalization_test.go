@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"math/big"
+	"math/rand"
 	"os"
 	"path/filepath"
 	"slices"
@@ -175,6 +176,7 @@ func TestFinalizationDelay(t *testing.T) {
 	}
 	chain.index.LookupNode(blocks[1].Hash()).received = 0
 	chain.index.LookupNode(blocks[2].Hash()).received = 0
+	chain.finalizeQueue = receiveQueue{}
 	chain.maybeFinalize(tip, time.Now().Unix())
 	if fin := chain.finalizedNode; fin == nil || fin.hash != *blocks[2].Hash() {
 		t.Fatalf("finalized %v, want block 2", fin)
@@ -732,5 +734,105 @@ func TestFindBlockToFinalizeBackwardClockStep(t *testing.T) {
 	got := chain.findBlockToFinalize(chain.bestChain.Tip(), now)
 	if got != nodes[5] {
 		t.Fatalf("backward clock step: finalized %v, want height 5", got)
+	}
+}
+
+// TestFinalizationSteps ensures that finding the block to finalize during a
+// long sync, with every block received within the finalization delay, looks at
+// each block a constant number of times rather than at all of them for each
+// new block, and that it finds the block a walk down from the candidate finds.
+func TestFinalizationSteps(t *testing.T) {
+	const (
+		blocks    = 20000
+		perSecond = 10
+		start     = int64(1700000000)
+	)
+	for _, delay := range []int64{600, 10000} {
+		chain := tickFinalizationChain(DefaultMaxReorgDepth,
+			time.Duration(delay)*time.Second, start)
+		node := chain.bestChain.Genesis()
+		var final int
+		for i := range blocks {
+			now := start + int64(i/perSecond)
+			node = newFakeNode(node, 1, 0, time.Unix(int64(i), 0))
+			node.received = uint32(now)
+			chain.bestChain.SetTip(node)
+			chain.maybeFinalize(node, now)
+			// Genesis has no receive time, so it is final at once.
+			if chain.finalizedNode != nil &&
+				chain.finalizedNode.height > 0 {
+
+				final++
+			}
+		}
+		if want := delay < blocks/perSecond; (final > 0) != want {
+			t.Fatalf("delay %d: finalized %v, want one %v", delay,
+				chain.finalizedNode, want)
+		}
+		if steps := chain.finalizeQueue.steps; steps > 3*blocks {
+			t.Fatalf("delay %d: %d steps for %d blocks", delay, steps,
+				blocks)
+		}
+	}
+}
+
+// TestFinalizationWalk ensures that the block to finalize is the one that a
+// walk down from the candidate finds, with a clock that steps back and
+// forward, blocks loaded from disk, reorganizations and a finalized block that
+// is moved up and back.
+func TestFinalizationWalk(t *testing.T) {
+	for seed := range int64(200) {
+		rnd := rand.New(rand.NewSource(seed))
+		now := int64(1700000000)
+		chain := tickFinalizationChain(3, 100*time.Second, now)
+		tip := chain.bestChain.Genesis()
+		for i := range 400 {
+			if rnd.Intn(20) == 0 {
+				// The tip never moves below the finalized block.
+				back := tip.height - rnd.Int31n(12)
+				if chain.finalizedNode != nil {
+					back = max(back, chain.finalizedNode.height)
+				}
+				tip = tip.Ancestor(max(back, 0))
+			}
+			switch rnd.Intn(30) {
+			case 0:
+				now -= rnd.Int63n(200)
+				chain.startTime = now - 100
+			case 1:
+				now += rnd.Int63n(200)
+			case 2:
+				chain.finalizedNode = tip.Ancestor(rnd.Int31n(
+					tip.height + 1))
+			case 3:
+				chain.finalizedNode = nil
+			default:
+				now += rnd.Int63n(10)
+			}
+			tip = newFakeNode(tip, 1, 0, time.Unix(int64(i), 0))
+			if rnd.Intn(50) != 0 {
+				tip.received = uint32(now)
+			}
+			chain.bestChain.SetTip(tip)
+
+			var want *blockNode
+			for n := tip.ancestorAtTickDepth(chain.maxReorgTicks); n != nil &&
+				(chain.finalizedNode == nil ||
+					n.height > chain.finalizedNode.height); n = n.parent {
+
+				if now >= int64(n.received)+100 {
+					want = n
+					break
+				}
+			}
+			if got := chain.findBlockToFinalize(tip, now); got != want {
+				t.Fatalf("seed %d, block %d: got %v, want %v", seed,
+					i, got, want)
+			}
+			// Skipping some leaves a found block unfinalized.
+			if rnd.Intn(10) != 0 {
+				chain.maybeFinalize(tip, now)
+			}
+		}
 	}
 }

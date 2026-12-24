@@ -211,6 +211,10 @@ type BlockChain struct {
 	finalizationDelay time.Duration
 	startTime         int64
 
+	// finalizeQueue finds the block to finalize.  It is protected by the
+	// chain lock.
+	finalizeQueue receiveQueue
+
 	// parkDeepReorg parks a block that would reorganize the chain more
 	// than one block deep, and automaticUnparking unparks its chain once
 	// it has enough work.

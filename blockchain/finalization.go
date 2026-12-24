@@ -6,6 +6,7 @@ package blockchain
 
 import (
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/gcash/bchd/chaincfg/chainhash"
@@ -33,7 +34,7 @@ const (
 // the finalization delay.  Blocks loaded from disk count as known since startup.
 // Nothing is finalized while the tip has less than the minimum chain work.
 //
-// This function MUST be called with the chain state lock held (for reads).
+// This function MUST be called with the chain state lock held (for writes).
 func (b *BlockChain) findBlockToFinalize(tip *blockNode, now int64) *blockNode {
 	if b.maxReorgTicks < 0 {
 		return nil
@@ -51,9 +52,6 @@ func (b *BlockChain) findBlockToFinalize(tip *blockNode, now int64) *blockNode {
 	if now < b.startTime+delay {
 		return nil
 	}
-	known := func(n *blockNode) bool {
-		return now >= int64(n.received)+delay
-	}
 
 	candidate := b.bestChain.nodeByTickDepth(b.maxReorgTicks)
 	if candidate == nil ||
@@ -61,16 +59,91 @@ func (b *BlockChain) findBlockToFinalize(tip *blockNode, now int64) *blockNode {
 
 		return nil
 	}
+	return b.finalizeQueue.newestKnown(candidate, b.finalizedNode, now-delay)
+}
 
-	// Walk down from the candidate to the finalized block, as Bitcoin Cash
-	// Node does, so a backward wall-clock step between two blocks does not
-	// stop an older block behind it from being finalized.
-	for node := candidate; node != nil && node != b.finalizedNode; node = node.parent {
-		if known(node) {
-			return node
+// receiveQueue finds the newest block received by a given time in a range of
+// the main chain that moves up with the tip.  During a sync the range holds
+// every block of the last finalization delay, so it is not walked for each new
+// block.
+//
+// The clock can step back between two blocks, so receive times can decrease
+// along the chain.  A block that has a newer one received no later than itself
+// is never the newest received by any time, so only the others are queued.
+// Their receive times increase with their height, and there is at most one for
+// each second.
+type receiveQueue struct {
+	// nodes are the queued blocks of the range, lowest first.
+	nodes []*blockNode
+
+	// base and top bound the range, from the block after the height base
+	// up to top.  There is no range while top is nil.
+	base int32
+	top  *blockNode
+
+	// steps counts the blocks looked at, for tests.
+	steps uint64
+}
+
+// newestKnown returns the newest block received by the passed time, in Unix
+// seconds, from candidate down to the block after finalized, or nil.
+// finalized is an ancestor of candidate, or nil when the range goes down to
+// genesis.
+func (q *receiveQueue) newestKnown(candidate, finalized *blockNode, by int64) *blockNode {
+	floor := int32(-1)
+	if finalized != nil {
+		floor = finalized.height
+	}
+
+	// Start over when the range no longer extends the last one, after a
+	// reorganization or when finalization moved back.
+	if q.top != nil && (floor < q.base ||
+		candidate.Ancestor(q.top.height) != q.top) {
+
+		q.nodes, q.top = nil, nil
+	}
+
+	// Collect the blocks to queue among those new to the range.  Nothing
+	// below a block received in time can be the newest one.
+	var added []*blockNode
+	base := floor
+	for n := candidate; n != nil && n != q.top && n.height > floor; n = n.parent {
+		q.steps++
+		if len(added) == 0 || n.received < added[len(added)-1].received {
+			added = append(added, n)
+		}
+		if int64(n.received) <= by {
+			q.nodes = nil
+			base = n.height - 1
+			break
 		}
 	}
-	return nil
+	if len(added) > 0 {
+		oldest := added[len(added)-1].received
+		for len(q.nodes) > 0 &&
+			q.nodes[len(q.nodes)-1].received >= oldest {
+
+			q.steps++
+			q.nodes = q.nodes[:len(q.nodes)-1]
+		}
+		slices.Reverse(added)
+		q.nodes = append(q.nodes, added...)
+	}
+	q.base, q.top = base, candidate
+
+	// Drop the blocks that are final, and those with a newer one that was
+	// received in time.
+	for len(q.nodes) > 0 && (q.nodes[0].height <= floor ||
+		len(q.nodes) > 1 && int64(q.nodes[1].received) <= by) {
+
+		q.steps++
+		q.nodes = q.nodes[1:]
+	}
+	if len(q.nodes) == 0 || int64(q.nodes[0].received) > by {
+		return nil
+	}
+	q.base = q.nodes[0].height - 1
+	return q.nodes[0]
 }
 
 // maybeFinalize finalizes the block found by findBlockToFinalize for the new
