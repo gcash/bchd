@@ -760,8 +760,8 @@ func TestBlockDownloadTimeoutInterval(t *testing.T) {
 }
 
 // TestBlockDownloadTimeoutUnknownHeader ensures a peer asked only for blocks
-// whose headers are unknown times out by the interval of the block after the
-// tip, a 10-minute block, though the best header is a 1-minute block.
+// whose headers are unknown times out by the interval of a 10-minute block,
+// though the best header is a 1-minute block.
 func TestBlockDownloadTimeoutUnknownHeader(t *testing.T) {
 	activation := uint64(time.Now().Unix() + 90)
 	h := newUpgradeRequestTestHarness(t, activation)

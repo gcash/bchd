@@ -71,9 +71,9 @@ func (s vectorSchedule) ticks(height int64) int64 {
 	return ticks + (height-from)*tau
 }
 
-// TestTimelockVectors runs the CHIP-2025-03 timelock vectors from fablous
-// 0c26633 against the lock time, sequence lock and coinbase maturity rules,
-// the time-mode lock times at the median time past the vector gives.
+// TestTimelockVectors runs the CHIP-2025-03 timelock vectors against the lock
+// time, sequence lock and coinbase maturity rules, the time-mode lock times at
+// the median time past the vector gives.
 // The schedules with at most one change to 60 ticks are also run through the
 // exported functions with a TickSchedule.  A coinbase is final whatever its
 // lock time only from the block after the activation block.
