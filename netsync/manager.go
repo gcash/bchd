@@ -2219,6 +2219,16 @@ func (sm *SyncManager) handleBlockchainNotification(notification *blockchain.Not
 		if sm.feeEstimator != nil {
 			_ = sm.feeEstimator.Rollback(block.Hash())
 		}
+
+	// The rules for the next block changed, and the blocks that did it are
+	// all connected or disconnected.  A transaction that can't be mined
+	// any more would keep those that spend the same outputs out of the
+	// memory pool.
+	case blockchain.NTNextBlockRulesChanged:
+		if n := sm.txMemPool.Recheck(); n > 0 {
+			log.Infof("Removed %d transactions the next block can't "+
+				"hold any more from the mempool", n)
+		}
 	}
 }
 
