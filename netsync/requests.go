@@ -101,6 +101,34 @@ func (sm *SyncManager) now() time.Time {
 	return time.Now()
 }
 
+// startHandling tells that the block handler starts to handle something, which
+// stops downloadClock.
+func (sm *SyncManager) startHandling() {
+	sm.handlingSince = sm.now()
+}
+
+// stopHandling tells that the block handler waits for something to handle
+// again, if it handled something.
+func (sm *SyncManager) stopHandling() {
+	if !sm.handlingSince.IsZero() {
+		sm.handlingTime += sm.now().Sub(sm.handlingSince)
+		sm.handlingSince = time.Time{}
+	}
+}
+
+// downloadClock returns the time block downloads are timed with, which stands
+// still while the block handler is busy.  The blocks that arrive meanwhile
+// wait for it, also those still unread behind another message of their peer,
+// so a long flush of the UTXO cache or reorganization would otherwise use up
+// the timeout of peers that delivered in time.
+func (sm *SyncManager) downloadClock() time.Time {
+	now := sm.handlingSince
+	if now.IsZero() {
+		now = sm.now()
+	}
+	return now.Add(-sm.handlingTime)
+}
+
 // announceTx handles the peer's announcement of a transaction that is not in
 // the memory pool.  It requests the transaction from the peer when no other
 // peer is asked for it and the main chain does not have it, and otherwise
@@ -217,7 +245,7 @@ func (sm *SyncManager) requestBlock(peer *peerpkg.Peer, state *peerSyncState,
 		sm.endBlockRequest(hash)
 	}
 	if len(state.blocksInFlight) == 0 {
-		state.downloadingSince = sm.now()
+		state.downloadingSince = sm.downloadClock()
 	}
 	state.blocksInFlight[*hash] = struct{}{}
 	if validHeader {
@@ -249,7 +277,7 @@ func (sm *SyncManager) endBlockRequest(hash *chainhash.Hash) {
 	}
 	if _, ok := state.blocksInFlight[*hash]; ok {
 		delete(state.blocksInFlight, *hash)
-		state.downloadingSince = sm.now()
+		state.downloadingSince = sm.downloadClock()
 	}
 }
 
@@ -311,8 +339,7 @@ func blockTimeout(interval time.Duration, others int) time.Duration {
 
 // inFlightInterval returns the target interval of the oldest block still
 // waited for from the peer, the one with the fewest ticks.  When the headers of
-// all of them are unknown it is that of a 10-minute block, as in BCHN, since
-// the time to process a block, which can flush the UTXO cache, counts too.
+// all of them are unknown it is that of a 10-minute block, as in BCHN.
 func (sm *SyncManager) inFlightInterval(peer *peerpkg.Peer,
 	state *peerSyncState) time.Duration {
 
@@ -331,7 +358,8 @@ func (sm *SyncManager) inFlightInterval(peer *peerpkg.Peer,
 
 // handleRequestTimeouts requests the transactions whose requests expired from
 // the next peers that announced them, and disconnects the peers that have
-// gone too long without delivering a block they were asked for, as BCHN does.
+// gone too long without delivering a block they were asked for, as BCHN does,
+// not counting the time the block handler was busy.
 // Their blocks are requested from other peers that announced them once the
 // peers are done.
 func (sm *SyncManager) handleRequestTimeouts() {
@@ -347,6 +375,7 @@ func (sm *SyncManager) handleRequestTimeouts() {
 	}
 	q.send()
 
+	downloadNow := sm.downloadClock()
 	validDownloads := 0
 	for _, state := range sm.peerStates {
 		if state.validBlocksInFlight > 0 {
@@ -362,7 +391,7 @@ func (sm *SyncManager) handleRequestTimeouts() {
 			others--
 		}
 		timeout := blockTimeout(sm.inFlightInterval(peer, state), others)
-		if now.Sub(state.downloadingSince) > timeout {
+		if downloadNow.Sub(state.downloadingSince) > timeout {
 			log.Infof("Timeout downloading blocks from peer %s -- "+
 				"disconnecting", peer)
 			peer.Disconnect()

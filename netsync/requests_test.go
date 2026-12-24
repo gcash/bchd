@@ -833,8 +833,7 @@ func TestBlockDownloadTimeoutKnownAndUnknownHeader(t *testing.T) {
 
 // TestBlockDownloadTimeoutUnknownHeaderActive ensures a peer asked only for
 // blocks whose headers are unknown times out by a 10-minute interval once the
-// block after the tip is a 1-minute block, as in BCHN, so that a long flush of
-// the UTXO cache while syncing doesn't disconnect the peer.
+// block after the tip is a 1-minute block, as in BCHN.
 func TestBlockDownloadTimeoutUnknownHeaderActive(t *testing.T) {
 	// The harness tip, block 1, is the activation block.
 	activation := uint64(chaincfg.RegressionNetParams.GenesisBlock.Header.
@@ -854,6 +853,53 @@ func TestBlockDownloadTimeoutUnknownHeaderActive(t *testing.T) {
 	if !isDisconnected(a) {
 		t.Fatal("peer asked for an unknown block still connected after " +
 			"a 10-minute interval")
+	}
+}
+
+// TestBlockDownloadTimeoutLongProcessing ensures the time the block handler
+// takes to process a block doesn't count for the timeouts of the other peers,
+// whose blocks wait for it meanwhile, and that the time after it does.
+func TestBlockDownloadTimeoutLongProcessing(t *testing.T) {
+	activation := uint64(time.Now().Unix() + 90)
+	h := newUpgradeRequestTestHarness(t, activation)
+	blocks := h.chainOn(h.tip, 2, 6, 0)
+	_, _, err := h.sm.chain.ProcessBlockHeaders(headersOf(blocks), 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// The second peer is asked for a 1-minute block, 30 seconds before the
+	// first one's block arrives, which takes 5 minutes to process.
+	a, b := h.peer(1), h.peer(2)
+	h.sm.requestBlock(a, h.sm.peerStates[a], blocks[0].Hash(), true)
+	h.sm.requestBlock(b, h.sm.peerStates[b], blocks[5].Hash(), true)
+	h.advance(30 * time.Second)
+	h.sm.chain.Subscribe(func(n *blockchain.Notification) {
+		if n.Type == blockchain.NTBlockConnected {
+			h.clock = h.clock.Add(5 * time.Minute)
+		}
+	})
+
+	// The block goes through the block handler, which has stopped before
+	// the test looks at the clock again.
+	h.sm.Start()
+	done := make(chan struct{}, 1)
+	h.sm.QueueBlock(blocks[0], a, done)
+	<-done
+	if err := h.sm.Stop(); err != nil {
+		t.Fatal(err)
+	}
+	if best := h.sm.chain.BestSnapshot(); best.Hash != *blocks[0].Hash() {
+		t.Fatal("the block was not connected")
+	}
+
+	h.advance(29 * time.Second)
+	if isDisconnected(b) {
+		t.Fatal("peer disconnected for the time another peer's block took")
+	}
+	h.advance(2 * time.Second)
+	if !isDisconnected(b) {
+		t.Fatal("peer still connected after its timeout")
 	}
 }
 

@@ -200,9 +200,9 @@ type headerNode struct {
 // about a peer.  The peer may send the blocks in requestedBlocks, but only
 // those in blocksInFlight are still waited for from it, since the others
 // arrived from other peers, validBlocksInFlight of them with validated
-// headers, and its download timer runs from downloadingSince.  The
-// transactions it announced while another peer was asked for them are in
-// announcedTxns.
+// headers, and its download timer runs from downloadingSince, a time of
+// downloadClock.  The transactions it announced while another peer was asked
+// for them are in announcedTxns.
 type peerSyncState struct {
 	syncCandidate       bool
 	requestQueue        []*wire.InvVect
@@ -300,6 +300,12 @@ type SyncManager struct {
 
 	// timeNow is the clock requests are timed with.
 	timeNow func() time.Time
+
+	// handlingSince is when the block handler started on what it handles
+	// now, zero while it waits, and handlingTime is how long it took for
+	// everything before.  The block downloads are not timed meanwhile.
+	handlingSince time.Time
+	handlingTime  time.Duration
 
 	// The following fields are used for headers-first mode.
 	headersFirstMode bool
@@ -1999,12 +2005,16 @@ func (sm *SyncManager) blockHandler() {
 
 out:
 	for {
+		sm.stopHandling()
 		select {
 		case <-ticker.C:
+			sm.startHandling()
 			sm.handleCheckSyncPeer()
 		case <-requestTicker.C:
+			sm.startHandling()
 			sm.handleRequestTimeouts()
 		case m := <-sm.msgChan:
+			sm.startHandling()
 			switch msg := m.(type) {
 			case *newPeerMsg:
 				sm.handleNewPeerMsg(msg.peer)
