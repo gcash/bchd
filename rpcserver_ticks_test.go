@@ -514,27 +514,6 @@ func TestMempoolTxTickConfirmations(t *testing.T) {
 	}
 }
 
-// TestUpgradeNetName ensures the upgrade_status name gives each network the
-// name other nodes give it.
-func TestUpgradeNetName(t *testing.T) {
-	for _, test := range []struct {
-		params *chaincfg.Params
-		want   string
-	}{
-		{&chaincfg.MainNetParams, "mainnet"},
-		{&chaincfg.TestNet3Params, "testnet"},
-		{&chaincfg.TestNet4Params, "test4net"},
-		{&chaincfg.ChipNetParams, "chipnet"},
-		{&chaincfg.RegressionNetParams, "regtestnet"},
-		{&chaincfg.SimNetParams, "simnet"},
-	} {
-		if got := upgradeNetName(test.params); got != test.want {
-			t.Errorf("%s: got %q, want %q", test.params.Name, got,
-				test.want)
-		}
-	}
-}
-
 // TestGetBlockTemplateMutableTime ensures getblocktemplate includes "time" in
 // mutable when mintime < maxtime and omits it when mintime == maxtime (the
 // transition floor where only mtp_prev + 1 is valid).

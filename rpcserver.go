@@ -38,6 +38,7 @@ import (
 	"github.com/gcash/bchd/chaincfg"
 	"github.com/gcash/bchd/chaincfg/chainhash"
 	"github.com/gcash/bchd/database"
+	"github.com/gcash/bchd/internal/upgradestatus"
 	"github.com/gcash/bchd/internal/utxoscan"
 	"github.com/gcash/bchd/mempool"
 	"github.com/gcash/bchd/mining"
@@ -2599,52 +2600,26 @@ func tipTargetTime(best *blockchain.BestState) int64 {
 	return best.TickSchedule.BlockInterval(best.Height)
 }
 
-// upgradeNetNames maps the networks whose upgrade_status names differ from
-// their parameter names to the names other nodes give them.
-var upgradeNetNames = map[string]string{
-	chaincfg.TestNet3Params.Name:      "testnet",
-	chaincfg.TestNet4Params.Name:      "test4net",
-	chaincfg.RegressionNetParams.Name: "regtestnet",
-}
-
-// upgradeNetName returns the network name in the upgrade_status name.
-func upgradeNetName(params *chaincfg.Params) string {
-	if name, ok := upgradeNetNames[params.Name]; ok {
-		return name
-	}
-	return params.Name
-}
-
 // upgrade2027Status returns the status of the upgrade to 1-minute blocks for
-// getblockchaininfo.  The upgrade has activated for the mempool once it
-// applies to the block after the tip.  The preactivation block is the last
-// 600-tick block of the chain that ends at the tip of best and the
-// postactivation block the first 60-tick one.
+// getblockchaininfo.  The block fields are null until the blocks exist.
 func upgrade2027Status(chain *blockchain.BlockChain, params *chaincfg.Params,
 	best *blockchain.BestState) *btcjson.UpgradeStatus {
 
-	status := &btcjson.UpgradeStatus{
-		Name:                 fmt.Sprintf("May 2027 Upgrade (%s)", upgradeNetName(params)),
-		MempoolActivated:     best.Upgrade2027Active,
-		MempoolActivationMTP: chain.Upgrade2027ActivationTime(),
+	status := upgradestatus.Upgrade2027(chain, params, best)
+	result := &btcjson.UpgradeStatus{
+		Name:                 status.Name,
+		MempoolActivated:     status.MempoolActivated,
+		MempoolActivationMTP: status.MempoolActivationMTP,
 	}
-	if !best.Upgrade2027Active {
-		return status
+	if block := status.PreActivation; block != nil {
+		result.BlockPreActivationHeight = &block.Height
+		result.BlockPreActivationHash = btcjson.String(block.Hash.String())
 	}
-	height, preHash, postHash := chain.Upgrade2027ActivationBlocks(&best.Hash)
-	if preHash == nil {
-		return status
+	if block := status.PostActivation; block != nil {
+		result.BlockPostActivationHeight = &block.Height
+		result.BlockPostActivationHash = btcjson.String(block.Hash.String())
 	}
-	preHashStr := preHash.String()
-	status.BlockPreActivationHeight = &height
-	status.BlockPreActivationHash = &preHashStr
-	if postHash != nil {
-		postHeight := height + 1
-		postHashStr := postHash.String()
-		status.BlockPostActivationHeight = &postHeight
-		status.BlockPostActivationHash = &postHashStr
-	}
-	return status
+	return result
 }
 
 // handleGetBlockCount implements the getblockcount command.
