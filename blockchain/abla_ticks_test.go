@@ -41,7 +41,8 @@ type chipABLAAfter struct {
 
 // chipABLAVectors holds tests/abla/abla_ticks.json of CHIP-2025-03.
 type chipABLAVectors struct {
-	Configs []struct {
+	Constants map[string]ablaNumber `json:"constants"`
+	Configs   []struct {
 		Name             string     `json:"name"`
 		DefaultBlockSize ablaNumber `json:"defaultBlockSize"`
 		FixedSize        bool       `json:"fixedSize"`
@@ -216,6 +217,51 @@ func TestABLATicksConfigs(t *testing.T) {
 	}
 	if checked != 6 {
 		t.Fatalf("checked %d configs, want 6", checked)
+	}
+}
+
+// TestABLANetworkConfigs ensures the ABLA parameters of each network are those
+// of its configuration in the CHIP-2025-03 vectors, with the rates that the
+// vectors give for all of them.  BCHD has no scalenet, and no vectors have
+// simnet.
+func TestABLANetworkConfigs(t *testing.T) {
+	v := loadChipABLAVectors(t)
+	networks := map[string]*chaincfg.Params{
+		"mainnet":  &chaincfg.MainNetParams,
+		"testnet3": &chaincfg.TestNet3Params,
+		"testnet4": &chaincfg.TestNet4Params,
+		"chipnet":  &chaincfg.ChipNetParams,
+		"regtest":  &chaincfg.RegressionNetParams,
+	}
+	var checked int
+	for _, c := range v.Configs {
+		params, ok := networks[c.Name]
+		if !ok {
+			continue
+		}
+		want := chaincfg.ABLAConstants{
+			Epsilon0:        uint64(c.Epsilon0),
+			Beta0:           uint64(c.Beta0),
+			N0:              params.ABLAConfig.N0,
+			GammaReciprocal: uint64(v.Constants["gammaReciprocal"]),
+			ZetaXB7:         uint64(v.Constants["zeta_xB7"]),
+			ThetaReciprocal: uint64(v.Constants["thetaReciprocal"]),
+			Delta:           uint64(v.Constants["delta"]),
+			FixedSize:       c.FixedSize,
+		}
+		if params.ABLAConfig != want {
+			t.Errorf("%s: ABLA parameters %+v, want %+v", c.Name,
+				params.ABLAConfig, want)
+		}
+		size := uint64(params.DefaultConsensusBlockSize)
+		if size != uint64(c.DefaultBlockSize) {
+			t.Errorf("%s: default block size %d, want %d", c.Name,
+				size, c.DefaultBlockSize)
+		}
+		checked++
+	}
+	if checked != len(networks) {
+		t.Fatalf("checked %d networks, want %d", checked, len(networks))
 	}
 }
 
