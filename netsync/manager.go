@@ -627,9 +627,16 @@ func (sm *SyncManager) handleCheckSyncPeer() {
 		return
 	}
 
+	// A peer that may only be on a parked chain the node has counts as
+	// being at the tip, as it has no block the node lacks.
+	best := sm.chain.BestSnapshot()
+	parkedHeight := sm.chain.BestParkedHeight()
+	topBlock := heightToSync(sm.topBlock(), best.Height, parkedHeight)
+
 	// Check if a majority of our sync peer candidates are at a greater height than our current sync peer.
 	// If they are, it is time to select a new peer, as ours is obviously behind.
-	if sm.topBlock() < sm.medianSyncPeerCandidateBlockHeight() {
+	median := sm.medianSyncPeerCandidateBlockHeight(best.Height, parkedHeight)
+	if topBlock < median {
 		sm.updateSyncPeer()
 		return
 	}
@@ -648,8 +655,7 @@ func (sm *SyncManager) handleCheckSyncPeer() {
 	// they make up a chain with less than the minimum chain work.  Then the
 	// sync peer can't bring this node to that work, and may be holding it on
 	// a low-work fork while it ignores other peers' block announcements.
-	best := sm.chain.BestSnapshot()
-	haveAll := sm.topBlock() == best.Height && sm.chain.HasMinimumChainWork()
+	haveAll := topBlock == best.Height && sm.chain.HasMinimumChainWork()
 
 	if haveAll || sm.chain.UtxoCacheFlushInProgress() || (sm.fastSyncMode && best.Height == sm.lastCheckpoint().Height) {
 		// Update the time and violations to prevent disconnects.
@@ -661,10 +667,22 @@ func (sm *SyncManager) handleCheckSyncPeer() {
 	sm.updateSyncPeer()
 }
 
+// heightToSync returns the height a peer at the passed height counts as when
+// looking for blocks to sync: that of the main chain's tip, bestHeight, when the
+// peer is above it but no higher than parkedHeight, the height of a parked
+// chain the node has and doesn't follow, and its own height otherwise.
+func heightToSync(height, bestHeight, parkedHeight int32) int32 {
+	if height > bestHeight && height <= parkedHeight {
+		return bestHeight
+	}
+	return height
+}
+
 // medianSyncPeerCandidateBlockHeight returns the median block height of sync peer candidates,
-// at or above our block height.
-func (sm *SyncManager) medianSyncPeerCandidateBlockHeight() int32 {
+// at or above our sync peer's height, as heightToSync counts them.
+func (sm *SyncManager) medianSyncPeerCandidateBlockHeight(bestHeight, parkedHeight int32) int32 {
 	heights := []int32{}
+	syncPeerHeight := heightToSync(sm.topBlock(), bestHeight, parkedHeight)
 
 	for peer, state := range sm.peerStates {
 		if !state.syncCandidate {
@@ -675,9 +693,10 @@ func (sm *SyncManager) medianSyncPeerCandidateBlockHeight() int32 {
 			continue
 		}
 
-		topBlock := max(peer.LastBlock(), peer.StartingHeight())
+		topBlock := heightToSync(max(peer.LastBlock(),
+			peer.StartingHeight()), bestHeight, parkedHeight)
 
-		if topBlock < sm.topBlock() {
+		if topBlock < syncPeerHeight {
 			continue
 		}
 

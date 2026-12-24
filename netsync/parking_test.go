@@ -84,3 +84,58 @@ func TestParkedChainPeer(t *testing.T) {
 		}
 	}
 }
+
+// TestSyncPeerOnParkedChainKept ensures the check of the sync peer counts a
+// peer no higher than a parked chain with more work as being at the tip.  Such
+// a sync peer has no block to send that the node lacks, so it is kept though it
+// sent none for a while, and a sync peer at the tip is not behind the others
+// when they may only be on the parked chain.
+func TestSyncPeerOnParkedChainKept(t *testing.T) {
+	tests := []struct {
+		name     string
+		syncPeer int32
+		others   int32
+		keep     bool
+	}{
+		{"sync peer on the parked chain", 6, 5, true},
+		{"sync peer above the parked chain", 7, 5, false},
+		{"others on the parked chain", 5, 6, true},
+		{"all on the parked chain", 6, 6, true},
+		{"others above the parked chain", 5, 7, false},
+		{"sync peer on the parked chain, others above", 6, 7, false},
+		{"sync peer behind, others on the parked chain", 4, 6, false},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			// The tip is block 5, and the parked chain ends with
+			// block 6.
+			h := newRequestTestHarness(t)
+			main := h.chainOn(h.tip, 2, 4, 0)
+			side := h.chainOn(main[0].MsgBlock(), 3, 4, 1)
+			for _, block := range append(main, side...) {
+				_, _, err := h.sm.chain.ProcessBlock(block,
+					blockchain.BFNone)
+				if err != nil {
+					t.Fatal(err)
+				}
+			}
+			best := h.sm.chain.BestSnapshot().Height
+			parked := h.sm.chain.BestParkedHeight()
+			if best != 5 || parked != 6 {
+				t.Fatalf("tip at height %d and parked chain at %d, "+
+					"want 5 and 6", best, parked)
+			}
+
+			peer := syncCandidate(t, h.sm, h.params, test.syncPeer)
+			for range 2 * minSyncPeerMedianHeights {
+				syncCandidate(t, h.sm, h.params, test.others)
+			}
+			setStalledSyncPeer(h.sm, peer)
+			h.sm.handleCheckSyncPeer()
+			kept := h.sm.syncPeer.Load() == peer && !isDisconnected(peer)
+			if kept != test.keep {
+				t.Fatalf("sync peer kept: %v, want %v", kept, test.keep)
+			}
+		})
+	}
+}
