@@ -297,7 +297,7 @@ func TestABLATicksLimits(t *testing.T) {
 func TestABLATicksStates(t *testing.T) {
 	v := loadChipABLAVectors(t)
 	configs := chipABLAConfigs(t, v)
-	var checked int
+	var checked, steps int
 	for _, test := range v.States {
 		config, ok := configs[test.Config]
 		if !ok {
@@ -334,6 +334,7 @@ func TestABLATicksStates(t *testing.T) {
 			if errs := state.IsValid(config); errs != nil {
 				t.Errorf("%s step %d: %s", test.Name, i, errs)
 			}
+			steps++
 		}
 		want := test.Expected
 		if state.controlBlockSize != uint64(want.Epsilon) ||
@@ -347,8 +348,9 @@ func TestABLATicksStates(t *testing.T) {
 		}
 		checked++
 	}
-	if checked != len(v.States)-1 {
-		t.Fatalf("checked %d of %d state vectors", checked, len(v.States))
+	if checked != 23 || steps != 42 {
+		t.Fatalf("checked %d state vectors with %d steps, want 23 and 42",
+			checked, steps)
 	}
 }
 
@@ -376,6 +378,9 @@ func TestABLATicksLookaheads(t *testing.T) {
 	v := loadChipABLAVectors(t)
 	configs := chipABLAConfigs(t, v)
 	mainnet := configs["mainnet"]
+	if len(v.Lookaheads) != 9 {
+		t.Fatalf("%d look-ahead vectors, want 9", len(v.Lookaheads))
+	}
 
 	type row struct {
 		name                 string
@@ -444,6 +449,7 @@ func TestABLATicksLookaheads(t *testing.T) {
 func TestABLATicksValidation(t *testing.T) {
 	v := loadChipABLAVectors(t)
 	mainnet := defaultABLAConfig(32000000, false)
+	var checked int
 	for _, test := range v.Validation.Config {
 		switch test.Name {
 		case "cfg_scaling_zero", "cfg_scaling_overflow":
@@ -473,6 +479,11 @@ func TestABLATicksValidation(t *testing.T) {
 			t.Errorf("%s: valid %v, want %v", test.Name, valid,
 				test.Accept)
 		}
+		checked++
+	}
+	if checked != 6 || len(v.Validation.State) != 12 {
+		t.Fatalf("%d config and %d state vectors, want 6 and 12", checked,
+			len(v.Validation.State))
 	}
 
 	for _, test := range v.Validation.State {
@@ -550,7 +561,7 @@ func TestABLATicksEquivalence(t *testing.T) {
 	if err != nil || len(files) == 0 {
 		t.Fatalf("no vectors: %v", err)
 	}
-	var ran int
+	var ran, rows int
 	for _, file := range files {
 		data, err := os.ReadFile(file)
 		if err != nil {
@@ -617,11 +628,13 @@ func TestABLATicksEquivalence(t *testing.T) {
 					"%+v %d", name, i, state, limit, next,
 					v.BlocksizeLimitForNextBlock)
 			}
+			rows++
 		}
 		ran++
 	}
-	if ran != 7 {
-		t.Fatalf("ran %d vector files, want 7", ran)
+	if ran != 7 || rows != 4223 {
+		t.Fatalf("ran %d vector files with %d rows, want 7 and 4223", ran,
+			rows)
 	}
 }
 

@@ -397,6 +397,9 @@ func TestCalcBlockSubsidyVectors(t *testing.T) {
 		var eras []subsidyEraVector
 		eras = append(eras, vectors.ErasLegacy...)
 		eras = append(eras, vectors.ErasActivation...)
+		if len(eras) != 68 {
+			t.Fatalf("%d era vectors, want 68", len(eras))
+		}
 		sums := make(map[string]int64)
 		for _, v := range eras {
 			s := schedule(v.Schedule)
@@ -434,6 +437,9 @@ func TestCalcBlockSubsidyVectors(t *testing.T) {
 		var cumulative []subsidyCumVector
 		cumulative = append(cumulative, vectors.CumulativeLegacy...)
 		cumulative = append(cumulative, vectors.CumulativeActivation...)
+		if len(cumulative) != 68 {
+			t.Fatalf("%d cumulative vectors, want 68", len(cumulative))
+		}
 		for _, v := range cumulative {
 			sums[v.Schedule] += sums[v.Schedule+"/"+v.Era]
 			s := schedule(v.Schedule)

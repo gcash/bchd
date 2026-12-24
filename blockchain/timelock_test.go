@@ -254,8 +254,8 @@ func TestTimelockVectors(t *testing.T) {
 		t.Errorf("checked %d coinbase rows at or below the activation "+
 			"block, want 18", coinbaseRows)
 	}
-	if ran == 0 {
-		t.Fatal("no vectors ran")
+	if ran != 113 {
+		t.Fatalf("checked %d rows, want 113", ran)
 	}
 }
 

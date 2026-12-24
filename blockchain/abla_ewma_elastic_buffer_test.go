@@ -70,6 +70,7 @@ func TestABLA(t *testing.T) {
 		TEMP_32_BIT_MAX_SAFE_BLOCKSIZE_LIMIT = limit
 	}(TEMP_32_BIT_MAX_SAFE_BLOCKSIZE_LIMIT)
 
+	var rows int
 	for _, file := range files {
 		data, err := os.ReadFile(file)
 		if err != nil {
@@ -82,6 +83,11 @@ func TestABLA(t *testing.T) {
 		if err := runABLATest(&test); err != nil {
 			t.Errorf("%s: %v", filepath.Base(file), err)
 		}
+		rows += len(test.TestVector)
+	}
+	if len(files) != 40 || rows != 3470 {
+		t.Fatalf("%d vector files with %d rows, want 40 and 3470",
+			len(files), rows)
 	}
 }
 
