@@ -789,8 +789,9 @@ func (b *BlockChain) CheckBlockForRelay(block *bchutil.Block) error {
 // which depend on its position within the block chain.
 //
 // The flags modify the behavior of this function as follows:
-//   - BFFastAdd: All checks except those involving comparing the header against
-//     the checkpoints and the finalized block are not performed.
+//   - BFFastAdd: The difficulty bits and the median time past are not checked.
+//     The finalized block, the checkpoints, the block version and the latest
+//     accepted time still are.
 //
 // This function MUST be called with the chain state lock held (for writes).
 func (b *BlockChain) checkBlockHeaderContext(header *wire.BlockHeader, prevNode *blockNode, flags BehaviorFlags) error {

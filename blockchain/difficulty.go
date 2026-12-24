@@ -323,9 +323,13 @@ func (b *BlockChain) calcAsertRequiredDifficulty(lastNode *blockNode, anchorBloc
 // target and interval (anchorTarget, anchorInterval), the elapsed seconds
 // since the anchor block's parent (tDelta), the ticks since the anchor block
 // up to the block's parent (tickDelta >= 0), the half-life in seconds
-// (halfLife > 0), and the network proof-of-work limit (powLimit).  Callers
-// must pass non-nil anchorTarget and powLimit, and positive anchorInterval,
-// nextInterval, and halfLife.  The returned target is clamped to [1, powLimit].
+// (halfLife > 0), and the network proof-of-work limit (powLimit).
+//
+// Callers must pass positive anchorTarget, powLimit, anchorInterval,
+// nextInterval and halfLife.  The larger of the two intervals must be a
+// multiple of the smaller one, as the target is scaled by their integer
+// quotient.  These are not checked.  The returned target is clamped to
+// [1, powLimit].
 func CalcAsertTarget(anchorTarget *big.Int, anchorInterval, nextInterval,
 	tDelta, tickDelta, halfLife int64, powLimit *big.Int) *big.Int {
 

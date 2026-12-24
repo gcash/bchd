@@ -38,9 +38,10 @@ func unparkRequiredWork(tipWork, forkWork *big.Int, tickDepth int64) *big.Int {
 
 // legacyUnparkRequiredWork returns the work a parked chain must exceed to be
 // unparked before the upgrade to 1-minute blocks applies to the tip, as in
-// Bitcoin Cash Node.  A tip 1, 2 or 3 blocks past the fork asks for half a
-// block's work more, half of the first block's at depth 2 and of the first
-// two blocks' at depth 3, and a deeper tip for twice its work since the fork.
+// Bitcoin Cash Node.  A tip 1 or 2 blocks past the fork asks for half of the
+// first block's work more, a tip 3 blocks past it for half of the first two
+// blocks', which is about one block's, and a deeper tip for twice its work
+// since the fork.
 func legacyUnparkRequiredWork(tip, fork *blockNode) *big.Int {
 	extra := tip
 	switch tip.height - fork.height {
