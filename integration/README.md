@@ -13,10 +13,11 @@ Run them with `go test -tags rpctest ./integration/...`, and again with
 
 `TestBCHNInterop` (build tag `interop`) runs bchd beside a Bitcoin Cash Node
 regtest node, mines across the seam of the 1-minute block upgrade on both and
-checks that they agree.  It needs a `bitcoind` with 1-minute block support:
+checks that they agree.  It needs a `bitcoind` with 1-minute block support, and
+fails without one:
 
 ```bash
-$ BCHN_BITCOIND=/path/to/bitcoind go test -tags interop -run TestBCHNInterop ./integration/
+$ BCHN_BITCOIND=/path/to/bitcoind go test -v -tags interop -run TestBCHNInterop ./integration/
 ```
 
 ## License
