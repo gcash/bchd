@@ -301,7 +301,7 @@ var helpDescsEnUS = map[string]string{
 	"getblockchaininforesult-chain":                 "The name of the chain the daemon is on (testnet, mainnet, etc)",
 	"getblockchaininforesult-blocks":                "The number of blocks in the best known chain",
 	"getblockchaininforesult-blocks_ticks":          "The ticks (seconds) of the best block: the sum of the target intervals of the blocks up to and including it",
-	"getblockchaininforesult-headers":               "The height of the best header: of the block with the most work among the tip and the blocks whose validated headers the node keeps until the blocks arrive, leaving out a chain with an invalid block",
+	"getblockchaininforesult-headers":               "The height of the best header: of the block with the most work among the tip, the best parked chain and the blocks whose validated headers the node keeps until the blocks arrive, leaving out a chain with an invalid block",
 	"getblockchaininforesult-headers_ticks":         "The ticks (seconds) of the best header: the sum of the target intervals of the blocks up to and including it",
 	"getblockchaininforesult-target_time":           "The target time in seconds used to mine the best block",
 	"getblockchaininforesult-next_target_time":      "The target time in seconds which will be used for the next block",
