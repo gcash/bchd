@@ -129,21 +129,17 @@ func TestUpgrade2027CoinbaseMaturity(t *testing.T) {
 		t.Fatalf("chain height is %d, want 1001", tip)
 	}
 	activation, err := h.upgrade2027Height(tipHash, tip)
-	if err != nil || activation < 1 || activation > 4 {
-		t.Fatalf("activation block at %d (%v), want one before "+
-			"block 5", activation, err)
+	if err != nil || activation != 1 {
+		t.Fatalf("activation block at %d (%v), want 1", activation, err)
 	}
-	lastMature := h.lastMatureCoinbase(tip)
-	wantLast := (540*activation + 60) / 600
-	if lastMature != wantLast {
-		t.Fatalf("last mature coinbase at %d, want %d", lastMature,
-			wantLast)
-	}
-	if got := h.ConfirmedBalance(); got != bchutil.Amount(lastMature)*
-		50*bchutil.SatoshiPerBitcoin {
 
-		t.Fatalf("confirmed balance %v with %d mature coinbases", got,
-			lastMature)
+	// The tip is at tick 600 + 1000*60 = 60600, so the coinbases up to tick
+	// 600 are mature: only that of block 1, which pays 50 BCH.
+	if got := h.lastMatureCoinbase(tip); got != 1 {
+		t.Fatalf("last mature coinbase at %d, want 1", got)
+	}
+	if got := h.ConfirmedBalance(); got != 5000000000 {
+		t.Fatalf("confirmed balance %v, want 50 BCH", got)
 	}
 
 	addr, err := h.NewAddress()

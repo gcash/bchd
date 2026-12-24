@@ -13,7 +13,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/gcash/bchd/blockchain"
 	"github.com/gcash/bchd/chaincfg"
 	"github.com/gcash/bchd/chaincfg/chainhash"
 	"github.com/gcash/bchd/txscript"
@@ -28,24 +27,20 @@ func init() {
 	wire.SetLimits(fixedExcessiveBlockSize)
 }
 
-// coinbaseSubsidies returns the subsidies of the blocks from height 1 to the
-// passed height: 50 BCH each, or 5 BCH after the upgrade to 1-minute blocks.
-func coinbaseSubsidies(t *testing.T, h *Harness, height int32) bchutil.Amount {
-	var total bchutil.Amount
-	for prevHeight := int32(0); prevHeight < height; prevHeight++ {
-		hash, err := h.Node.GetBlockHash(int64(prevHeight))
-		if err != nil {
-			t.Fatalf("unable to get block hash: %v", err)
-		}
-		sched, err := h.TickSchedule(hash, prevHeight)
-		if err != nil {
-			t.Fatalf("unable to get tick schedule: %v", err)
-		}
-		subsidy := blockchain.CalcBlockSubsidy(sched.NextBlockTicks(),
-			sched.BlockInterval(prevHeight+1), h.ActiveNet)
-		total += bchutil.Amount(subsidy)
+// checkSetUpBalance checks the wallet balance of a harness right after SetUp:
+// never when it doesn't activate 1-minute blocks, and past when it does.  The
+// first block a harness mines has the time of the wall clock, and with the
+// genesis block a median time past of the same, so block 1 is the activation
+// block of any time in the past.
+func checkSetUpBalance(t *testing.T, h *Harness, never, past bchutil.Amount) {
+	t.Helper()
+	want := never
+	if h.upgrade2027Time <= uint64(time.Now().Unix()) {
+		want = past
 	}
-	return total
+	if got := h.ConfirmedBalance(); got != want {
+		t.Fatalf("wallet balance is %v, want %v", got, want)
+	}
 }
 
 func testSendOutputs(r *Harness, t *testing.T) {
@@ -516,12 +511,9 @@ func testMemWalletReorg(r *Harness, t *testing.T) {
 
 	// The internal wallet of this harness should now have the coinbases
 	// of the first 5 blocks.
-	expectedBalance := coinbaseSubsidies(t, harness, 5)
-	walletBalance := harness.ConfirmedBalance()
-	if expectedBalance != walletBalance {
-		t.Fatalf("wallet balance incorrect: expected %v, got %v",
-			expectedBalance, walletBalance)
-	}
+	// Without the upgrade they pay 5*50 = 250 BCH.  With it block 1 pays 50
+	// BCH and the 60-tick blocks after it 5 BCH: 50 + 4*5 = 70 BCH.
+	checkSetUpBalance(t, harness, 25000000000, 7000000000)
 
 	// Now connect this local harness to the main harness then wait for
 	// their chains to synchronize.
@@ -536,8 +528,8 @@ func testMemWalletReorg(r *Harness, t *testing.T) {
 	// The original wallet should now have a balance of 0 BCH as its entire
 	// chain should have been decimated in favor of the main harness'
 	// chain.
-	expectedBalance = bchutil.Amount(0)
-	walletBalance = harness.ConfirmedBalance()
+	expectedBalance := bchutil.Amount(0)
+	walletBalance := harness.ConfirmedBalance()
 	if expectedBalance != walletBalance {
 		t.Fatalf("wallet balance incorrect: expected %v, got %v",
 			expectedBalance, walletBalance)
@@ -646,13 +638,10 @@ func TestMain(m *testing.M) {
 
 func TestHarness(t *testing.T) {
 	// We should have the coinbases of the first numMatureOutputs blocks
-	// as mature unspendable outputs.
-	expectedBalance := coinbaseSubsidies(t, mainHarness, numMatureOutputs)
-	harnessBalance := mainHarness.ConfirmedBalance()
-	if harnessBalance != expectedBalance {
-		t.Fatalf("expected wallet balance of %v instead have %v",
-			expectedBalance, harnessBalance)
-	}
+	// as mature unspendable outputs.  Without the upgrade the 25 blocks pay
+	// 25*50 = 1250 BCH.  With it block 1 pays 50 BCH and the 60-tick blocks
+	// after it 5 BCH: 50 + 24*5 = 170 BCH.
+	checkSetUpBalance(t, mainHarness, 125000000000, 17000000000)
 
 	// Current tip should be at a height of numMatureOutputs plus the
 	// required number of blocks for coinbase maturity.
