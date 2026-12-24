@@ -34,14 +34,22 @@ const (
 	// NTBlockDisconnected indicates the associated block was disconnected
 	// from the main chain.
 	NTBlockDisconnected
+
+	// NTNextBlockRulesChanged indicates that a transaction that was valid
+	// for the next block of the main chain can be invalid now though no
+	// block spent its inputs, as blocks were disconnected or the interval
+	// between blocks changed.  It is sent once for a reorganization, after
+	// the notifications of its blocks, also when it stopped half way.
+	NTNextBlockRulesChanged
 )
 
 // notificationTypeStrings is a map of notification types back to their constant
 // names for pretty printing.
 var notificationTypeStrings = map[NotificationType]string{
-	NTBlockAccepted:     "NTBlockAccepted",
-	NTBlockConnected:    "NTBlockConnected",
-	NTBlockDisconnected: "NTBlockDisconnected",
+	NTBlockAccepted:         "NTBlockAccepted",
+	NTBlockConnected:        "NTBlockConnected",
+	NTBlockDisconnected:     "NTBlockDisconnected",
+	NTNextBlockRulesChanged: "NTNextBlockRulesChanged",
 }
 
 // String returns the NotificationType in human-readable form.
@@ -55,9 +63,10 @@ func (n NotificationType) String() string {
 // Notification defines notification that is sent to the caller via the callback
 // function provided during the call to New and consists of a notification type
 // as well as associated data that depends on the type as follows:
-//   - NTBlockAccepted:     *bchutil.Block
-//   - NTBlockConnected:    *bchutil.Block
-//   - NTBlockDisconnected: *bchutil.Block
+//   - NTBlockAccepted:         *bchutil.Block
+//   - NTBlockConnected:        *bchutil.Block
+//   - NTBlockDisconnected:     *bchutil.Block
+//   - NTNextBlockRulesChanged: nil
 type Notification struct {
 	Type NotificationType
 	Data interface{}
@@ -83,4 +92,15 @@ func (b *BlockChain) sendNotification(typ NotificationType, data interface{}) {
 		callback(&n)
 	}
 	b.notificationsLock.RUnlock()
+}
+
+// notifyNextBlockRulesChanged sends NTNextBlockRulesChanged with the chain lock
+// released, as the other notifications of a change to the chain.
+//
+// This function MUST be called with processLock and the chain state lock held
+// (for writes).
+func (b *BlockChain) notifyNextBlockRulesChanged() {
+	b.chainLock.Unlock()
+	b.sendNotification(NTNextBlockRulesChanged, nil)
+	b.chainLock.Lock()
 }

@@ -165,6 +165,13 @@ func initBlockNode(node *blockNode, blockHeader *wire.BlockHeader, parent *block
 	}
 }
 
+// changesInterval returns whether the target interval of the node's children
+// differs from its own, as at the block that activates 1-minute blocks.
+func (node *blockNode) changesInterval() bool {
+	return node.parent != nil &&
+		node.parent.nextInterval != node.nextInterval
+}
+
 // newBlockNode returns a new block node for the given block header and parent
 // node, calculating the height, workSum and ticks from the respective fields on
 // the parent. This function is NOT safe for concurrent access.

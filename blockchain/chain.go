@@ -1386,6 +1386,15 @@ func (b *BlockChain) reorganizeChain(detachNodes, attachNodes *list.List) error 
 	// disconnected.
 	view = NewUtxoViewpoint()
 
+	// Tell once the main chain no longer changes, also after an error, when
+	// the rules for its next block did.
+	rulesChanged := detachNodes.Len() > 0
+	defer func() {
+		if rulesChanged {
+			b.notifyNextBlockRulesChanged()
+		}
+	}()
+
 	// Disconnect blocks from the main chain.
 	for i, e := 0, detachNodes.Front(); e != nil; i, e = i+1, e.Next() {
 		n := e.Value.(*blockNode)
@@ -1439,6 +1448,7 @@ func (b *BlockChain) reorganizeChain(detachNodes, attachNodes *list.List) error 
 		if err != nil {
 			return err
 		}
+		rulesChanged = rulesChanged || n.changesInterval()
 
 		// Notify other peers that this block was accepted. Since it was
 		// originally seen as an orphan the accept message was never sent
@@ -1569,6 +1579,10 @@ func (b *BlockChain) connectBestChain(node *blockNode, block *bchutil.Block, fla
 		if fastAdd || !b.index.NodeStatus(node).KnownValid() {
 			b.index.SetStatusFlags(node, statusValid)
 			flushIndexState()
+		}
+
+		if node.changesInterval() {
+			b.notifyNextBlockRulesChanged()
 		}
 
 		return true, nil
