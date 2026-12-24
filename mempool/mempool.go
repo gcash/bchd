@@ -853,93 +853,10 @@ func (mp *TxPool) checkMempoolAcceptance(tx *bchutil.Tx, isNew, rejectDupOrphans
 	}
 
 	best := mp.cfg.BestSnapshot()
-	medianTimePast := best.MedianTime
-
-	// Get the current height of the main chain.  A standalone transaction
-	// will be mined into the next block at best, so its height is at least
-	// one more than the current height, and its ticks are those of the
-	// next block on the schedule.
-	bestHeight := best.Height
-	nextBlockHeight := bestHeight + 1
-	nextBlockTicks := best.TickSchedule.NextBlockTicks()
-
-	magneticAnomalyActive := false
-	if nextBlockHeight > mp.cfg.ChainParams.MagneticAnonomalyForkHeight {
-		magneticAnomalyActive = true
-	}
-	upgrade9Active := false
-	if nextBlockHeight > mp.cfg.ChainParams.Upgrade9ForkHeight {
-		upgrade9Active = true
-	}
-
-	upgrade12Active := medianTimePast.Unix() >= int64(mp.cfg.ChainParams.Upgrade12ActivationTime)
-
-	scriptFlags := mp.standardScriptFlags(nextBlockHeight, medianTimePast)
-
-	// Perform preliminary sanity checks on the transaction.  This makes
-	// use of blockchain which contains the invariant rules for what
-	// transactions are allowed into blocks.
-	err := blockchain.CheckTransactionSanity(tx, magneticAnomalyActive, upgrade9Active, scriptFlags)
+	scriptFlags := mp.standardScriptFlags(best.Height+1, best.MedianTime)
+	err := mp.checkTransactionAlone(tx, best, scriptFlags)
 	if err != nil {
-		if cerr, ok := err.(blockchain.RuleError); ok {
-			return nil, chainRuleError(cerr)
-		}
 		return nil, err
-	}
-
-	// A standalone transaction must not be a coinbase transaction.
-	if blockchain.IsCoinBase(tx) {
-		str := fmt.Sprintf("transaction %v is an individual coinbase",
-			txHash)
-		return nil, txRuleError(wire.RejectInvalid, "bad-tx-coinbase",
-			str)
-	}
-
-	// Don't allow non-standard transactions if the network parameters
-	// forbid their acceptance.
-	if !mp.cfg.Policy.AcceptNonStd {
-		err = checkTransactionStandard(tx, nextBlockTicks,
-			medianTimePast, DefaultDustRelayFee,
-			mp.cfg.Policy.MaxTxVersion, upgrade9Active, upgrade12Active)
-		if err != nil {
-			// Attempt to extract a reject code from the error so
-			// it can be retained.  When not possible, fall back to
-			// a non standard error.
-			rejectCode, found := extractRejectCode(err)
-			if !found {
-				rejectCode = wire.RejectNonstandard
-			}
-			str := fmt.Sprintf("transaction %v is not standard: %v",
-				txHash, err)
-			return nil, txRuleError(rejectCode, RejectReason(err),
-				str)
-		}
-	}
-
-	// Only accept transactions that can be mined in the next block, even
-	// when non-standard transactions are accepted.
-	if !blockchain.IsFinalizedTransaction(tx, nextBlockTicks,
-		medianTimePast, best.Upgrade2027Active) {
-
-		str := fmt.Sprintf("transaction %v is not finalized in the "+
-			"next block (bad-txns-nonfinal)", txHash)
-		return nil, txRuleError(wire.RejectNonstandard,
-			"bad-txns-nonfinal", str)
-	}
-
-	// Once Upgrade9 is active, the version of the transaction must be in
-	// the range the consensus rules allow.  BCHN checks this with the
-	// finality of the transaction, before its inputs and scripts, also
-	// when nonstandard transactions are accepted, and refuses a
-	// transaction that breaks it as nonstandard (see extractRejectCode).
-	if upgrade9Active {
-		err := blockchain.CheckTransactionVersion(tx)
-		if err != nil {
-			if cerr, ok := err.(blockchain.RuleError); ok {
-				return nil, chainRuleError(cerr)
-			}
-			return nil, err
-		}
 	}
 
 	// The transaction may not use any of the same outputs as other
@@ -1003,53 +920,9 @@ func (mp *TxPool) checkMempoolAcceptance(tx *bchutil.Tx, isNew, rejectDupOrphans
 		return &MempoolAcceptResult{MissingParents: missingParents}, nil
 	}
 
-	// Don't allow the transaction into the mempool unless its sequence
-	// lock is active, meaning that it'll be allowed into the next block
-	// with respect to its defined relative lock times.
-	sequenceLock, err := mp.cfg.CalcSequenceLock(tx, utxoView)
+	txFee, err := mp.checkTransactionInputs(tx, utxoView, best, scriptFlags)
 	if err != nil {
-		if cerr, ok := err.(blockchain.RuleError); ok {
-			return nil, chainRuleError(cerr)
-		}
 		return nil, err
-	}
-	if !blockchain.SequenceLockActive(sequenceLock, nextBlockTicks,
-		medianTimePast) {
-		return nil, txRuleError(wire.RejectNonstandard,
-			"non-BIP68-final",
-			"transaction's sequence locks on inputs not met")
-	}
-
-	// Perform several checks on the transaction inputs using the invariant
-	// rules in blockchain for what transactions are allowed into blocks.
-	// Also returns the fees associated with the transaction which will be
-	// used later.
-	txFee, err := blockchain.CheckTransactionInputs(tx, best.TickSchedule,
-		utxoView, mp.cfg.ChainParams)
-	if err != nil {
-		if cerr, ok := err.(blockchain.RuleError); ok {
-			return nil, chainRuleError(cerr)
-		}
-		return nil, err
-	}
-
-	// Don't allow transactions with non-standard inputs if the network
-	// parameters forbid their acceptance.
-	if !mp.cfg.Policy.AcceptNonStd {
-		err := checkInputsStandard(tx, utxoView, scriptFlags)
-		if err != nil {
-			// Attempt to extract a reject code from the error so
-			// it can be retained.  When not possible, fall back to
-			// a non standard error.
-			rejectCode, found := extractRejectCode(err)
-			if !found {
-				rejectCode = wire.RejectNonstandard
-			}
-			str := fmt.Sprintf("transaction %v has a non-standard "+
-				"input: %v", txHash, err)
-			return nil, txRuleError(rejectCode,
-				"bad-txns-nonstandard-inputs", str)
-		}
 	}
 
 	// Don't allow transactions which pay less than the minimum relay fee.
@@ -1076,12 +949,8 @@ func (mp *TxPool) checkMempoolAcceptance(tx *bchutil.Tx, isNew, rejectDupOrphans
 
 	// Verify crypto signatures for each input and reject the transaction if
 	// any don't verify.
-	sigChecks, err := blockchain.ValidateTransactionScripts(tx, utxoView, scriptFlags,
-		mp.cfg.SigCache, mp.cfg.HashCache, mp.cfg.ChainParams.Upgrade9ForkHeight)
+	sigChecks, err := mp.checkTransactionScripts(tx, utxoView, scriptFlags)
 	if err != nil {
-		if cerr, ok := err.(blockchain.RuleError); ok {
-			return nil, mp.scriptFailure(tx, utxoView, scriptFlags, cerr)
-		}
 		return nil, err
 	}
 
@@ -1089,10 +958,173 @@ func (mp *TxPool) checkMempoolAcceptance(tx *bchutil.Tx, isNew, rejectDupOrphans
 		Fee:         txFee,
 		SigChecks:   sigChecks,
 		utxoView:    utxoView,
-		bestHeight:  bestHeight,
+		bestHeight:  best.Height,
 		bestTicks:   best.Ticks,
 		scriptFlags: scriptFlags,
 	}, nil
+}
+
+// checkTransactionAlone runs the acceptance checks that need only the
+// transaction and the state of the main chain, best, whose next block has the
+// passed script flags.
+func (mp *TxPool) checkTransactionAlone(tx *bchutil.Tx, best *blockchain.BestState, scriptFlags txscript.ScriptFlags) error {
+	txHash := tx.Hash()
+	medianTimePast := best.MedianTime
+
+	// A standalone transaction will be mined into the next block at best,
+	// so its height is at least one more than the current height, and its
+	// ticks are those of the next block on the schedule.
+	nextBlockHeight := best.Height + 1
+	nextBlockTicks := best.TickSchedule.NextBlockTicks()
+
+	magneticAnomalyActive := false
+	if nextBlockHeight > mp.cfg.ChainParams.MagneticAnonomalyForkHeight {
+		magneticAnomalyActive = true
+	}
+	upgrade9Active := false
+	if nextBlockHeight > mp.cfg.ChainParams.Upgrade9ForkHeight {
+		upgrade9Active = true
+	}
+
+	upgrade12Active := medianTimePast.Unix() >= int64(mp.cfg.ChainParams.Upgrade12ActivationTime)
+
+	// Perform preliminary sanity checks on the transaction.  This makes
+	// use of blockchain which contains the invariant rules for what
+	// transactions are allowed into blocks.
+	err := blockchain.CheckTransactionSanity(tx, magneticAnomalyActive, upgrade9Active, scriptFlags)
+	if err != nil {
+		if cerr, ok := err.(blockchain.RuleError); ok {
+			return chainRuleError(cerr)
+		}
+		return err
+	}
+
+	// A standalone transaction must not be a coinbase transaction.
+	if blockchain.IsCoinBase(tx) {
+		str := fmt.Sprintf("transaction %v is an individual coinbase",
+			txHash)
+		return txRuleError(wire.RejectInvalid, "bad-tx-coinbase",
+			str)
+	}
+
+	// Don't allow non-standard transactions if the network parameters
+	// forbid their acceptance.
+	if !mp.cfg.Policy.AcceptNonStd {
+		err = checkTransactionStandard(tx, nextBlockTicks,
+			medianTimePast, DefaultDustRelayFee,
+			mp.cfg.Policy.MaxTxVersion, upgrade9Active, upgrade12Active)
+		if err != nil {
+			// Attempt to extract a reject code from the error so
+			// it can be retained.  When not possible, fall back to
+			// a non standard error.
+			rejectCode, found := extractRejectCode(err)
+			if !found {
+				rejectCode = wire.RejectNonstandard
+			}
+			str := fmt.Sprintf("transaction %v is not standard: %v",
+				txHash, err)
+			return txRuleError(rejectCode, RejectReason(err),
+				str)
+		}
+	}
+
+	// Only accept transactions that can be mined in the next block, even
+	// when non-standard transactions are accepted.
+	if !blockchain.IsFinalizedTransaction(tx, nextBlockTicks,
+		medianTimePast, best.Upgrade2027Active) {
+
+		str := fmt.Sprintf("transaction %v is not finalized in the "+
+			"next block (bad-txns-nonfinal)", txHash)
+		return txRuleError(wire.RejectNonstandard,
+			"bad-txns-nonfinal", str)
+	}
+
+	// Once Upgrade9 is active, the version of the transaction must be in
+	// the range the consensus rules allow.  BCHN checks this with the
+	// finality of the transaction, before its inputs and scripts, also
+	// when nonstandard transactions are accepted, and refuses a
+	// transaction that breaks it as nonstandard (see extractRejectCode).
+	if upgrade9Active {
+		err := blockchain.CheckTransactionVersion(tx)
+		if err != nil {
+			if cerr, ok := err.(blockchain.RuleError); ok {
+				return chainRuleError(cerr)
+			}
+			return err
+		}
+	}
+
+	return nil
+}
+
+// checkTransactionInputs runs the acceptance checks of the transaction against
+// the outputs it spends, which the view holds, except for its scripts, and
+// returns its fee.
+func (mp *TxPool) checkTransactionInputs(tx *bchutil.Tx, utxoView *blockchain.UtxoViewpoint, best *blockchain.BestState, scriptFlags txscript.ScriptFlags) (int64, error) {
+	// Don't allow the transaction into the mempool unless its sequence
+	// lock is active, meaning that it'll be allowed into the next block
+	// with respect to its defined relative lock times.
+	sequenceLock, err := mp.cfg.CalcSequenceLock(tx, utxoView)
+	if err != nil {
+		if cerr, ok := err.(blockchain.RuleError); ok {
+			return 0, chainRuleError(cerr)
+		}
+		return 0, err
+	}
+	if !blockchain.SequenceLockActive(sequenceLock,
+		best.TickSchedule.NextBlockTicks(), best.MedianTime) {
+		return 0, txRuleError(wire.RejectNonstandard,
+			"non-BIP68-final",
+			"transaction's sequence locks on inputs not met")
+	}
+
+	// Perform several checks on the transaction inputs using the invariant
+	// rules in blockchain for what transactions are allowed into blocks.
+	// Also returns the fees associated with the transaction which will be
+	// used later.
+	txFee, err := blockchain.CheckTransactionInputs(tx, best.TickSchedule,
+		utxoView, mp.cfg.ChainParams)
+	if err != nil {
+		if cerr, ok := err.(blockchain.RuleError); ok {
+			return 0, chainRuleError(cerr)
+		}
+		return 0, err
+	}
+
+	// Don't allow transactions with non-standard inputs if the network
+	// parameters forbid their acceptance.
+	if !mp.cfg.Policy.AcceptNonStd {
+		err := checkInputsStandard(tx, utxoView, scriptFlags)
+		if err != nil {
+			// Attempt to extract a reject code from the error so
+			// it can be retained.  When not possible, fall back to
+			// a non standard error.
+			rejectCode, found := extractRejectCode(err)
+			if !found {
+				rejectCode = wire.RejectNonstandard
+			}
+			str := fmt.Sprintf("transaction %v has a non-standard "+
+				"input: %v", tx.Hash(), err)
+			return 0, txRuleError(rejectCode,
+				"bad-txns-nonstandard-inputs", str)
+		}
+	}
+
+	return txFee, nil
+}
+
+// checkTransactionScripts verifies the scripts of the transaction and returns
+// the number of signature checks they did.
+func (mp *TxPool) checkTransactionScripts(tx *bchutil.Tx, utxoView *blockchain.UtxoViewpoint, scriptFlags txscript.ScriptFlags) (uint32, error) {
+	sigChecks, err := blockchain.ValidateTransactionScripts(tx, utxoView, scriptFlags,
+		mp.cfg.SigCache, mp.cfg.HashCache, mp.cfg.ChainParams.Upgrade9ForkHeight)
+	if err != nil {
+		if cerr, ok := err.(blockchain.RuleError); ok {
+			return 0, mp.scriptFailure(tx, utxoView, scriptFlags, cerr)
+		}
+		return 0, err
+	}
+	return sigChecks, nil
 }
 
 // scriptFailure returns the error for a transaction whose scripts failed with
