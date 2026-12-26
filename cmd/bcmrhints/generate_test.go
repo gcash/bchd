@@ -7,6 +7,7 @@ package main
 import (
 	"reflect"
 	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/gcash/bchd/bcmr"
@@ -258,6 +259,16 @@ func TestGenerateHeightLimits(t *testing.T) {
 	for _, height := range []int32{0, -1, 9901, 20000} {
 		if _, err := generate(node, height); err == nil {
 			t.Errorf("height %d was accepted", height)
+		}
+	}
+	// The tip is a block of the chain, but not deep enough.
+	for height, want := range map[int32]string{
+		10000: "height 10000 is 0 ticks below the tip at 10000, and",
+		10001: "height 10001 must be above 0 and not above the tip at 10000",
+	} {
+		_, err := generate(node, height)
+		if err == nil || !strings.HasPrefix(err.Error(), want) {
+			t.Errorf("height %d: got %v, want %q", height, err, want)
 		}
 	}
 	if node.listCalls != 0 {

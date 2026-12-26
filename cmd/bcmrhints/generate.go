@@ -61,7 +61,7 @@ func generate(node source, height int32) ([]bcmr.Hint, error) {
 		return nil, err
 	}
 	if height <= 0 || int64(height) > tip {
-		return nil, fmt.Errorf("height %d must be above 0 and below the tip at %d",
+		return nil, fmt.Errorf("height %d must be above 0 and not above the tip at %d",
 			height, tip)
 	}
 	tipTicks, err := blockTicks(node, tip)
