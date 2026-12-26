@@ -9,6 +9,8 @@ import (
 	"testing"
 
 	"github.com/gcash/bchd/btcjson"
+	"os"
+	"path/filepath"
 )
 
 // TestMarshalRequestCreateRawTransaction ensures the arguments of
@@ -84,5 +86,49 @@ func TestMarshalRequestCreateRawTransaction(t *testing.T) {
 	if !errors.As(err, &jerr) || jerr.ErrorCode != btcjson.ErrInvalidType {
 		t.Errorf("getblockhash 1.5: got error %v, want %v", err,
 			btcjson.ErrInvalidType)
+	}
+}
+
+// TestLoadConfigNetworks ensures the network flags give the RPC server the
+// network's default port, testnet's on testnet4 and chipnet as bchd uses, and
+// that two networks can't be chosen together.  bchctl had no testnet4 or
+// chipnet flag.
+func TestLoadConfigNetworks(t *testing.T) {
+	configFile := filepath.Join(t.TempDir(), "bchctl.conf")
+	if err := os.WriteFile(configFile, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	savedArgs := os.Args
+	defer func() { os.Args = savedArgs }()
+
+	tests := []struct {
+		args   []string
+		server string
+	}{
+		{nil, "localhost:8334"},
+		{[]string{"--testnet"}, "localhost:18334"},
+		{[]string{"--testnet4"}, "localhost:18334"},
+		{[]string{"--chipnet"}, "localhost:18334"},
+		{[]string{"--chipnet", "--wallet"}, "localhost:18332"},
+		{[]string{"--simnet"}, "localhost:18556"},
+		{[]string{"--testnet4", "--chipnet"}, ""},
+	}
+	for _, test := range tests {
+		os.Args = append([]string{"bchctl", "-C", configFile}, test.args...)
+		cfg, _, err := loadConfig()
+		if test.server == "" {
+			if err == nil {
+				t.Errorf("%v: no error", test.args)
+			}
+			continue
+		}
+		if err != nil {
+			t.Errorf("%v: %v", test.args, err)
+			continue
+		}
+		if cfg.RPCServer != test.server {
+			t.Errorf("%v: RPC server %s, want %s", test.args,
+				cfg.RPCServer, test.server)
+		}
 	}
 }

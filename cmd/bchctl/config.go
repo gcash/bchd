@@ -105,13 +105,16 @@ type config struct {
 	ProxyUser     string `long:"proxyuser" description:"Username for proxy server"`
 	ProxyPass     string `long:"proxypass" default-mask:"-" description:"Password for proxy server"`
 	TestNet3      bool   `long:"testnet" description:"Connect to testnet"`
+	TestNet4      bool   `long:"testnet4" description:"Connect to testnet4"`
+	ChipNet       bool   `long:"chipnet" description:"Connect to chipnet"`
 	SimNet        bool   `long:"simnet" description:"Connect to the simulation test network"`
 	TLSSkipVerify bool   `long:"skipverify" description:"Do not verify tls certificates (not recommended!)"`
 	Wallet        bool   `long:"wallet" description:"Connect to wallet"`
 }
 
 // normalizeAddress returns addr with the passed default port appended if
-// there is not already a port specified.
+// there is not already a port specified.  bchd and bchwallet use testnet's
+// ports on testnet4 and chipnet too.
 func normalizeAddress(addr string, useTestNet3, useSimNet, useWallet bool) string {
 	_, _, err := net.SplitHostPort(addr)
 	if err != nil {
@@ -249,15 +252,16 @@ func loadConfig() (*config, []string, error) {
 
 	// Multiple networks can't be selected simultaneously.
 	numNets := 0
-	if cfg.TestNet3 {
-		numNets++
-	}
-	if cfg.SimNet {
-		numNets++
+	for _, net := range []bool{cfg.TestNet3, cfg.TestNet4, cfg.ChipNet,
+		cfg.SimNet} {
+
+		if net {
+			numNets++
+		}
 	}
 	if numNets > 1 {
-		str := "%s: The testnet and simnet params can't be used " +
-			"together -- choose one of the two"
+		str := "%s: The testnet, testnet4, chipnet and simnet params " +
+			"can't be used together -- choose one of them"
 		err := fmt.Errorf(str, "loadConfig")
 		fmt.Fprintln(os.Stderr, err)
 		return nil, nil, err
@@ -272,10 +276,10 @@ func loadConfig() (*config, []string, error) {
 	// Handle environment variable expansion in the RPC certificate path.
 	cfg.RPCCert = cleanAndExpandPath(cfg.RPCCert)
 
-	// Add default port to RPC server based on --testnet and --wallet flags
-	// if needed.
-	cfg.RPCServer = normalizeAddress(cfg.RPCServer, cfg.TestNet3,
-		cfg.SimNet, cfg.Wallet)
+	// Add default port to RPC server based on the network and --wallet
+	// flags if needed.
+	cfg.RPCServer = normalizeAddress(cfg.RPCServer,
+		cfg.TestNet3 || cfg.TestNet4 || cfg.ChipNet, cfg.SimNet, cfg.Wallet)
 
 	return &cfg, remainingArgs, nil
 }
