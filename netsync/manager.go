@@ -228,6 +228,10 @@ type syncPeerState struct {
 	lastBlockTime     time.Time
 	violations        int
 	ticks             uint64
+
+	// lastAnnounceTime is when the sync peer last announced or sent a
+	// block, or became the sync peer.
+	lastAnnounceTime time.Time
 }
 
 // validNetworkSpeed checks if the peer is slow and
@@ -297,6 +301,10 @@ type SyncManager struct {
 
 	syncPeerState *syncPeerState
 	peerStates    map[*peerpkg.Peer]*peerSyncState
+
+	// replacedSyncPeer is the sync peer being replaced while startSync
+	// selects another.
+	replacedSyncPeer *peerpkg.Peer
 
 	// timeNow is the clock requests are timed with.
 	timeNow func() time.Time
@@ -410,8 +418,9 @@ func (sm *SyncManager) startSync() {
 			continue
 		}
 
-		// Peer isn't connected, skip.
-		if !peer.Connected() {
+		// Peer isn't connected, skip.  Nor is the sync peer being
+		// replaced picked again.
+		if !peer.Connected() || peer == sm.replacedSyncPeer {
 			continue
 		}
 
@@ -534,6 +543,7 @@ func (sm *SyncManager) startSync() {
 			lastBlockTime:     time.Now(),
 			recvBytes:         bestPeer.BytesReceived(),
 			recvBytesLastTick: uint64(0),
+			lastAnnounceTime:  sm.now(),
 		}
 	} else {
 		log.Warnf("No sync peer candidates available")
@@ -665,6 +675,19 @@ func (sm *SyncManager) handleCheckSyncPeer() {
 		return
 	}
 
+	// While current, a sync peer behind the tip that hasn't announced or
+	// sent a block for maxLastBlockTime is replaced by a peer at the tip,
+	// but stays connected.  It may be fine, as a peer that got each block
+	// from this node doesn't announce it back, but a sync peer that sends
+	// no block can't bring this node back to the tip once it falls behind.
+	if current && topBlock < best.Height &&
+		sm.now().Sub(sm.syncPeerState.lastAnnounceTime) > maxLastBlockTime &&
+		sm.otherSyncCandidateAt(best.Height) {
+
+		sm.replaceSyncPeer()
+		return
+	}
+
 	// Update network stats at the end of this tick.
 	defer sm.syncPeerState.updateNetwork(sm.syncPeer.Load())
 
@@ -690,6 +713,39 @@ func (sm *SyncManager) handleCheckSyncPeer() {
 	}
 
 	sm.updateSyncPeer()
+}
+
+// otherSyncCandidateAt returns whether a connected sync candidate other than
+// the sync peer is at the passed height or above.
+func (sm *SyncManager) otherSyncCandidateAt(height int32) bool {
+	for peer, state := range sm.peerStates {
+		if state.syncCandidate && peer != sm.syncPeer.Load() &&
+			peer.Connected() && peer.LastBlock() >= height {
+
+			return true
+		}
+	}
+	return false
+}
+
+// replaceSyncPeer selects a sync peer other than the current one, which stays
+// connected as an ordinary peer.
+func (sm *SyncManager) replaceSyncPeer() {
+	old := sm.syncPeer.Load()
+	log.Infof("Replacing sync peer %v, which has announced no block for %v",
+		old, maxLastBlockTime)
+	old.SetSyncPeer(false)
+	sm.replacedSyncPeer = old
+	sm.selectNewSyncPeer()
+	sm.replacedSyncPeer = nil
+}
+
+// noteSyncPeerBlock records that the peer announced or sent a block, if it is
+// the sync peer.
+func (sm *SyncManager) noteSyncPeerBlock(peer *peerpkg.Peer) {
+	if peer == sm.syncPeer.Load() && sm.syncPeerState != nil {
+		sm.syncPeerState.lastAnnounceTime = sm.now()
+	}
 }
 
 // heightToSync returns the height a peer at the passed height counts as when
@@ -1030,6 +1086,7 @@ func (sm *SyncManager) handleBlockMsg(bmsg *blockMsg) {
 		log.Warnf("Received block message from unknown peer %s", peer)
 		return
 	}
+	sm.noteSyncPeerBlock(peer)
 
 	// Whether the block's parent is known and is the tip decides below
 	// whether the peer is punished if the block is invalid.
@@ -1436,6 +1493,9 @@ func (sm *SyncManager) handleHeadersMsg(hmsg *headersMsg) {
 
 	msg := hmsg.headers
 	numHeaders := len(msg.Headers)
+	if numHeaders > 0 {
+		sm.noteSyncPeerBlock(peer)
+	}
 	if !sm.headersFirstMode {
 		if sm.current() {
 			sm.handleHeaders(peer, state, msg.Headers, hmsg.cmpct)
@@ -1841,6 +1901,9 @@ func (sm *SyncManager) handleInvMsg(imsg *invMsg) {
 			lastBlock = i
 			break
 		}
+	}
+	if lastBlock != -1 {
+		sm.noteSyncPeerBlock(peer)
 	}
 
 	// If this inv contains a block announcement, and this isn't coming from

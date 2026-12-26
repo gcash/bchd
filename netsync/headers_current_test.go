@@ -816,3 +816,63 @@ func TestOrphanWhileCurrentKeepsHeadersFetch(t *testing.T) {
 		t.Fatal("missing parent block was not requested after headers reply")
 	}
 }
+
+// setQuietSyncPeer makes a, a sync candidate, the sync peer, last heard from
+// at the harness's clock, and b a sync candidate too.
+func (h *requestTestHarness) setQuietSyncPeer(a, b *peerpkg.Peer) {
+	h.sm.peerStates[a].syncCandidate = true
+	h.sm.peerStates[b].syncCandidate = true
+	a.SetSyncPeer(true)
+	h.sm.syncPeer.Store(a)
+	h.sm.syncPeerState = &syncPeerState{
+		lastBlockTime:    time.Now(),
+		lastAnnounceTime: h.clock,
+	}
+}
+
+// TestDeadSyncPeerReplaced ensures a sync peer behind the tip that announces
+// no block for a while is replaced while the chain is current, once another
+// peer is at the tip, and that it stays connected.
+func TestDeadSyncPeerReplaced(t *testing.T) {
+	h := newRequestTestHarness(t)
+	a, b := h.peer(1), h.peer(2)
+	h.setQuietSyncPeer(a, b)
+	h.extendTip(1)
+	h.clock = h.clock.Add(maxLastBlockTime + time.Second)
+
+	h.sm.handleCheckSyncPeer()
+	if h.sm.syncPeer.Load() != a {
+		t.Fatal("the sync peer was replaced with no other peer at the tip")
+	}
+
+	b.UpdateLastBlockHeight(h.sm.chain.BestSnapshot().Height)
+	h.sm.handleCheckSyncPeer()
+	if h.sm.syncPeer.Load() != b || a.SyncPeer() || !b.SyncPeer() {
+		t.Fatal("the quiet sync peer was not replaced")
+	}
+	if isDisconnected(a) {
+		t.Fatal("the replaced sync peer was disconnected")
+	}
+}
+
+// TestAnnouncingSyncPeerBehindKept ensures a sync peer behind the tip that
+// keeps announcing blocks is kept while the chain is current, though another
+// peer is at the tip: a peer that got each block from this node doesn't
+// announce it back.
+func TestAnnouncingSyncPeerBehindKept(t *testing.T) {
+	h := newRequestTestHarness(t)
+	a, b := h.peer(1), h.peer(2)
+	h.setQuietSyncPeer(a, b)
+	h.extendTip(1)
+	b.UpdateLastBlockHeight(h.sm.chain.BestSnapshot().Height)
+
+	h.clock = h.clock.Add(maxLastBlockTime - time.Minute)
+	h.inv(a, wire.InvTypeBlock, chainhash.Hash{0xaa})
+	h.clock = h.clock.Add(maxLastBlockTime - time.Minute)
+	h.announce(a, &h.tipBlock(1).MsgBlock().Header)
+	h.clock = h.clock.Add(maxLastBlockTime - time.Minute)
+	h.sm.handleCheckSyncPeer()
+	if h.sm.syncPeer.Load() != a || isDisconnected(a) {
+		t.Fatal("the sync peer that keeps announcing blocks was replaced")
+	}
+}

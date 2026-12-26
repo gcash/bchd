@@ -232,9 +232,9 @@ func TestStartSyncParkedChainNotCurrent(t *testing.T) {
 }
 
 // TestSyncPeerBehindTipKept ensures a sync peer the node knows no recent block
-// of is kept while the chain is current, as a peer doesn't announce a block it
-// got from this node or another, and is replaced when other peers are ahead
-// or the chain isn't current.
+// of, which announced a block lately, is kept while the chain is current, as a
+// peer doesn't announce a block it got from this node or another, and is
+// replaced when other peers are ahead or the chain isn't current.
 func TestSyncPeerBehindTipKept(t *testing.T) {
 	tests := []struct {
 		name    string

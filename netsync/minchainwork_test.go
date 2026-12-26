@@ -98,12 +98,14 @@ func syncCandidate(t *testing.T, sm *SyncManager, params *chaincfg.Params,
 }
 
 // setStalledSyncPeer makes p the sync peer, with its last block received
-// longer ago than a sync peer may go without one.
+// longer ago than a sync peer may go without one, though it announced one
+// just now.
 func setStalledSyncPeer(sm *SyncManager, p *peerpkg.Peer) {
 	p.SetSyncPeer(true)
 	sm.syncPeer.Store(p)
 	sm.syncPeerState = &syncPeerState{
-		lastBlockTime: time.Now().Add(-maxLastBlockTime - time.Minute),
+		lastBlockTime:    time.Now().Add(-maxLastBlockTime - time.Minute),
+		lastAnnounceTime: sm.now(),
 	}
 }
 
