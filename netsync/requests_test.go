@@ -1101,6 +1101,51 @@ func TestDownloadClockRepeatedBlocks(t *testing.T) {
 	}
 }
 
+// TestDownloadClockSubmittedBlocks ensures a block an RPC submits stops the
+// download clock only when the chain takes it, as a peer's does, so that
+// submitting a block the chain already has or doesn't take, again and again,
+// doesn't stretch the download timeouts.
+func TestDownloadClockSubmittedBlocks(t *testing.T) {
+	h := newRequestTestHarness(t)
+	valid := h.tipBlock(0)
+
+	// The other block has a second coinbase.
+	rejected := *h.tipBlock(1).MsgBlock()
+	coinbase := rejected.Transactions[0].Copy()
+	coinbase.LockTime++
+	rejected.Transactions = []*wire.MsgTx{rejected.Transactions[0], coinbase}
+	merkles := blockchain.BuildMerkleTreeStore(
+		bchutil.NewBlock(&rejected).Transactions())
+	rejected.Header.MerkleRoot = *merkles[len(merkles)-1]
+	solveBlock(&rejected)
+
+	tests := []struct {
+		name    string
+		block   *bchutil.Block
+		stopped bool
+	}{
+		{"rejected", bchutil.NewBlock(&rejected), false},
+		{"rejected again", bchutil.NewBlock(&rejected), false},
+		{"taken", valid, true},
+		{"known", valid, false},
+	}
+	for _, test := range tests {
+		reply := make(chan processBlockResponse, 1)
+		h.sm.startHandling(true)
+		h.sm.handleProcessBlockMsg(processBlockMsg{block: test.block,
+			flags: blockchain.BFNone, reply: reply})
+		<-reply
+		if got := h.sm.handling.stopsClock(); got != test.stopped {
+			t.Errorf("%s: clock stopped %v, want %v", test.name, got,
+				test.stopped)
+		}
+		h.sm.stopHandling()
+	}
+	if best := h.sm.chain.BestSnapshot(); best.Hash != *valid.Hash() {
+		t.Fatal("the valid block was not connected")
+	}
+}
+
 // TestDownloadClockStopped ensures the time a submitted block takes, or the
 // sync manager is paused, doesn't count for the download timeouts.
 func TestDownloadClockStopped(t *testing.T) {

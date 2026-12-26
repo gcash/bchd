@@ -991,6 +991,37 @@ func (sm *SyncManager) current() bool {
 	return true
 }
 
+// handleProcessBlockMsg processes a block an RPC submitted and replies with
+// the result.  As for a peer's block, the download clock isn't stopped for a
+// block the chain already has or doesn't take, which an RPC caller can submit
+// again and again.
+func (sm *SyncManager) handleProcessBlockMsg(msg processBlockMsg) {
+	hadBlock, _, _ := sm.chain.BlockValidity(msg.block.Hash())
+	_, isOrphan, err := sm.chain.ProcessBlock(msg.block, msg.flags)
+	if known, _, _ := sm.chain.BlockValidity(msg.block.Hash()); hadBlock || !known {
+		sm.countHandling()
+	}
+	if err != nil {
+		msg.reply <- processBlockResponse{
+			isOrphan: false,
+			err:      err,
+		}
+		return
+	}
+
+	// Only consider non-orphans for the timer.
+	// Need the nil check because of RPC tests that
+	// process blocks but don't have a sync peer.
+	if !isOrphan && (sm.syncPeerState != nil) {
+		sm.syncPeerState.lastBlockTime = time.Now()
+	}
+
+	msg.reply <- processBlockResponse{
+		isOrphan: isOrphan,
+		err:      nil,
+	}
+}
+
 // handleBlockMsg handles block messages from all peers.
 func (sm *SyncManager) handleBlockMsg(bmsg *blockMsg) {
 	peer := bmsg.peer
@@ -2120,28 +2151,7 @@ out:
 				msg.reply <- sm.syncHeight()
 
 			case processBlockMsg:
-				_, isOrphan, err := sm.chain.ProcessBlock(
-					msg.block, msg.flags)
-				if err != nil {
-					msg.reply <- processBlockResponse{
-						isOrphan: false,
-						err:      err,
-					}
-
-					continue out
-				}
-
-				// Only consider non-orphans for the timer.
-				// Need the nil check because of RPC tests that
-				// process blocks but don't have a sync peer.
-				if !isOrphan && (sm.syncPeerState != nil) {
-					sm.syncPeerState.lastBlockTime = time.Now()
-				}
-
-				msg.reply <- processBlockResponse{
-					isOrphan: isOrphan,
-					err:      nil,
-				}
+				sm.handleProcessBlockMsg(msg)
 
 			case isCurrentMsg:
 				msg.reply <- sm.current()
