@@ -2077,6 +2077,29 @@ func (b *BlockChain) IntervalBlockHashes(endHash *chainhash.Hash, interval int,
 	return hashes, nil
 }
 
+// storeFastSyncPruneHeight stores the prune height of a fast sync from the
+// checkpoint at the passed height, the block after it, unless one is stored
+// already that is higher.  The node downloads the UTXO set at the checkpoint
+// rather than the blocks up to it, so it can't offer those blocks to peers any
+// more than a pruned node can offer the ones it deleted.  A node that once ran
+// with fast sync and later without it has no more of them either.
+//
+// This function MUST be called before the chain is used.
+func (b *BlockChain) storeFastSyncPruneHeight(checkpointHeight int32) error {
+	height := max(b.prunedHeight, checkpointHeight+1)
+	if height == b.prunedHeight {
+		return nil
+	}
+	err := b.db.Update(func(dbTx database.Tx) error {
+		return dbPutPruneHeight(dbTx, uint32(height))
+	})
+	if err != nil {
+		return err
+	}
+	b.prunedHeight = height
+	return nil
+}
+
 // locateInventory returns the node of the block after the first known block in
 // the locator along with the number of subsequent nodes needed to either reach
 // the provided stop hash or the provided max number of entries.
@@ -3337,6 +3360,9 @@ func New(config *Config) (*BlockChain, error) {
 
 	if config.FastSync {
 		b.fastSync = true
+		if err := b.storeFastSyncPruneHeight(lastCheckpoint.Height); err != nil {
+			return nil, err
+		}
 		go func() {
 			if err := b.fastSyncUtxoSet(lastCheckpoint, config.Proxy); err != nil {
 				log.Errorf("fast sync UTXO set failed: %v", err)

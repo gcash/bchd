@@ -46,6 +46,7 @@ This release implements 1-minute blocks for the May 2027 upgrade (CHIP-2025-03 v
   - While the node is synced, a sync peer that is no higher than the node is no longer dropped. A peer doesn't announce a block it got from this node, so peers that had the tip counted as behind.
   - The headers after the tip are asked for again after a compact block that was too far in the future. The request was dropped as a repeat, which could leave the node behind until it connected to another peer.
   - A node that was pruned and runs without `--prune` no longer offers the blocks it deleted to peers that ask with `getblocks`.
+  - A fast-synced node no longer offers peers that ask with `getblocks` the blocks up to the fast sync's checkpoint, which it never downloaded. It stores the block after the checkpoint as its prune height, so this also holds once it runs without `--fastsync`.
   - The transactions of a block leave the memory pool parents first. A double spend of one of them that arrived in between could be accepted and stay.
   - Block times are checked against the node's own clock, which peers no longer adjust. A time too far ahead is checked last, so a block or header that also breaks another rule gets the ban score of that rule, and the valid headers before one that is only too new are kept.
   - The coinbase of a block template is version 2.

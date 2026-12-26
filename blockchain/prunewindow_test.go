@@ -227,3 +227,39 @@ func TestPruneHeightNeverLowered(t *testing.T) {
 	p.reopen(nil)
 	requireOffered("without pruning")
 }
+
+// TestFastSyncPruneHeight ensures a fast sync stores the block after its
+// checkpoint as the prune height, so the node doesn't offer peers the blocks up
+// to the checkpoint, which it never downloads, also once it runs without fast
+// sync, and that a higher prune height is kept.  A fast-synced node offered them
+// in answer to getblocks.
+func TestFastSyncPruneHeight(t *testing.T) {
+	p := newParkingTest(t, upgrade2027Never, 40, nil)
+	requireOffered := func(what string, after map[int32]int) {
+		t.Helper()
+		for height, want := range after {
+			hashes := p.chain.LocateBlocks(BlockLocator{
+				p.main[height].Hash()}, &chainhash.Hash{}, 500)
+			if len(hashes) != want {
+				t.Errorf("%s: %d blocks offered after block %d, want %d",
+					what, len(hashes), height, want)
+			}
+		}
+	}
+	requireOffered("before", map[int32]int{19: 21})
+
+	if err := p.chain.storeFastSyncPruneHeight(20); err != nil {
+		t.Fatal(err)
+	}
+	requireOffered("fast sync", map[int32]int{20: 0, 21: 19})
+	p.reopen(nil)
+	requireOffered("without fast sync", map[int32]int{20: 0, 21: 19})
+
+	// An earlier prune height that is higher is kept.
+	if err := p.chain.storeFastSyncPruneHeight(10); err != nil {
+		t.Fatal(err)
+	}
+	if height, err := p.chain.PruneHeight(); err != nil || height != 21 {
+		t.Fatalf("prune height %d, %v, want 21", height, err)
+	}
+}
