@@ -259,6 +259,44 @@ message GetBlockchainInfoResponse {
     // When `bcmr_index` is true, the node has the BCMR index enabled and may
     // be used with GetBcmrIdentity.
     bool bcmr_index = 10;
+    // The ticks (seconds) of the best block on the longest chain: the sum of
+    // the target block intervals up to and including it.
+    int64 best_ticks = 11;
+    // The target block interval in seconds of the best block (600 or 60).
+    int64 target_time = 12;
+    // The target block interval in seconds of the next block (600 or 60).
+    int64 next_target_time = 13;
+    // The height of the best header: that of the block with the most work
+    // among the tip, the best parked chain and the blocks whose validated
+    // headers the node keeps until the blocks arrive.
+    int32 headers = 14;
+    // The ticks (seconds) of the best header.
+    int64 headers_ticks = 15;
+    // Details about the next scheduled network upgrade.
+    UpgradeStatus upgrade_status = 16;
+}
+
+// UpgradeStatus describes the next scheduled network upgrade.
+message UpgradeStatus {
+
+    // A block at the activation of the upgrade.
+    message ActivationBlock {
+        int32 height = 1;
+        // The block hash, little-endian.
+        bytes hash = 2;
+    }
+
+    // Human-readable upgrade name.
+    string name = 1;
+    // Whether the upgrade has activated for the mempool, that is for the next
+    // block.
+    bool mempool_activated = 2;
+    // The median time past at which the upgrade activates.
+    int64 mempool_activation_mtp = 3;
+    // The last block before the upgrade applies, unset before activation.
+    ActivationBlock block_preactivation = 4;
+    // The first block the upgrade applies to, unset until it is mined.
+    ActivationBlock block_postactivation = 5;
 }
 
 message GetBlockInfoRequest {
@@ -501,6 +539,9 @@ message GetUnspentOutputResponse {
     SlpTokenMetadata token_metadata = 7;
 
     CashToken cash_token = 8;
+    // The ticks (seconds) of the block containing the transaction creating the
+    // output, or -1 if the output is unconfirmed in the mempool.
+    int64 block_ticks = 9;
 }
 
 message GetMerkleProofRequest {
@@ -557,6 +598,8 @@ message CheckSlpTransactionResponse {
     bool is_valid = 1;
     string invalid_reason = 2;
     int32 best_height = 3;
+    // The ticks (seconds) of the best block at the time of the check.
+    int64 best_ticks = 4;
 }
 
 // Request to subscribe or unsubscribe from a stream of transactions.
@@ -859,6 +902,17 @@ message BlockInfo {
     int32 size = 12;
     // The median block time of the latest 11 block timestamps.
     int64 median_time = 13;
+    // The ticks (seconds) of the block: the sum of the target block intervals
+    // up to and including it.
+    int64 ticks = 14;
+    // The confirmations in ticks (seconds): the sum of the target intervals of
+    // the block and of the blocks after it up to the tip, or 0 if not in the
+    // main chain.
+    int64 confirmations_ticks = 15;
+    // The target block interval in seconds of this block (600 or 60).
+    int64 target_time = 16;
+    // The target block interval in seconds of the next block (600 or 60).
+    int64 next_target_time = 17;
 }
 
 message Block {
@@ -953,6 +1007,13 @@ message Transaction {
     bytes block_hash = 12;
 
     SlpTransactionInfo slp_transaction_info = 13;
+    // The confirmations in ticks (seconds): the sum of the target intervals of
+    // the transaction's block and of the blocks after it up to the tip, or 0
+    // if unconfirmed.
+    int64 confirmations_ticks = 14;
+    // The ticks (seconds) of the block containing the transaction, or 0 if
+    // unconfirmed.
+    int64 block_ticks = 15;
 }
 
 message MempoolTransaction {
@@ -967,6 +1028,9 @@ message MempoolTransaction {
     int64 fee_per_kb = 5;
     // Deprecated, always 0.
     double starting_priority = 6;
+    // The ticks (seconds) of the best block when the transaction was added to
+    // the pool.
+    int64 added_ticks = 7;
 }
 
 message UnspentOutput {
@@ -984,6 +1048,9 @@ message UnspentOutput {
 
     SlpToken slp_token = 6;
     CashToken cash_token = 7;
+    // The ticks (seconds) of the block containing the UTXO, or -1 if the
+    // output is unconfirmed in the mempool.
+    int64 block_ticks = 8;
 }
 
 message TransactionFilter {
@@ -1242,6 +1309,9 @@ message GetBcmrIdentityResponse {
         Publication publication = 4;
         // The serialized transaction, for the links in authchain.
         bytes transaction = 5;
+        // The ticks (seconds) of the link's block, or 0 while it is in the
+        // mempool.
+        int64 ticks = 6;
     }
 
     // A merkle proof of a link of the authchain.
@@ -1338,6 +1408,13 @@ message ScanTxOutSetResult {
     // fungible amounts are counted: a category of which only NFTs without a
     // fungible amount were found is absent.
     repeated ScanTxOutSetTokenTotal token_total_amounts = 5;
+    // The height of the tip whose unspent output set was scanned.
+    int32 best_height = 6;
+    // The ticks (seconds) of that tip: the sum of the target block intervals
+    // up to and including it.
+    int64 best_ticks = 7;
+    // The hash of that tip, little-endian.
+    bytes best_block_hash = 8;
 }
 
 // ScanTxOutSetUnspent is one unspent output found by a scan.
@@ -1354,6 +1431,17 @@ message ScanTxOutSetUnspent {
     int32 block_height = 5;
     // The CashTokens data when the output carries tokens.
     CashToken cash_token = 6;
+    // Whether the output is of a coinbase transaction.
+    bool is_coinbase = 7;
+    // The ticks (seconds) of the block holding the output.
+    int64 block_ticks = 8;
+    // The hash of the block holding the output, little-endian.
+    bytes block_hash = 9;
+    // The number of confirmations of the output at the tip of the scan.
+    int32 confirmations = 10;
+    // The confirmations in ticks (seconds): the sum of the target intervals of
+    // the block and of the blocks after it up to the tip of the scan.
+    int64 confirmations_ticks = 11;
 }
 
 // ScanTxOutSetTokenTotal is the total fungible amount of one token category.

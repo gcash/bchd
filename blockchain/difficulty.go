@@ -30,8 +30,8 @@ const (
 	// to fetch the previous two.
 	difficultyAdjustmentWindow = 144
 
-	// idealBlockTime is used by the Asert difficulty adjustment algorithm. It equals
-	// 10 minutes between blocks.
+	// idealBlockTime is the target interval of the Asert anchor block, which
+	// is 10 minutes on every network.
 	idealBlockTime = 600
 
 	// radix is used by the Asert difficulty adjustment algorithm.
@@ -287,31 +287,68 @@ func (b *BlockChain) calcNextRequiredDifficulty(lastNode *blockNode, newBlockTim
 	return 0, errors.New("unknown difficulty algorithm")
 }
 
+// errAsertAnchorTicks is returned when the parent of a block has fewer ticks
+// than the ASERT anchor block, which only a chain that activated 1-minute
+// blocks before the anchor can have.
+var errAsertAnchorTicks = errors.New("block ticks are below the ASERT anchor")
+
 func (b *BlockChain) calcAsertRequiredDifficulty(lastNode *blockNode, anchorBlockHeight int32, anchorBlockTime int64, anchorBlockBits uint32, evalTimestamp time.Time) (uint32, error) {
+	// The anchor ticks assume 600-tick blocks up to the anchor.  This is
+	// checked before the minimum difficulty rule so that such a chain
+	// cannot use it to get past the check.
+	tickDelta := lastNode.ticks - int64(anchorBlockHeight)*idealBlockTime
+	if tickDelta < 0 {
+		return 0, errAsertAnchorTicks
+	}
+
 	// For networks that support it, allow special reduction of the
-	// required difficulty once too much time has elapsed without
-	// mining a block.
+	// required difficulty once more than two target intervals of the new
+	// block have elapsed without mining a block.
 	if b.chainParams.ReduceMinDifficulty {
-		// Return minimum difficulty when more than the desired
-		// amount of time has elapsed without mining a block.
-		reductionTime := int64(b.chainParams.MinDiffReductionTime /
-			time.Second)
-		allowMinTime := lastNode.timestamp + reductionTime
+		allowMinTime := lastNode.timestamp + 2*int64(lastNode.nextInterval)
 		if evalTimestamp.Unix() > allowMinTime {
 			return b.chainParams.PowLimitBits, nil
 		}
 	}
 
-	target := CompactToBig(anchorBlockBits)
+	target := calcAsertTarget(CompactToBig(anchorBlockBits), idealBlockTime,
+		int64(lastNode.nextInterval), lastNode.timestamp-anchorBlockTime,
+		tickDelta, b.chainParams.AsertDifficultyHalflife,
+		b.chainParams.PowLimit)
+	return BigToCompact(target), nil
+}
 
-	tDelta := lastNode.timestamp - anchorBlockTime
-	hDelta := lastNode.height - anchorBlockHeight
+// CalcAsertTarget computes the next ASERT proof-of-work target for a block
+// with target interval nextInterval (in ticks), given the anchor block's
+// target and interval (anchorTarget, anchorInterval), the elapsed seconds
+// since the anchor block's parent (tDelta), the ticks since the anchor block
+// up to the block's parent (tickDelta >= 0), the half-life in seconds
+// (halfLife > 0), and the network proof-of-work limit (powLimit).
+//
+// Callers must pass positive anchorTarget, powLimit, anchorInterval,
+// nextInterval and halfLife.  The larger of the two intervals must be a
+// multiple of the smaller one, as the target is scaled by their integer
+// quotient.  These are not checked.  The returned target is clamped to
+// [1, powLimit].
+func CalcAsertTarget(anchorTarget *big.Int, anchorInterval, nextInterval,
+	tDelta, tickDelta, halfLife int64, powLimit *big.Int) *big.Int {
+
+	return calcAsertTarget(anchorTarget, anchorInterval, nextInterval,
+		tDelta, tickDelta, halfLife, powLimit)
+}
+
+// calcAsertTarget implements the ASERT target computation exported by
+// CalcAsertTarget.
+func calcAsertTarget(anchorTarget *big.Int, anchorInterval, nextInterval,
+	tDelta, tickDelta, halfLife int64, powLimit *big.Int) *big.Int {
+
+	target := new(big.Int).Set(anchorTarget)
 	bigRadix := big.NewInt(radix)
 
-	// exponent = int(((time_diff - IDEAL_BLOCK_TIME * (height_diff + 1)) * RADIX) / HALFLIFE)
-	exponent := new(big.Int).Sub(big.NewInt(tDelta), new(big.Int).Mul(big.NewInt(int64(idealBlockTime)), new(big.Int).Add(big.NewInt(int64(hDelta)), big.NewInt(1))))
+	// exponent = int(((time_diff - (tick_diff + anchor_interval)) * RADIX) / HALFLIFE)
+	exponent := new(big.Int).Sub(big.NewInt(tDelta), new(big.Int).Add(big.NewInt(tickDelta), big.NewInt(anchorInterval)))
 	exponent.Mul(exponent, bigRadix)
-	exponent.Quo(exponent, big.NewInt(b.chainParams.AsertDifficultyHalflife))
+	exponent.Quo(exponent, big.NewInt(halfLife))
 
 	// shifts = exponent >> RBITS
 	shifts := new(big.Int).Rsh(exponent, rbits)
@@ -329,26 +366,56 @@ func (b *BlockChain) calcAsertRequiredDifficulty(lastNode *blockNode, anchorBloc
 	target.Mul(target, new(big.Int).Add(bigRadix, factor))
 
 	// if shifts < 0: target >>= -shifts else: target <<= shifts
-	if shifts.Cmp(big.NewInt(0)) < 0 {
+	// Guard against extreme shifts from external callers: a right shift of
+	// 257+ bits clears any 256-bit target to 0 (clamped to 1), and a left
+	// shift of 256+ bits guarantees BitLen > 256 after Rsh(rbits), so
+	// clamping early avoids huge big.Int allocations while remaining exact.
+	if shifts.Sign() < 0 {
+		if shifts.Cmp(big.NewInt(-257)) <= 0 {
+			return big.NewInt(1)
+		}
 		target = target.Rsh(target, uint(-shifts.Int64()))
 	} else {
+		if shifts.Cmp(big.NewInt(256)) >= 0 {
+			if anchorInterval >= nextInterval {
+				return new(big.Int).Set(powLimit)
+			}
+			target = new(big.Int).Quo(powLimit, big.NewInt(nextInterval/anchorInterval))
+			if target.Sign() == 0 {
+				return big.NewInt(1)
+			}
+			return target
+		}
 		target = target.Lsh(target, uint(shifts.Int64()))
 	}
 
 	// target >>= RBITS
 	target.Rsh(target, rbits)
 
+	// Scale the target by the ratio of the anchor interval to the interval
+	// of the new block.  Big integers do not wrap, so a target past 2^256
+	// is clamped to powLimit below.  When dividing, a 256-bit target would
+	// have been set to powLimit on overflow first, so do the same here.
+	if anchorInterval >= nextInterval {
+		target.Mul(target, big.NewInt(anchorInterval/nextInterval))
+	} else {
+		if target.BitLen() > 256 {
+			target.Set(powLimit)
+		}
+		target.Quo(target, big.NewInt(nextInterval/anchorInterval))
+	}
+
 	// If target is zero
-	if target.Cmp(big.NewInt(0)) == 0 {
-		return BigToCompact(big.NewInt(1)), nil
+	if target.Sign() == 0 {
+		return big.NewInt(1)
 	}
 
-	if target.Cmp(b.chainParams.PowLimit) > 0 {
+	if target.Cmp(powLimit) > 0 {
 		// Return softest target
-		return b.chainParams.PowLimitBits, nil
+		return new(big.Int).Set(powLimit)
 	}
 
-	return BigToCompact(target), nil
+	return target
 }
 
 func (b *BlockChain) calcDAARequiredDifficulty(lastNode *blockNode, newBlockTime time.Time) (uint32, error) {

@@ -22,6 +22,11 @@ grpcurl -cacert ~/.bchd/rpc.cert \
   localhost:8335 pb.bchrpc/GetBlockchainInfo
 ```
 
+`headers` and `headers_ticks` are those of the best header, which is ahead of `best_height` and
+`best_ticks` while blocks are missing or a chain with more work is parked. `upgrade_status`
+describes the next network upgrade. Its `block_preactivation` and `block_postactivation`, the last
+block before the upgrade applies and the first it applies to, are left out until the blocks exist.
+
 ## GetTransaction (tx index required)
 
 Replace `TXID_HEX` with a 64-character transaction id from an explorer. The shell snippet converts

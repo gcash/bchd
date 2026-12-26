@@ -308,6 +308,11 @@ func handleGetBlockStats(s *rpcServer, cmd interface{}, closeNotifier <-chan str
 		context := "Failed to obtain median time"
 		return nil, internalRPCError(err.Error(), context)
 	}
+	ticks, err := s.cfg.Chain.BlockTicksByHash(block.Hash())
+	if err != nil {
+		context := "Failed to obtain block ticks"
+		return nil, internalRPCError(err.Error(), context)
+	}
 
 	result := &btcjson.GetBlockStatsResult{
 		AvgFee:     toBCH(avgFee),
@@ -318,6 +323,7 @@ func handleGetBlockStats(s *rpcServer, cmd interface{}, closeNotifier <-chan str
 			toBCH(percentiles[1]), toBCH(percentiles[2]),
 			toBCH(percentiles[3]), toBCH(percentiles[4])},
 		Height:       int64(block.Height()),
+		Ticks:        ticks.Ticks,
 		Ins:          ins,
 		MaxFee:       toBCH(maxFee),
 		MaxFeeRate:   toBCH(maxRate),
@@ -329,9 +335,11 @@ func handleGetBlockStats(s *rpcServer, cmd interface{}, closeNotifier <-chan str
 		MinFeeRate:   toBCH(minRate),
 		MinTxSize:    minTxSize,
 		Outs:         outs,
-		Subsidy: toBCH(blockchain.CalcBlockSubsidy(block.Height(),
-			s.cfg.ChainParams)),
+		Subsidy: toBCH(blockchain.CalcBlockSubsidy(ticks.Ticks,
+			ticks.Interval, s.cfg.ChainParams)),
 		Time:             block.MsgBlock().Header.Timestamp.Unix(),
+		TargetTime:       ticks.Interval,
+		NextTargetTime:   ticks.NextInterval,
 		TotalOut:         toBCH(totalOut),
 		TotalSize:        totalSize,
 		TotalFee:         toBCH(totalFee),

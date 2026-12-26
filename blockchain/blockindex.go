@@ -36,6 +36,12 @@ const (
 	// has failed validation, thus the block is also invalid.
 	statusInvalidAncestor
 
+	// statusParked indicates that the block would have caused a deep
+	// reorganization when it was received, or was parked by hand, so the
+	// chain through it is not connected until it has enough work to be
+	// unparked.  It is independent of the validation state.
+	statusParked
+
 	// statusNone indicates that the block has no validation state flags set.
 	//
 	// NOTE: This must be defined last in order to avoid influencing iota.
@@ -61,6 +67,12 @@ func (status blockStatus) KnownValid() bool {
 // invalid yet.
 func (status blockStatus) KnownInvalid() bool {
 	return status&(statusValidateFailed|statusInvalidAncestor) != 0
+}
+
+// Parked returns whether the block is parked.  A block whose ancestor is
+// parked is on a parked chain without being parked itself.
+func (status blockStatus) Parked() bool {
+	return status&statusParked != 0
 }
 
 // blockNode represents a block within the block chain and is primarily used to
@@ -107,16 +119,30 @@ type blockNode struct {
 	// blockIndex once the node has been added to the global index.
 	status blockStatus
 
+	// nextInterval is the target interval, in ticks, of the block's
+	// children: 60 once the upgrade to 1-minute blocks applies after this
+	// block, else 600.  It fits in the padding.
+	nextInterval uint16
+
 	// received is when the block was received, in unix seconds, or zero
 	// for blocks loaded from the database.  It fits in the padding.
 	received uint32
+
+	// ticks is the sum of the target intervals of the blocks up to and
+	// including this one, zero for the genesis block.  Like nextInterval,
+	// it is computed when the node is created and never stored.
+	ticks int64
 }
 
 // initBlockNode initializes a block node from the given header and parent node,
-// calculating the height and workSum from the respective fields on the parent.
-// This function is NOT safe for concurrent access.  It must only be called when
-// initially creating a node.
-func initBlockNode(node *blockNode, blockHeader *wire.BlockHeader, parent *blockNode) {
+// calculating the height, workSum and ticks from the respective fields on the
+// parent.  The upgrade to 1-minute blocks applies to the children of the node
+// once its median time past reaches upgrade2027Time.  This function is NOT
+// safe for concurrent access.  It must only be called when initially creating
+// a node.
+func initBlockNode(node *blockNode, blockHeader *wire.BlockHeader, parent *blockNode,
+	upgrade2027Time uint64) {
+
 	*node = blockNode{
 		hash:       blockHeader.BlockHash(),
 		workSum:    CalcWork(blockHeader.Bits),
@@ -131,15 +157,29 @@ func initBlockNode(node *blockNode, blockHeader *wire.BlockHeader, parent *block
 		node.height = parent.height + 1
 		node.workSum = node.workSum.Add(parent.workSum, node.workSum)
 		node.skip = parent.Ancestor(skipHeight(node.height))
+		node.ticks = parent.ticks + int64(parent.nextInterval)
+	}
+	node.nextInterval = legacyBlockInterval
+	if upgrade2027Active(node.pastMedianTime(), upgrade2027Time) {
+		node.nextInterval = upgrade2027BlockInterval
 	}
 }
 
+// changesInterval returns whether the target interval of the node's children
+// differs from its own, as at the block that activates 1-minute blocks.
+func (node *blockNode) changesInterval() bool {
+	return node.parent != nil &&
+		node.parent.nextInterval != node.nextInterval
+}
+
 // newBlockNode returns a new block node for the given block header and parent
-// node, calculating the height and workSum from the respective fields on the
-// parent. This function is NOT safe for concurrent access.
-func newBlockNode(blockHeader *wire.BlockHeader, parent *blockNode) *blockNode {
+// node, calculating the height, workSum and ticks from the respective fields on
+// the parent. This function is NOT safe for concurrent access.
+func newBlockNode(blockHeader *wire.BlockHeader, parent *blockNode,
+	upgrade2027Time uint64) *blockNode {
+
 	var node blockNode
-	initBlockNode(&node, blockHeader, parent)
+	initBlockNode(&node, blockHeader, parent, upgrade2027Time)
 	return &node
 }
 
@@ -261,6 +301,25 @@ func (node *blockNode) CalcPastMedianTime() time.Time {
 	return time.Unix(medianTimestamp, 0)
 }
 
+// pastMedianTime returns the same median time as CalcPastMedianTime, as a
+// unix timestamp, without allocating.
+func (node *blockNode) pastMedianTime() int64 {
+	var timestamps [medianTimeBlocks]int64
+	numNodes := 0
+	for n := node; numNodes < medianTimeBlocks && n != nil; n = n.parent {
+		// Insertion sort.
+		ts := n.timestamp
+		i := numNodes
+		for i > 0 && timestamps[i-1] > ts {
+			timestamps[i] = timestamps[i-1]
+			i--
+		}
+		timestamps[i] = ts
+		numNodes++
+	}
+	return timestamps[numNodes/2]
+}
+
 // blockIndex provides facilities for keeping track of an in-memory index of the
 // block chain.  Although the name block chain suggests a single chain of
 // blocks, it is actually a tree-shaped structure where any node can have
@@ -328,6 +387,36 @@ func (bi *blockIndex) AddNode(node *blockNode) {
 // This function is NOT safe for concurrent access.
 func (bi *blockIndex) addNode(node *blockNode) {
 	bi.index[node.hash] = node
+}
+
+// tipsAbove returns the nodes of the index with their data, not known to be
+// invalid and with more work than node, on which no other such node builds,
+// in the order they were received.  It reads every node of the index.
+//
+// This function is safe for concurrent access.
+func (bi *blockIndex) tipsAbove(node *blockNode) []*blockNode {
+	bi.RLock()
+	defer bi.RUnlock()
+
+	var above []*blockNode
+	built := make(map[*blockNode]struct{})
+	for _, n := range bi.index {
+		if n.status.HaveData() && !n.status.KnownInvalid() &&
+			n.workSum.Cmp(node.workSum) > 0 {
+
+			above = append(above, n)
+			built[n.parent] = struct{}{}
+		}
+	}
+	above = slices.DeleteFunc(above, func(n *blockNode) bool {
+		_, ok := built[n]
+		return ok
+	})
+	slices.SortFunc(above, func(a, b *blockNode) int {
+		return cmp.Or(cmp.Compare(a.received, b.received),
+			bytes.Compare(a.hash[:], b.hash[:]))
+	})
+	return above
 }
 
 // descendants returns the nodes of the index that build on node, lowest first

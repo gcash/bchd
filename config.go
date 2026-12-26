@@ -161,14 +161,18 @@ type config struct {
 	SimNet                  bool          `long:"simnet" description:"Use the simulation test network"`
 	AddCheckpoints          []string      `long:"addcheckpoint" description:"Add a custom checkpoint.  Format: '<height>:<hash>'"`
 	DisableCheckpoints      bool          `long:"nocheckpoints" description:"Disable built-in checkpoints.  Don't do this unless you know what you're doing."`
-	MaxReorgDepth           int32         `long:"maxreorgdepth" description:"Depth at which main chain blocks are finalized, so that blocks forking the chain below them are rejected (-1 to disable)"`
+	MaxReorgTicks           *int64        `long:"maxreorgticks" description:"Depth in block ticks (seconds) at which main chain blocks are finalized, so that blocks forking the chain below them are rejected (-1 to disable, default: 6000)"`
+	MaxReorgDepth           *int32        `long:"maxreorgdepth" description:"Alias for --maxreorgticks in 600-tick (10-minute) units (-1 to disable); cannot be combined with --maxreorgticks"`
 	FinalizationDelay       int64         `long:"finalizationdelay" description:"Time in seconds a block must have been known, and the node running, before the block can be finalized"`
+	NoParkDeepReorg         bool          `long:"noparkdeepreorg" description:"Do not park a block that would cause a reorganization deeper than one block; such blocks are connected by most work alone"`
+	NoAutomaticUnparking    bool          `long:"noautomaticunparking" description:"Do not unpark a parked chain when it gains enough proof of work; it can then only be unparked with unparkblock"`
+	Upgrade2027Time         *uint64       `long:"upgrade2027activationtime" description:"Median time past, in seconds since the epoch, at which the May 2027 upgrade to 1-minute blocks activates, for testing -- Must not be before the network's ASERT anchor block; changing it once a block reached the old or new time requires a fresh data directory (default: 1810382400, chipnet: 1794744000)"`
 	DbType                  string        `long:"dbtype" description:"Database backend to use for the Block Chain"`
 	Profile                 string        `long:"profile" description:"Enable HTTP profiling on the given port on localhost, or on IP:port -- NOTE port must be between 1024 and 65535"`
 	CPUProfile              string        `long:"cpuprofile" description:"Write CPU profile to the specified file"`
 	DebugLevel              string        `short:"d" long:"debuglevel" description:"Logging level for all subsystems {trace, debug, info, warn, error, critical} -- You may also specify <subsystem>=<level>,<subsystem2>=<level>,... to set the log level for individual subsystems -- Use show to list available subsystems"`
 	Upnp                    bool          `long:"upnp" description:"Use UPnP to map our listening port outside of NAT"`
-	ExcessiveBlockSize      uint32        `long:"excessiveblocksize" description:"The block size (in bytes) that P2P and RPC message limits are sized for, and on regtest and simnet the floor of the block size limit -- 0 uses the network's default, which is also the minimum: 2000000 on testnet4 and chipnet, otherwise 32000000"`
+	ExcessiveBlockSize      uint32        `long:"excessiveblocksize" description:"The block size (in bytes) that P2P and RPC message limits are sized for, and on regtest and simnet the floor of the block size limit of a 10-minute block, a tenth of it for a 1-minute block -- 0 uses the network's default, which is also the minimum: 2000000 on testnet4 and chipnet, otherwise 32000000; the maximum is 2000000000"`
 	MinRelayTxFee           float64       `long:"minrelaytxfee" description:"The minimum fee rate in BCH/kB a transaction must pay to be relayed, accepted into the mempool and mined -- Must be above 0 and at most 21000000"`
 	MaxTxFee                float64       `long:"maxtxfee" description:"The maximum total fee in BCH of a transaction sent with sendrawtransaction or checked with testmempoolaccept, unless allowhighfees is set"`
 	FreeTxRelayLimit        float64       `long:"limitfreerelay" description:"Deprecated, has no effect: free transactions are no longer relayed"`
@@ -178,7 +182,7 @@ type config struct {
 	Generate                bool          `long:"generate" description:"Generate (mine) bitcoins using the CPU"`
 	MiningAddrs             []string      `long:"miningaddr" description:"Add the specified payment address to the list of addresses to use for generated blocks -- At least one address is required if the generate option is set"`
 	BlockMinSize            uint32        `long:"blockminsize" description:"Deprecated, has no effect: blocks no longer include transactions below the minimum relay fee"`
-	BlockMaxSize            uint32        `long:"blockmaxsize" description:"Maximum block size in bytes to be used when creating a block -- 0 follows the consensus limit less 1000 bytes"`
+	BlockMaxSize            uint32        `long:"blockmaxsize" description:"Maximum block size in bytes to be used when creating a 10-minute block, a tenth of it for a 1-minute block -- 0 follows the consensus limit less 1000 bytes"`
 	BlockPrioritySize       uint32        `long:"blockprioritysize" description:"Deprecated, has no effect: blocks no longer have a high-priority area"`
 	CoinbaseFlags           string        `long:"cbflags" description:"Comment to append to the coinbase input when generating a block template." default:"/bchd/"`
 	UserAgentComments       []string      `long:"uacomment" description:"Comment to add to the user agent -- See BIP 14 for more information."`
@@ -208,7 +212,7 @@ type config struct {
 	RelayNonStd             bool          `long:"relaynonstd" description:"Relay non-standard transactions regardless of the default settings for the active network."`
 	RejectNonStd            bool          `long:"rejectnonstd" description:"Reject non-standard transactions regardless of the default settings for the active network."`
 	Prune                   bool          `long:"prune" description:"Delete historical blocks from the chain. A buffer of blocks will be retained in case of a reorg."`
-	PruneDepth              uint32        `long:"prunedepth" description:"The number of blocks to retain when running in pruned mode. Cannot be less than 288."`
+	PruneDepth              uint32        `long:"prunedepth" description:"The number of blocks to retain when running in pruned mode, counted in 10-minute blocks: after the upgrade to 1-minute blocks ten times as many are kept. Cannot be less than 288."`
 	TargetOutboundPeers     uint32        `long:"targetoutboundpeers" description:"Number of outbound connections to maintain"`
 	ReIndexChainState       bool          `long:"reindexchainstate" description:"Rebuild the UTXO database from currently indexed blocks on disk."`
 	FastSync                bool          `long:"fastsync" description:"Download the UTXO set of the last checkpoint that has one and sync full blocks from there to the tip rather than from genesis."`
@@ -227,6 +231,7 @@ type config struct {
 	miningAddrs             []bchutil.Address
 	minRelayTxFee           bchutil.Amount
 	maxTxFee                bchutil.Amount
+	maxReorgTicks           int64
 	whitelists              []*net.IPNet
 	scanTxOutSetAllowNets   []*net.IPNet
 }
@@ -491,7 +496,6 @@ func loadConfig() (*config, []string, error) {
 		SlpCacheMaxSize:         defaultSlpCacheMaxSize,
 		SlpGraphSearch:          defaultSlpGraphSearch,
 		PruneDepth:              defaultPruneDepth,
-		MaxReorgDepth:           blockchain.DefaultMaxReorgDepth,
 		FinalizationDelay:       int64(blockchain.DefaultFinalizationDelay / time.Second),
 		TargetOutboundPeers:     defaultTargetOutboundPeers,
 		DBCacheSize:             defaultDBCacheSize,
@@ -688,11 +692,76 @@ func loadConfig() (*config, []string, error) {
 		return nil, nil, err
 	}
 
-	// The BCMR index can undo only its latest blocks, so the chain mustn't
-	// finalize blocks deeper than that.
-	if cfg.BcmrIndex && cfg.MaxReorgDepth > indexers.BcmrUndoDepth {
-		str := "%s: bcmrindex can not be used with a maxreorgdepth above %d"
-		err := fmt.Errorf(str, funcName, indexers.BcmrUndoDepth)
+	// Resolve finalization depth in ticks.  --maxreorgticks and its legacy
+	// 600-tick alias --maxreorgdepth cannot both be set.  Zero would
+	// finalize the tip itself and is refused; any negative value disables
+	// finalization.
+	if cfg.MaxReorgTicks != nil && cfg.MaxReorgDepth != nil {
+		str := "%s: maxreorgticks and maxreorgdepth can not both be set"
+		err := fmt.Errorf(str, funcName)
+		fmt.Fprintln(os.Stderr, err)
+		fmt.Fprintln(os.Stderr, usageMessage)
+		return nil, nil, err
+	}
+	switch {
+	case cfg.MaxReorgTicks != nil:
+		if *cfg.MaxReorgTicks == 0 {
+			str := "%s: The maxreorgticks option must be negative to " +
+				"disable finalization or at least 1 -- parsed [%d]"
+			err := fmt.Errorf(str, funcName, *cfg.MaxReorgTicks)
+			fmt.Fprintln(os.Stderr, err)
+			fmt.Fprintln(os.Stderr, usageMessage)
+			return nil, nil, err
+		}
+		cfg.maxReorgTicks = *cfg.MaxReorgTicks
+	case cfg.MaxReorgDepth != nil:
+		if *cfg.MaxReorgDepth == 0 {
+			str := "%s: The maxreorgdepth option must be negative to " +
+				"disable finalization or at least 1 -- parsed [%d]"
+			err := fmt.Errorf(str, funcName, *cfg.MaxReorgDepth)
+			fmt.Fprintln(os.Stderr, err)
+			fmt.Fprintln(os.Stderr, usageMessage)
+			return nil, nil, err
+		}
+		if *cfg.MaxReorgDepth < 0 {
+			cfg.maxReorgTicks = -1
+		} else {
+			cfg.maxReorgTicks = int64(*cfg.MaxReorgDepth) *
+				blockchain.LegacyBlockInterval
+		}
+	default:
+		cfg.maxReorgTicks = blockchain.DefaultMaxReorgTicks
+	}
+
+	// The BCMR index can undo only its latest BcmrUndoDepth blocks, which
+	// is 60 ticks per block after the May 2027 upgrade, so the chain
+	// mustn't finalize blocks deeper than that in ticks.
+	const maxBcmrReorgTicks = int64(indexers.BcmrUndoDepth) *
+		blockchain.Upgrade2027BlockInterval
+	if cfg.BcmrIndex && cfg.maxReorgTicks > maxBcmrReorgTicks {
+		str := "%s: bcmrindex can not be used with a finalization depth " +
+			"above %d ticks (%d blocks after the 1-minute block upgrade)"
+		err := fmt.Errorf(str, funcName, maxBcmrReorgTicks,
+			indexers.BcmrUndoDepth)
+		fmt.Fprintln(os.Stderr, err)
+		fmt.Fprintln(os.Stderr, usageMessage)
+		return nil, nil, err
+	}
+
+	// A block is not final before it has been known for the finalization
+	// delay either.  That is wall-clock time, in which the 1-minute chain
+	// grows by about a block every 60 seconds, and by more when blocks come
+	// faster, so it is limited to half the blocks the index can undo.
+	// Without finalization the delay has no effect.
+	const maxBcmrFinalizationDelay = maxBcmrReorgTicks / 2
+	if cfg.BcmrIndex && cfg.maxReorgTicks >= 0 &&
+		cfg.FinalizationDelay > maxBcmrFinalizationDelay {
+
+		str := "%s: bcmrindex can not be used with a finalizationdelay " +
+			"above %d seconds (about %d blocks on target after the " +
+			"1-minute block upgrade)"
+		err := fmt.Errorf(str, funcName, maxBcmrFinalizationDelay,
+			indexers.BcmrUndoDepth/2)
 		fmt.Fprintln(os.Stderr, err)
 		fmt.Fprintln(os.Stderr, usageMessage)
 		return nil, nil, err
@@ -830,15 +899,27 @@ func loadConfig() (*config, []string, error) {
 		return nil, nil, err
 	}
 
-	// Zero would finalize the tip itself and is the chain configuration's
-	// default, so it is refused.  Any negative depth disables finalization.
-	if cfg.MaxReorgDepth == 0 {
-		str := "%s: The maxreorgdepth option must be negative to " +
-			"disable finalization or at least 1 -- parsed [%d]"
-		err := fmt.Errorf(str, funcName, cfg.MaxReorgDepth)
-		fmt.Fprintln(os.Stderr, err)
-		fmt.Fprintln(os.Stderr, usageMessage)
-		return nil, nil, err
+	// The upgrade can't activate before the ASERT anchor, as the difficulty
+	// of 1-minute blocks is computed from it.  Regtest and simnet don't
+	// adjust the difficulty, so any time is accepted there.
+	if cfg.Upgrade2027Time != nil {
+		var minTime uint64
+		if !activeNetParams.NoDifficultyAdjustment {
+			minTime = uint64(activeNetParams.AsertDifficultyAnchorParentTimestamp)
+		}
+		if *cfg.Upgrade2027Time < minTime ||
+			*cfg.Upgrade2027Time > math.MaxInt64 {
+
+			str := "%s: The upgrade2027activationtime option must be " +
+				"at least %d and at most %d -- parsed [%d]"
+			err := fmt.Errorf(str, funcName, minTime, int64(math.MaxInt64),
+				*cfg.Upgrade2027Time)
+			fmt.Fprintln(os.Stderr, err)
+			fmt.Fprintln(os.Stderr, usageMessage)
+			return nil, nil, err
+		}
+		bchdLog.Infof("Using upgrade 2027 activation time override: %d",
+			*cfg.Upgrade2027Time)
 	}
 
 	if cfg.Prune && cfg.PruneDepth < minPruneDepth {
@@ -1047,8 +1128,19 @@ func loadConfig() (*config, []string, error) {
 		return nil, nil, err
 	}
 
-	// The excessive block size cannot be set less than the network's default
-	// block size, which is also used when it isn't set, but it can be higher.
+	// The excessive block size cannot be more than the largest block size
+	// limit, nor less than the network's default block size, which is also
+	// used when it isn't set.
+	if uint64(cfg.ExcessiveBlockSize) > blockchain.TEMP_32_BIT_MAX_SAFE_BLOCKSIZE_LIMIT {
+		str := "%s: The excessiveblocksize option may not be more than " +
+			"%d -- parsed [%d]"
+		err := fmt.Errorf(str, funcName,
+			blockchain.TEMP_32_BIT_MAX_SAFE_BLOCKSIZE_LIMIT,
+			cfg.ExcessiveBlockSize)
+		fmt.Fprintln(os.Stderr, err)
+		fmt.Fprintln(os.Stderr, usageMessage)
+		return nil, nil, err
+	}
 	cfg.ExcessiveBlockSize = max(cfg.ExcessiveBlockSize,
 		activeNetParams.DefaultConsensusBlockSize)
 

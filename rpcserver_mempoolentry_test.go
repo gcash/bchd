@@ -10,7 +10,6 @@ import (
 	"reflect"
 	"slices"
 	"testing"
-	"time"
 
 	"github.com/gcash/bchd/blockchain"
 	"github.com/gcash/bchd/btcjson"
@@ -44,10 +43,7 @@ func newMempoolEntryTestServer(t *testing.T) (s *rpcServer, parent, child *wire.
 		},
 		ChainParams:   params,
 		FetchUtxoView: chain.FetchUtxoView,
-		BestHeight:    func() int32 { return chain.BestSnapshot().Height },
-		MedianTimePast: func() time.Time {
-			return chain.BestSnapshot().MedianTime
-		},
+		BestSnapshot:  chain.BestSnapshot,
 		CalcSequenceLock: func(tx *bchutil.Tx, view *blockchain.UtxoViewpoint) (*blockchain.SequenceLock, error) {
 			return chain.CalcSequenceLock(tx, view, true)
 		},

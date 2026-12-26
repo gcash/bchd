@@ -147,11 +147,20 @@ func TestScanTxOutSetRPC(t *testing.T) {
 	if _, err := h.Node.Generate(1); err != nil {
 		t.Fatalf("mine token transaction: %v", err)
 	}
-	_, height, err = h.Node.GetBestBlock()
+	tip, height, err := h.Node.GetBestBlock()
 	if err != nil {
 		t.Fatal(err)
 	}
 	tokenHeight := height
+
+	// The harness can run with 10-minute and with 1-minute blocks.
+	sched, err := h.TickSchedule(tip, height)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fundingTicks := sched.HeightToTicks(fundingHeight)
+	confirmationsTicks := sched.HeightToTicks(tokenHeight) - fundingTicks +
+		sched.BlockInterval(fundingHeight)
 	tokenTxID := tokenTx.TxHash()
 
 	start := func(objects ...btcjson.ScantxoutsetScanObject) *btcjson.ScantxoutsetResult {
@@ -180,6 +189,8 @@ func TestScanTxOutSetRPC(t *testing.T) {
 	if unspent.Txid != fundingTxID.String() || unspent.Vout != 1 ||
 		unspent.ScriptPubKey != p2pkHex ||
 		unspent.Amount != 0.5 || unspent.Height != fundingHeight ||
+		unspent.Ticks != fundingTicks || unspent.Confirmations != 2 ||
+		unspent.ConfirmationsTicks != confirmationsTicks ||
 		unspent.TokenData != nil {
 		t.Errorf("raw unspent = %+v", unspent)
 	}

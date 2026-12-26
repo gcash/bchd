@@ -23,15 +23,39 @@ import (
 	"github.com/gcash/bchutil"
 )
 
-// viewCountingDB counts the read transactions run on it.
+// viewCountingDB counts the read transactions run on it, and calls onView, if
+// set, before each, and onUpdate, if set, before each write transaction.
 type viewCountingDB struct {
 	database.DB
-	views atomic.Int64
+	views    atomic.Int64
+	onView   func()
+	onUpdate func()
 }
 
 func (db *viewCountingDB) View(fn func(database.Tx) error) error {
 	db.views.Add(1)
+	if db.onView != nil {
+		db.onView()
+	}
 	return db.DB.View(fn)
+}
+
+func (db *viewCountingDB) Update(fn func(database.Tx) error) error {
+	if db.onUpdate != nil {
+		db.onUpdate()
+	}
+	return db.DB.Update(fn)
+}
+
+// shiftedTime is the chain's time source, ahead by the shift.
+type shiftedTime struct {
+	blockchain.MedianTimeSource
+	shift atomic.Int64
+}
+
+func (s *shiftedTime) AdjustedTime() time.Time {
+	return s.MedianTimeSource.AdjustedTime().Add(
+		time.Duration(s.shift.Load()))
 }
 
 // requestTestHarness is a sync manager whose regression test chain is
@@ -46,6 +70,8 @@ type requestTestHarness struct {
 	params *chaincfg.Params
 	tip    *wire.MsgBlock
 	clock  time.Time
+
+	chainTime *shiftedTime
 
 	mtx        sync.Mutex
 	got        map[*peerpkg.Peer][]*wire.InvVect
@@ -68,22 +94,39 @@ func (r scoreRecorder) Misbehaving(_ *peerpkg.Peer, score uint32, reason string)
 	r.h.mtx.Unlock()
 }
 
-// newRequestTestHarness returns a request test harness.
+// upgrade2027Never is an upgrade 2027 activation time that no test chain
+// reaches.
+const upgrade2027Never = 1<<48 - 1
+
+// newRequestTestHarness returns a request test harness whose chain never
+// activates the upgrade to 1-minute blocks.
 func newRequestTestHarness(t *testing.T) *requestTestHarness {
+	t.Helper()
+	return newUpgradeRequestTestHarness(t, upgrade2027Never)
+}
+
+// newUpgradeRequestTestHarness returns a request test harness whose chain
+// activates the upgrade to 1-minute blocks at the passed time.
+func newUpgradeRequestTestHarness(t *testing.T,
+	activation uint64) *requestTestHarness {
+
 	t.Helper()
 
 	params := chaincfg.RegressionNetParams
+	params.Upgrade2027ActivationTime = activation
 	created, err := database.Create("ffldb", t.TempDir(), params.Net)
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { created.Close() })
 	db := &viewCountingDB{DB: created}
+	chainTime := &shiftedTime{MedianTimeSource: blockchain.NewMedianTime()}
 	chain, err := blockchain.New(&blockchain.Config{
 		DB:                 db,
 		ChainParams:        &params,
-		TimeSource:         blockchain.NewMedianTime(),
+		TimeSource:         chainTime,
 		ExcessiveBlockSize: 32000000,
+		UtxoCacheMaxSize:   1 << 20,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -102,9 +145,8 @@ func newRequestTestHarness(t *testing.T) *requestTestHarness {
 		Chain:       chain,
 		ChainParams: &params,
 		TxMemPool: mempool.New(&mempool.Config{
-			ChainParams:    &params,
-			BestHeight:     func() int32 { return 1 },
-			MedianTimePast: func() time.Time { return time.Now() },
+			ChainParams:  &params,
+			BestSnapshot: testBestState(1),
 		}),
 		PeerNotifier: nopNotifier{},
 		MaxPeers:     8,
@@ -124,6 +166,7 @@ func newRequestTestHarness(t *testing.T) *requestTestHarness {
 		clock:  time.Now(),
 		got:    make(map[*peerpkg.Peer][]*wire.InvVect),
 
+		chainTime:  chainTime,
 		gotHeaders: make(map[*peerpkg.Peer][]*wire.MsgGetHeaders),
 		gotBlocks:  make(map[*peerpkg.Peer][]*wire.MsgGetBlocks),
 	}
@@ -689,6 +732,540 @@ func TestBlockDownloadTimeoutValidatedPeers(t *testing.T) {
 	}
 }
 
+// TestBlockDownloadTimeoutInterval ensures a peer's download timeout follows
+// the target interval of the oldest block it is asked for, so a peer asked for
+// a 1-minute block times out after a minute though the tip is a 10-minute
+// block, and a peer still asked for the last 10-minute block does not.
+func TestBlockDownloadTimeoutInterval(t *testing.T) {
+	// The tip's median time past is its own timestamp, and each pair of
+	// blocks after it moves the median a minute on, so the fifth block
+	// after the tip is the first 1-minute block.
+	activation := uint64(time.Now().Unix() + 90)
+	h := newUpgradeRequestTestHarness(t, activation)
+	blocks := h.chainOn(h.tip, 2, 6, 0)
+	_, _, err := h.sm.chain.ProcessBlockHeaders(headersOf(blocks), 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, want := range []int64{600, 600, 600, 600, 60, 60} {
+		ticks, err := h.sm.chain.BlockTicksByHash(blocks[i].Hash())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if ticks.Interval != want {
+			t.Fatalf("block %d has interval %d, want %d", i+2,
+				ticks.Interval, want)
+		}
+	}
+
+	// Each peer's validated download adds half an interval to the
+	// other's timeout.
+	a, b := h.peer(1), h.peer(2)
+	h.sm.requestBlock(a, h.sm.peerStates[a], blocks[5].Hash(), true)
+	h.sm.requestBlock(b, h.sm.peerStates[b], blocks[4].Hash(), true)
+	h.sm.requestBlock(b, h.sm.peerStates[b], blocks[3].Hash(), true)
+	h.advance(89 * time.Second)
+	if isDisconnected(a) {
+		t.Fatal("peer asked for a 1-minute block disconnected early")
+	}
+	h.advance(2 * time.Second)
+	if !isDisconnected(a) {
+		t.Fatal("peer asked for a 1-minute block still connected after " +
+			"its timeout")
+	}
+	if isDisconnected(b) {
+		t.Fatal("peer asked for a 10-minute block disconnected after " +
+			"the 1-minute timeout")
+	}
+	h.advance(900*time.Second - 91*time.Second)
+	if isDisconnected(b) {
+		t.Fatal("peer asked for a 10-minute block disconnected early")
+	}
+	h.advance(2 * time.Second)
+	if !isDisconnected(b) {
+		t.Fatal("peer asked for a 10-minute block still connected " +
+			"after its timeout")
+	}
+}
+
+// TestBlockDownloadTimeoutUnknownHeader ensures a peer asked only for blocks
+// whose headers are unknown times out by the interval of a 10-minute block,
+// though the best header is a 1-minute block.
+func TestBlockDownloadTimeoutUnknownHeader(t *testing.T) {
+	activation := uint64(time.Now().Unix() + 90)
+	h := newUpgradeRequestTestHarness(t, activation)
+	blocks := h.chainOn(h.tip, 2, 6, 0)
+	_, _, err := h.sm.chain.ProcessBlockHeaders(headersOf(blocks), 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ticks, err := h.sm.chain.BlockTicksByHash(blocks[5].Hash())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ticks.Interval != 60 {
+		t.Fatalf("best header has interval %d, want 60", ticks.Interval)
+	}
+
+	// The validated download of the 1-minute block adds half of the
+	// fallback interval to the timeout of the peer asked for the
+	// unknown block, which adds nothing to that of the other peer.
+	a, b := h.peer(1), h.peer(2)
+	unknown := chainhash.Hash{0xcc}
+	h.sm.requestBlock(a, h.sm.peerStates[a], &unknown, false)
+	h.sm.requestBlock(b, h.sm.peerStates[b], blocks[5].Hash(), true)
+	h.advance(61 * time.Second)
+	if !isDisconnected(b) {
+		t.Fatal("peer asked for a 1-minute block still connected after " +
+			"its timeout")
+	}
+	h.advance(899*time.Second - 61*time.Second)
+	if isDisconnected(a) {
+		t.Fatal("peer asked for an unknown block disconnected early")
+	}
+	h.advance(2 * time.Second)
+	if !isDisconnected(a) {
+		t.Fatal("peer asked for an unknown block still connected after " +
+			"its timeout")
+	}
+}
+
+// TestBlockDownloadTimeoutKnownAndUnknownHeader ensures a peer asked for a
+// 1-minute block whose header is known and a block whose header is unknown
+// times out by the 1-minute interval, though the block after the tip is a
+// 10-minute block.
+func TestBlockDownloadTimeoutKnownAndUnknownHeader(t *testing.T) {
+	activation := uint64(time.Now().Unix() + 90)
+	h := newUpgradeRequestTestHarness(t, activation)
+	blocks := h.chainOn(h.tip, 2, 6, 0)
+	_, _, err := h.sm.chain.ProcessBlockHeaders(headersOf(blocks), 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if next := h.sm.chain.BestSnapshot().NextBlockInterval; next != 600 {
+		t.Fatalf("block after the tip has interval %d, want 600", next)
+	}
+
+	a := h.peer(1)
+	h.sm.requestBlock(a, h.sm.peerStates[a], blocks[5].Hash(), true)
+	h.sm.requestBlock(a, h.sm.peerStates[a], &chainhash.Hash{0xaa}, false)
+	h.advance(59 * time.Second)
+	if isDisconnected(a) {
+		t.Fatal("peer asked for a 1-minute block disconnected early")
+	}
+	h.advance(2 * time.Second)
+	if !isDisconnected(a) {
+		t.Fatal("peer asked for a 1-minute block and an unknown block " +
+			"still connected after a 1-minute interval")
+	}
+}
+
+// TestBlockDownloadTimeoutUnknownHeaderActive ensures a peer asked only for
+// blocks whose headers are unknown times out by a 10-minute interval once the
+// block after the tip is a 1-minute block, as in BCHN.
+func TestBlockDownloadTimeoutUnknownHeaderActive(t *testing.T) {
+	// The harness tip, block 1, is the activation block.
+	activation := uint64(chaincfg.RegressionNetParams.GenesisBlock.Header.
+		Timestamp.Unix()) + 1
+	h := newUpgradeRequestTestHarness(t, activation)
+	if next := h.sm.chain.BestSnapshot().NextBlockInterval; next != 60 {
+		t.Fatalf("block after the tip has interval %d, want 60", next)
+	}
+
+	a := h.peer(1)
+	h.sm.requestBlock(a, h.sm.peerStates[a], &chainhash.Hash{0xaa}, false)
+	h.advance(599 * time.Second)
+	if isDisconnected(a) {
+		t.Fatal("peer asked for an unknown block disconnected early")
+	}
+	h.advance(2 * time.Second)
+	if !isDisconnected(a) {
+		t.Fatal("peer asked for an unknown block still connected after " +
+			"a 10-minute interval")
+	}
+}
+
+// TestBlockDownloadTimeoutLongProcessing ensures the time the block handler
+// takes to process a block doesn't count for the timeouts of the other peers,
+// whose blocks wait for it meanwhile, and that the time after it does.
+func TestBlockDownloadTimeoutLongProcessing(t *testing.T) {
+	activation := uint64(time.Now().Unix() + 90)
+	h := newUpgradeRequestTestHarness(t, activation)
+	blocks := h.chainOn(h.tip, 2, 6, 0)
+	_, _, err := h.sm.chain.ProcessBlockHeaders(headersOf(blocks), 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// The second peer is asked for a 1-minute block, 30 seconds before the
+	// first one's block arrives, which takes 5 minutes to process.
+	a, b := h.peer(1), h.peer(2)
+	h.sm.requestBlock(a, h.sm.peerStates[a], blocks[0].Hash(), true)
+	h.sm.requestBlock(b, h.sm.peerStates[b], blocks[5].Hash(), true)
+	h.advance(30 * time.Second)
+	h.sm.chain.Subscribe(func(n *blockchain.Notification) {
+		if n.Type == blockchain.NTBlockConnected {
+			h.clock = h.clock.Add(5 * time.Minute)
+		}
+	})
+
+	// The block goes through the block handler, which has stopped before
+	// the test looks at the clock again.
+	h.sm.Start()
+	done := make(chan struct{}, 1)
+	h.sm.QueueBlock(blocks[0], a, done)
+	<-done
+	if err := h.sm.Stop(); err != nil {
+		t.Fatal(err)
+	}
+	if best := h.sm.chain.BestSnapshot(); best.Hash != *blocks[0].Hash() {
+		t.Fatal("the block was not connected")
+	}
+
+	h.advance(29 * time.Second)
+	if isDisconnected(b) {
+		t.Fatal("peer disconnected for the time another peer's block took")
+	}
+	h.advance(2 * time.Second)
+	if !isDisconnected(b) {
+		t.Fatal("peer still connected after its timeout")
+	}
+}
+
+// clockTest has a peer asked for a 1-minute block, 30 seconds ago, by a sync
+// manager whose block handler runs.
+type clockTest struct {
+	*requestTestHarness
+	asked, other *peerpkg.Peer
+	blocks       []*bchutil.Block
+}
+
+func newClockTest(t *testing.T) *clockTest {
+	t.Helper()
+	h := newUpgradeRequestTestHarness(t, uint64(time.Now().Unix()+90))
+	h.extendTip(1)
+	blocks := h.chainOn(h.tip, 3, 5, 0)
+	_, _, err := h.sm.chain.ProcessBlockHeaders(headersOf(blocks), 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := &clockTest{h, h.peer(1), h.peer(2), blocks}
+	h.sm.requestBlock(c.asked, h.sm.peerStates[c.asked], blocks[4].Hash(),
+		true)
+	h.advance(30 * time.Second)
+	h.sm.Start()
+	return c
+}
+
+// expectStopped stops the sync manager and fails the test unless the download
+// clock stood still for what it handled, or ran for the 20 seconds that took.
+func (c *clockTest) expectStopped(stopped bool) {
+	c.t.Helper()
+	if err := c.sm.Stop(); err != nil {
+		c.t.Fatal(err)
+	}
+	left := 30 * time.Second
+	if !stopped {
+		left -= 20 * time.Second
+	}
+	c.advance(left - time.Second)
+	if isDisconnected(c.asked) {
+		c.t.Fatal("peer disconnected before its timeout")
+	}
+	c.advance(2 * time.Second)
+	if !isDisconnected(c.asked) {
+		c.t.Fatal("peer still connected after its timeout")
+	}
+}
+
+// sendInv has the other peer announce a transaction, which takes the time that
+// calling onView does.
+func (c *clockTest) sendInv(onView func()) {
+	var once sync.Once
+	c.db.onView = func() { once.Do(onView) }
+	msg := wire.NewMsgInv()
+	_ = msg.AddInvVect(wire.NewInvVect(wire.InvTypeTx, &chainhash.Hash{1}))
+	c.sm.QueueInv(msg, c.other)
+	c.sm.SyncPeerID()
+}
+
+// waitingPool returns a memory pool that calls wait the first time it looks up
+// what a transaction spends.
+func (c *clockTest) waitingPool(wait func()) *mempool.TxPool {
+	var once sync.Once
+	return mempool.New(&mempool.Config{
+		ChainParams:  c.params,
+		BestSnapshot: c.sm.chain.BestSnapshot,
+		FetchUtxoView: func(tx *bchutil.Tx) (*blockchain.UtxoViewpoint, error) {
+			once.Do(wait)
+			return c.sm.chain.FetchUtxoView(tx)
+		},
+		Policy: mempool.Policy{MaxTxVersion: 2, AcceptNonStd: true},
+	})
+}
+
+// TestDownloadClockRelay ensures the time the block handler takes for
+// transactions, their announcements and blocks the chain doesn't take from a
+// peer that wasn't asked for them counts for the download timeouts, so that
+// peers can't stretch these.
+func TestDownloadClockRelay(t *testing.T) {
+	tests := []struct {
+		name string
+		send func(c *clockTest, wait func())
+	}{
+		{"inv", func(c *clockTest, wait func()) { c.sendInv(wait) }},
+		{"tx", func(c *clockTest, wait func()) {
+			c.sm.txMemPool = c.waitingPool(wait)
+			tx := anyoneCanSpendTx(wire.OutPoint{Hash: chainhash.Hash{1}},
+				1000)
+			done := make(chan struct{}, 1)
+			c.sm.QueueTx(tx, c.other, done)
+			<-done
+		}},
+		{"unrequested block", func(c *clockTest, wait func()) {
+			var once sync.Once
+			c.db.onView = func() { once.Do(wait) }
+			c.other.SetAllowDirectBlockRelay(true)
+
+			// The block's transactions are not those of its header.
+			block := *c.blocks[0].MsgBlock()
+			block.Header.MerkleRoot = chainhash.Hash{1}
+			solveBlock(&block)
+			done := make(chan struct{}, 1)
+			c.sm.QueueBlock(bchutil.NewBlock(&block), c.other, done)
+			<-done
+		}},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := newClockTest(t)
+			waited := false
+			test.send(c, func() {
+				waited = true
+				c.clock = c.clock.Add(20 * time.Second)
+			})
+			if !waited {
+				t.Fatal("the message was not handled")
+			}
+			c.expectStopped(false)
+		})
+	}
+}
+
+// TestDownloadClockRepeatedBlocks ensures the download clock only stands still
+// for a block that the chain takes, and not when a peer sends it again, or for
+// one that the chain doesn't take although the peer was asked for it.
+func TestDownloadClockRepeatedBlocks(t *testing.T) {
+	h := newRequestTestHarness(t)
+	valid := h.tipBlock(0)
+
+	// The other block has a second coinbase.
+	rejected := *h.tipBlock(1).MsgBlock()
+	coinbase := rejected.Transactions[0].Copy()
+	coinbase.LockTime++
+	rejected.Transactions = []*wire.MsgTx{rejected.Transactions[0], coinbase}
+	merkles := blockchain.BuildMerkleTreeStore(
+		bchutil.NewBlock(&rejected).Transactions())
+	rejected.Header.MerkleRoot = *merkles[len(merkles)-1]
+	solveBlock(&rejected)
+
+	p := h.peer(1)
+	p.SetAllowDirectBlockRelay(true)
+	state := h.sm.peerStates[p]
+	tests := []struct {
+		name               string
+		block              *bchutil.Block
+		requested, stopped bool
+	}{
+		{"rejected", bchutil.NewBlock(&rejected), true, false},
+		{"rejected again", bchutil.NewBlock(&rejected), true, false},
+		{"taken", valid, true, true},
+		{"known", valid, false, false},
+		{"known and requested", valid, true, false},
+	}
+	for _, test := range tests {
+		if test.requested {
+			h.sm.requestBlock(p, state, test.block.Hash(), false)
+		}
+		h.sm.startHandling(true)
+		h.sm.handleBlockMsg(&blockMsg{block: test.block, peer: p,
+			compact: true})
+		if got := h.sm.handling.stopsClock(); got != test.stopped {
+			t.Errorf("%s: clock stopped %v, want %v", test.name, got,
+				test.stopped)
+		}
+		h.sm.stopHandling()
+	}
+	if best := h.sm.chain.BestSnapshot(); best.Hash != *valid.Hash() {
+		t.Fatal("the valid block was not connected")
+	}
+}
+
+// TestDownloadClockStopped ensures the time a submitted block takes, or the
+// sync manager is paused, doesn't count for the download timeouts.
+func TestDownloadClockStopped(t *testing.T) {
+	t.Run("submitted block", func(t *testing.T) {
+		c := newClockTest(t)
+		c.sm.chain.Subscribe(func(n *blockchain.Notification) {
+			if n.Type == blockchain.NTBlockConnected {
+				c.clock = c.clock.Add(5 * time.Minute)
+			}
+		})
+		_, err := c.sm.ProcessBlock(c.blocks[0], blockchain.BFNone)
+		if err != nil {
+			t.Fatal(err)
+		}
+		c.expectStopped(true)
+	})
+	t.Run("paused", func(t *testing.T) {
+		c := newClockTest(t)
+		unpause := c.sm.Pause()
+		c.clock = c.clock.Add(5 * time.Minute)
+		close(unpause)
+		c.sm.SyncPeerID()
+		c.expectStopped(true)
+	})
+}
+
+// TestDownloadClockChainChange ensures the time the block handler waits for an
+// RPC that changes the chain, inside a message that is not a block, doesn't
+// count for the download timeouts, whether the change was under way when the
+// message came or started after it, and neither does the time between messages
+// meanwhile.
+func TestDownloadClockChainChange(t *testing.T) {
+	// invalidate has the tip invalidated, and returns once that is under
+	// way.  The change lasts until release is closed, and done is closed
+	// after it.
+	invalidate := func(c *clockTest) (release, done chan struct{}) {
+		release, done = make(chan struct{}), make(chan struct{})
+		started := make(chan struct{})
+		c.sm.chain.Subscribe(func(n *blockchain.Notification) {
+			if n.Type == blockchain.NTBlockDisconnected {
+				close(started)
+				<-release
+			}
+		})
+		hash := c.tip.BlockHash()
+		go func() {
+			defer close(done)
+			if err := c.sm.chain.InvalidateBlock(&hash); err != nil {
+				c.t.Error(err)
+			}
+		}()
+		<-started
+		return release, done
+	}
+	t.Run("before the message", func(t *testing.T) {
+		c := newClockTest(t)
+		release, done := invalidate(c)
+		handled := false
+		c.sendInv(func() {
+			handled = true
+			c.clock = c.clock.Add(5 * time.Minute)
+		})
+		close(release)
+		<-done
+		if !handled {
+			t.Fatal("the message was not handled")
+		}
+		c.expectStopped(true)
+	})
+	t.Run("during the message", func(t *testing.T) {
+		c := newClockTest(t)
+		var release, done chan struct{}
+		tx := anyoneCanSpendTx(wire.OutPoint{Hash: chainhash.Hash{1}}, 1000)
+		c.sm.txMemPool = c.waitingPool(func() {
+			release, done = invalidate(c)
+			time.Sleep(slowHandling + 500*time.Millisecond)
+			c.clock = c.clock.Add(5 * time.Minute)
+		})
+		handled := make(chan struct{}, 1)
+		c.sm.QueueTx(tx, c.other, handled)
+		<-handled
+		close(release)
+		<-done
+		c.expectStopped(true)
+	})
+	t.Run("between messages", func(t *testing.T) {
+		// The test handles the messages itself.
+		c := newClockTest(t)
+		if err := c.sm.Stop(); err != nil {
+			t.Fatal(err)
+		}
+		c.sm.startHandling(false)
+		c.sm.stopHandling()
+		release, done := invalidate(c)
+		c.clock = c.clock.Add(5 * time.Minute)
+		c.sm.startHandling(false)
+		c.sm.stopHandling()
+		close(release)
+		<-done
+		c.expectStopped(true)
+	})
+}
+
+// TestDownloadClockScan ensures the time the block handler waits for the UTXO
+// cache flush of a scan, inside a message that is not a block, doesn't count
+// for the download timeouts, whether the flush was under way when the message
+// came or started after it.
+func TestDownloadClockScan(t *testing.T) {
+	// scan scans the UTXO set, and returns once the flush before it is under
+	// way.  The flush lasts until release is closed, and done is closed
+	// after the scan.
+	scan := func(c *clockTest) (release, done chan struct{}) {
+		release, done = make(chan struct{}), make(chan struct{})
+		started := make(chan struct{})
+		var once sync.Once
+		c.db.onUpdate = func() {
+			once.Do(func() {
+				close(started)
+				<-release
+			})
+		}
+		go func() {
+			defer close(done)
+			_, err := c.sm.chain.ScanUtxos(&blockchain.UtxoScanFilter{},
+				nil, nil)
+			if err != nil {
+				c.t.Error(err)
+			}
+		}()
+		<-started
+		return release, done
+	}
+	tx := anyoneCanSpendTx(wire.OutPoint{Hash: chainhash.Hash{1}}, 1000)
+	t.Run("before the message", func(t *testing.T) {
+		c := newClockTest(t)
+		var release, done chan struct{}
+		c.sm.txMemPool = c.waitingPool(func() {
+			c.clock = c.clock.Add(5 * time.Minute)
+			close(release)
+		})
+		release, done = scan(c)
+		handled := make(chan struct{}, 1)
+		c.sm.QueueTx(tx, c.other, handled)
+		<-handled
+		<-done
+		c.expectStopped(true)
+	})
+	t.Run("during the message", func(t *testing.T) {
+		c := newClockTest(t)
+		var done chan struct{}
+		c.sm.txMemPool = c.waitingPool(func() {
+			var release chan struct{}
+			release, done = scan(c)
+			time.Sleep(slowHandling + 500*time.Millisecond)
+			c.clock = c.clock.Add(5 * time.Minute)
+			close(release)
+		})
+		handled := make(chan struct{}, 1)
+		c.sm.QueueTx(tx, c.other, handled)
+		<-handled
+		<-done
+		c.expectStopped(true)
+	})
+}
+
 // TestValidBlockRequestsCounted ensures a block request keeps whether the
 // block's header was validated when it moves to another peer, and stops
 // counting as one when it ends.
@@ -757,5 +1334,83 @@ func TestBlockFromOtherPeerEndsDownload(t *testing.T) {
 	h.sm.handleBlockMsg(&blockMsg{block: block, peer: a})
 	if isDisconnected(a) {
 		t.Fatal("peer disconnected for sending the block it was asked for")
+	}
+}
+
+// TestEndedBlockRequestsNotInFlight ensures the blocks no longer waited for
+// from a peer, which it may still send, stop counting as in flight from it,
+// so its download timeout looks only at the blocks still waited for, and that
+// a block the peer rejected or reported missing is forgotten.
+func TestEndedBlockRequestsNotInFlight(t *testing.T) {
+	h := newRequestTestHarness(t)
+	a, b := h.peer(1), h.peer(2)
+	b.SetAllowDirectBlockRelay(true)
+	state := h.sm.peerStates[a]
+	block := h.tipBlock(0)
+
+	h.announce(a, &block.MsgBlock().Header)
+	for i := range 100 {
+		hash := chainhash.Hash{0xee, byte(i)}
+		h.sm.requestBlock(a, state, &hash, false)
+		h.sm.endBlockRequest(&hash)
+	}
+	h.sm.handleBlockMsg(&blockMsg{block: block, peer: b})
+	if n := len(state.blocksInFlight); n != 0 {
+		t.Fatalf("%d blocks in flight after all requests ended", n)
+	}
+	if n := len(state.requestedBlocks); n != 101 {
+		t.Fatalf("peer may send %d blocks, want 101", n)
+	}
+	h.advance(2 * h.params.TargetTimePerBlock)
+	if isDisconnected(a) {
+		t.Fatal("peer disconnected for blocks no longer waited for")
+	}
+
+	rejected, missing := chainhash.Hash{0xaa}, chainhash.Hash{0xbb}
+	h.sm.requestBlock(a, state, &rejected, false)
+	h.sm.requestBlock(a, state, &missing, false)
+	h.sm.handleBlockError(&blockErrorMsg{hash: &rejected, peer: a})
+	h.notFound(a, wire.InvTypeBlock, missing)
+	for _, hash := range []chainhash.Hash{rejected, missing} {
+		if _, ok := state.requestedBlocks[hash]; ok {
+			t.Fatalf("block %v still requested from the peer", hash)
+		}
+		if _, ok := state.blocksInFlight[hash]; ok {
+			t.Fatalf("block %v still in flight from the peer", hash)
+		}
+	}
+}
+
+// TestEndedBlockRequestsIgnoredByTimeout ensures a peer's download timeout
+// follows only the blocks still waited for from it, so a peer whose requests
+// for 10-minute blocks ended and that is asked for a 1-minute block times out
+// after a minute.
+func TestEndedBlockRequestsIgnoredByTimeout(t *testing.T) {
+	activation := uint64(time.Now().Unix() + 90)
+	h := newUpgradeRequestTestHarness(t, activation)
+	blocks := h.chainOn(h.tip, 2, 6, 0)
+	_, _, err := h.sm.chain.ProcessBlockHeaders(headersOf(blocks), 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	a := h.peer(1)
+	state := h.sm.peerStates[a]
+	for _, block := range blocks[:4] {
+		h.sm.requestBlock(a, state, block.Hash(), true)
+		h.sm.endBlockRequest(block.Hash())
+	}
+	h.sm.requestBlock(a, state, blocks[5].Hash(), true)
+	if n := len(state.requestedBlocks); n != 5 {
+		t.Fatalf("peer may send %d blocks, want 5", n)
+	}
+	h.advance(59 * time.Second)
+	if isDisconnected(a) {
+		t.Fatal("peer asked for a 1-minute block disconnected early")
+	}
+	h.advance(2 * time.Second)
+	if !isDisconnected(a) {
+		t.Fatal("peer asked for a 1-minute block still connected after " +
+			"its timeout")
 	}
 }

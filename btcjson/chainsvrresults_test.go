@@ -169,18 +169,21 @@ func TestChainSvrCustomResults(t *testing.T) {
 			result: []btcjson.GetChainTipsResult{
 				{
 					Height: 2,
+					Ticks:  1200,
 					Hash:   "0f9188f13cb7b2c71f2a335e3a4fc328bf5beb436012afca590b1a11466e2206",
 					Status: "active",
 				},
 				{
-					Height:    2,
-					Hash:      "1f9188f13cb7b2c71f2a335e3a4fc328bf5beb436012afca590b1a11466e2206",
-					BranchLen: 1,
-					Status:    "valid-fork",
+					Height:         2,
+					Ticks:          1200,
+					Hash:           "1f9188f13cb7b2c71f2a335e3a4fc328bf5beb436012afca590b1a11466e2206",
+					BranchLen:      1,
+					BranchLenTicks: 600,
+					Status:         "valid-fork",
 				},
 			},
-			expected: `[{"height":2,"hash":"0f9188f13cb7b2c71f2a335e3a4fc328bf5beb436012afca590b1a11466e2206","branchlen":0,"status":"active"},` +
-				`{"height":2,"hash":"1f9188f13cb7b2c71f2a335e3a4fc328bf5beb436012afca590b1a11466e2206","branchlen":1,"status":"valid-fork"}]`,
+			expected: `[{"height":2,"ticks":1200,"hash":"0f9188f13cb7b2c71f2a335e3a4fc328bf5beb436012afca590b1a11466e2206","branchlen":0,"branchlen_ticks":0,"status":"active"},` +
+				`{"height":2,"ticks":1200,"hash":"1f9188f13cb7b2c71f2a335e3a4fc328bf5beb436012afca590b1a11466e2206","branchlen":1,"branchlen_ticks":600,"status":"valid-fork"}]`,
 		},
 		{
 			name: "testmempoolaccept allowed",
@@ -233,10 +236,10 @@ func TestChainSvrCustomResults(t *testing.T) {
 		{
 			name: "getindexinfo",
 			result: map[string]btcjson.GetIndexInfoResult{
-				"txindex":   {Synced: true, BestBlockHeight: 812345},
-				"bcmrindex": {Synced: false, BestBlockHeight: 0},
+				"txindex":   {Synced: true, BestBlockHeight: 812345, BestBlockTicks: 487407000},
+				"bcmrindex": {Synced: false, BestBlockHeight: 0, BestBlockTicks: 0},
 			},
-			expected: `{"bcmrindex":{"synced":false,"best_block_height":0},"txindex":{"synced":true,"best_block_height":812345}}`,
+			expected: `{"bcmrindex":{"synced":false,"best_block_height":0,"best_block_ticks":0},"txindex":{"synced":true,"best_block_height":812345,"best_block_ticks":487407000}}`,
 		},
 		{
 			name:     "getindexinfo without indexes",
@@ -252,6 +255,7 @@ func TestChainSvrCustomResults(t *testing.T) {
 				BlockHash:          "123",
 				FeeRatePercentiles: []float64{0.0000001, 0.0000001, 0.00000029, 0.00000029, 0.00000029},
 				Height:             103,
+				Ticks:              61800,
 				Ins:                3,
 				MaxFee:             0.00003,
 				MaxFeeRate:         0.00000029,
@@ -265,6 +269,8 @@ func TestChainSvrCustomResults(t *testing.T) {
 				Outs:               4,
 				Subsidy:            50,
 				Time:               1700000600,
+				TargetTime:         600,
+				NextTargetTime:     600,
 				TotalOut:           149.99996,
 				TotalSize:          197,
 				TotalFee:           0.00004,
@@ -274,12 +280,62 @@ func TestChainSvrCustomResults(t *testing.T) {
 			},
 			expected: `{"avgfee":0.00002,"avgfeerate":2e-7,"avgtxsize":98,` +
 				`"blockhash":"123","feerate_percentiles":[1e-7,1e-7,2.9e-7,2.9e-7,2.9e-7],` +
-				`"height":103,"ins":3,"maxfee":0.00003,"maxfeerate":2.9e-7,` +
+				`"height":103,"ticks":61800,"ins":3,"maxfee":0.00003,"maxfeerate":2.9e-7,` +
 				`"maxtxsize":102,"medianfee":0.00002,"mediantime":1700000000,` +
 				`"mediantxsize":98,"minfee":0.00001,"minfeerate":1e-7,` +
 				`"mintxsize":95,"outs":4,"subsidy":50,"time":1700000600,` +
+				`"target_time":600,"next_target_time":600,` +
 				`"total_out":149.99996,"total_size":197,"totalfee":0.00004,` +
 				`"txs":3,"utxo_increase":1,"utxo_size_inc":75}`,
+		},
+		{
+			name:   "upgrade status before activation",
+			result: &btcjson.UpgradeStatus{Name: "May 2027 Upgrade (mainnet)", MempoolActivationMTP: 1810382400},
+			expected: `{"name":"May 2027 Upgrade (mainnet)","mempool_activated":false,` +
+				`"mempool_activation_mtp":1810382400,"block_preactivation_height":null,` +
+				`"block_preactivation_hash":null,"block_postactivation_height":null,` +
+				`"block_postactivation_hash":null,"software_expiration_time":null}`,
+		},
+		{
+			name: "upgrade status after activation",
+			result: &btcjson.UpgradeStatus{
+				Name:                      "May 2027 Upgrade (chipnet)",
+				MempoolActivated:          true,
+				MempoolActivationMTP:      1792065600,
+				BlockPreActivationHeight:  btcjson.Int32(327988),
+				BlockPreActivationHash:    btcjson.String("aa"),
+				BlockPostActivationHeight: btcjson.Int32(327989),
+				BlockPostActivationHash:   btcjson.String("bb"),
+			},
+			expected: `{"name":"May 2027 Upgrade (chipnet)","mempool_activated":true,` +
+				`"mempool_activation_mtp":1792065600,"block_preactivation_height":327988,` +
+				`"block_preactivation_hash":"aa","block_postactivation_height":327989,` +
+				`"block_postactivation_hash":"bb","software_expiration_time":null}`,
+		},
+		{
+			name: "getblockheader tick fields",
+			result: &btcjson.GetBlockHeaderVerboseResult{
+				Confirmations:      2,
+				ConfirmationsTicks: 120,
+				Height:             3,
+				Ticks:              1260,
+				TargetTime:         60,
+				NextTargetTime:     60,
+			},
+			expected: `{"hash":"","confirmations":2,"confirmations_ticks":120,` +
+				`"height":3,"ticks":1260,"version":0,"versionHex":"",` +
+				`"merkleroot":"","time":0,"mediantime":0,"nonce":0,"bits":"","difficulty":0,` +
+				`"chainwork":"","nTx":0,"target_time":60,"next_target_time":60}`,
+		},
+		{
+			name:     "getrawtransaction from the mempool has no confirmations_ticks",
+			result:   &btcjson.TxRawResult{Txid: "11"},
+			expected: `{"txid":"11","version":0,"locktime":0,"vin":null,"vout":null}`,
+		},
+		{
+			name:     "getrawtransaction confirmations_ticks",
+			result:   &btcjson.TxRawResult{Txid: "11", Confirmations: 1, ConfirmationsTicks: 600},
+			expected: `{"txid":"11","version":0,"locktime":0,"vin":null,"vout":null,"confirmations":1,"confirmations_ticks":600}`,
 		},
 	}
 
@@ -369,14 +425,15 @@ func TestTokenDataResults(t *testing.T) {
 		{
 			name: "gettxout without token",
 			result: &btcjson.GetTxOutResult{
-				BestBlock:     "000000000000000000000000000000000000000000000000000000000000abcd",
-				Confirmations: 6,
-				Value:         0.0001,
-				ScriptPubKey:  scriptPubKey,
-				Coinbase:      false,
+				BestBlock:          "000000000000000000000000000000000000000000000000000000000000abcd",
+				Confirmations:      6,
+				ConfirmationsTicks: 3600,
+				Value:              0.0001,
+				ScriptPubKey:       scriptPubKey,
+				Coinbase:           false,
 			},
 			expected: `{"bestblock":"000000000000000000000000000000000000000000000000000000000000abcd",` +
-				`"confirmations":6,"value":0.0001,"scriptPubKey":` + scriptPubKeyJSON +
+				`"confirmations":6,"confirmations_ticks":3600,"value":0.0001,"scriptPubKey":` + scriptPubKeyJSON +
 				`,"coinbase":false}`,
 		},
 		{
@@ -397,7 +454,7 @@ func TestTokenDataResults(t *testing.T) {
 				Coinbase: false,
 			},
 			expected: `{"bestblock":"000000000000000000000000000000000000000000000000000000000000abcd",` +
-				`"confirmations":6,"value":0.0001,"scriptPubKey":` + scriptPubKeyJSON +
+				`"confirmations":6,"confirmations_ticks":0,"value":0.0001,"scriptPubKey":` + scriptPubKeyJSON +
 				`,"tokenData":{"category":"` + category + `","amount":"252",` +
 				`"nft":{"capability":"none","commitment":"cc"}},"coinbase":false}`,
 		},
@@ -461,11 +518,11 @@ func TestBlockIndexFieldResults(t *testing.T) {
 				NTx:           2,
 				PreviousHash:  "p",
 			},
-			expected: `{"hash":"h","confirmations":1,"height":102,"version":4,` +
+			expected: `{"hash":"h","confirmations":1,"confirmations_ticks":0,"height":102,"ticks":0,"version":4,` +
 				`"versionHex":"00000004","merkleroot":"m","time":1700000000,` +
 				`"mediantime":1699997000,"nonce":7,"bits":"207fffff",` +
 				`"difficulty":1,"chainwork":"` + work + `","nTx":2,` +
-				`"previousblockhash":"p"}`,
+				`"target_time":0,"next_target_time":0,"previousblockhash":"p"}`,
 		},
 		{
 			name: "getblock verbosity 1",
@@ -487,12 +544,12 @@ func TestBlockIndexFieldResults(t *testing.T) {
 				NTx:           2,
 				PreviousHash:  "p",
 			},
-			expected: `{"hash":"h","confirmations":1,"strippedsize":0,"size":285,` +
-				`"height":102,"version":4,"versionHex":"00000004",` +
+			expected: `{"hash":"h","confirmations":1,"confirmations_ticks":0,"strippedsize":0,"size":285,` +
+				`"height":102,"ticks":0,"version":4,"versionHex":"00000004",` +
 				`"merkleroot":"m","tx":["a","b"],"time":1700000000,` +
 				`"mediantime":1699997000,"nonce":7,"bits":"207fffff",` +
 				`"difficulty":1,"chainwork":"` + work + `","nTx":2,` +
-				`"previousblockhash":"p"}`,
+				`"target_time":0,"next_target_time":0,"previousblockhash":"p"}`,
 		},
 		{
 			name: "getblock verbosity 3",
@@ -514,12 +571,12 @@ func TestBlockIndexFieldResults(t *testing.T) {
 				PreviousHash:  "p",
 				NextHash:      "n",
 			},
-			expected: `{"hash":"h","confirmations":1,"strippedsize":0,"size":285,` +
-				`"height":102,"version":4,"versionHex":"00000004",` +
+			expected: `{"hash":"h","confirmations":1,"confirmations_ticks":0,"strippedsize":0,"size":285,` +
+				`"height":102,"ticks":0,"version":4,"versionHex":"00000004",` +
 				`"merkleroot":"m","time":1700000000,"mediantime":1699997000,` +
 				`"nonce":7,"bits":"207fffff","difficulty":1,` +
 				`"chainwork":"` + work + `","nTx":2,` +
-				`"previousblockhash":"p","nextblockhash":"n"}`,
+				`"target_time":0,"next_target_time":0,"previousblockhash":"p","nextblockhash":"n"}`,
 		},
 		{
 			name: "getblockchaininfo",
@@ -530,8 +587,8 @@ func TestBlockIndexFieldResults(t *testing.T) {
 				MedianTime:    1231006505,
 				ChainWork:     work,
 			},
-			expected: `{"chain":"regtest","blocks":0,"headers":0,` +
-				`"bestblockhash":"h","difficulty":1,"mediantime":1231006505,` +
+			expected: `{"chain":"regtest","blocks":0,"blocks_ticks":0,"headers":0,"headers_ticks":0,` +
+				`"bestblockhash":"h","difficulty":1,"target_time":0,"next_target_time":0,"mediantime":1231006505,` +
 				`"verificationprogress":0,"initialblockdownload":false,` +
 				`"chainwork":"` + work + `","pruned":false,` +
 				`"softforks":null,"bip9_softforks":null}`,

@@ -29,6 +29,7 @@ type fakeTxSource struct {
 }
 
 func (s *fakeTxSource) LastUpdated() time.Time { return time.Now() }
+func (s *fakeTxSource) Changes() uint64        { return 0 }
 func (s *fakeTxSource) MiningDescs() []*TxDesc { return s.descs }
 func (s *fakeTxSource) HaveTransaction(h *chainhash.Hash) bool {
 	_, ok := s.have[*h]

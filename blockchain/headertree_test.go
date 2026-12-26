@@ -9,6 +9,7 @@ import (
 	"maps"
 	"math/big"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -155,7 +156,8 @@ func processHeaders(t *testing.T, chain *BlockChain, peer int32,
 }
 
 // expectHeaderError fails the test unless processing the headers fails at the
-// header with the passed index with a rule error with the passed code.
+// header with the passed index with a rule error with the passed code, giving
+// the state of the header before it, if any.
 func expectHeaderError(t *testing.T, chain *BlockChain, name string,
 	want ErrorCode, wantIndex int, headers ...*wire.BlockHeader) {
 
@@ -163,10 +165,19 @@ func expectHeaderError(t *testing.T, chain *BlockChain, name string,
 	state, index, err := chain.ProcessBlockHeaders(headers, 1)
 	var rerr RuleError
 	if !errors.As(err, &rerr) || rerr.ErrorCode != want ||
-		index != wantIndex || state != nil {
+		index != wantIndex {
 
 		t.Fatalf("%s: got %v (%v) at index %d, want %v at index %d",
 			name, err, state, index, want, wantIndex)
+	}
+	if wantIndex == 0 && state != nil {
+		t.Fatalf("%s: got state %+v with no header before", name, state)
+	}
+	if wantIndex > 0 && (state == nil ||
+		state.Hash != headers[wantIndex-1].BlockHash()) {
+
+		t.Fatalf("%s: got state %+v, want the header before", name,
+			state)
 	}
 	hash := headers[wantIndex].BlockHash()
 	if chain.headers.lookup(&hash) != nil {
@@ -371,6 +382,41 @@ func TestProcessBlockHeadersDifficulty(t *testing.T) {
 	processHeaders(t, chain, 1, late)
 }
 
+// TestBlockTicksByHash ensures the ticks of a block and of a kept header are
+// found, and that a block's are found while the chain lock is held.
+func TestBlockTicksByHash(t *testing.T) {
+	chain, nodes := headerTestChain(t, 2)
+	tip := nodes[2]
+	h3 := testHeader(tip.hash, after(tip, 10*time.Minute),
+		chain.chainParams.PowLimitBits, 0)
+	processHeaders(t, chain, 1, h3)
+
+	got, err := chain.BlockTicksByHash(ptr(hashOf(h3)))
+	if err != nil || got != (BlockTicks{3 * 600, 600, 600}) {
+		t.Fatalf("kept header ticks %+v (%v)", got, err)
+	}
+	if _, err := chain.BlockTicksByHash(&chainhash.Hash{1}); err == nil {
+		t.Fatal("an unknown block has ticks")
+	}
+
+	chain.chainLock.Lock()
+	done := make(chan BlockTicks, 1)
+	go func() {
+		ticks, _ := chain.BlockTicksByHash(&tip.hash)
+		done <- ticks
+	}()
+	select {
+	case got = <-done:
+	case <-time.After(10 * time.Second):
+		chain.chainLock.Unlock()
+		t.Fatal("block ticks wait for the chain lock")
+	}
+	chain.chainLock.Unlock()
+	if got != (BlockTicks{2 * 600, 600, 600}) {
+		t.Fatalf("tip ticks %+v", got)
+	}
+}
+
 // ptr returns a pointer to a copy of hash.
 func ptr(hash chainhash.Hash) *chainhash.Hash {
 	return &hash
@@ -388,7 +434,7 @@ func TestHeaderTreeNodeMovesToIndex(t *testing.T) {
 	var headers []*wire.BlockHeader
 	for height := int32(6); height <= 8; height++ {
 		block := procTestBlock(t, prev.MsgBlock(), height-1,
-			CalcBlockSubsidy(height, params), params.PowLimitBits, nil)
+			legacySubsidy(height, params), params.PowLimitBits, nil)
 		next = append(next, block)
 		headers = append(headers, &block.MsgBlock().Header)
 		prev = block
@@ -681,4 +727,86 @@ func TestBestHeader(t *testing.T) {
 	best("kept headers on a side block", hashOf(&prev), 6, 1)
 	chain.index.SetStatusFlags(side, statusValidateFailed)
 	best("kept headers on an invalid block", hashOf(h5), 5, 1)
+}
+
+// TestParkedHeaderDropLogged ensures the log tells of each header of a parked
+// block that is dropped, whatever drops it, but not of other headers.
+func TestParkedHeaderDropLogged(t *testing.T) {
+	chain, nodes := headerTestChain(t, 4)
+	chain.headers.maxPeerNodes = 2
+	bits := chain.chainParams.PowLimitBits
+	header := func(prev *blockNode, n byte) *wire.BlockHeader {
+		return testHeader(prev.hash, after(prev, 11*time.Minute), bits, n)
+	}
+	logs := captureInfoLog(t)
+	expect := func(what string, dropped ...*wire.BlockHeader) {
+		t.Helper()
+		if got := strings.Count(logs.String(), "Dropped"); got != len(dropped) {
+			t.Fatalf("%s: %d headers in the log, want %d: %s", what,
+				got, len(dropped), logs)
+		}
+		for _, h := range dropped {
+			if !strings.Contains(logs.String(), hashOf(h).String()) {
+				t.Fatalf("%s: header %v is not in the log: %s", what,
+					hashOf(h), logs)
+			}
+		}
+		logs.Reset()
+	}
+	park := func(h *wire.BlockHeader) {
+		t.Helper()
+		if err := chain.ParkBlock(ptr(hashOf(h))); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// To make room for others.
+	parked, other := header(nodes[0], 1), header(nodes[0], 2)
+	processHeaders(t, chain, 1, parked, other)
+	park(parked)
+	expect("parked")
+	processHeaders(t, chain, 1, header(nodes[0], 3))
+	expect("no room", parked)
+	processHeaders(t, chain, 1, header(nodes[0], 4))
+	expect("no room, not parked")
+
+	// With a header it builds on that forks below the finalized block.
+	below := header(nodes[1], 0)
+	onBelow := testHeader(hashOf(below), headerAfter(below, 10*time.Minute),
+		bits, 0)
+	processHeaders(t, chain, 2, below, onBelow)
+	park(onBelow)
+	chain.finalizedNode = nodes[2]
+	chain.BlocksToFetch(&nodes[4].hash)
+	expect("finalized", onBelow)
+
+	// On a chain with an invalid block.
+	side := newFakeNode(nodes[3], 4, bits, after(nodes[3], 11*time.Minute))
+	side.status = statusDataStored
+	chain.index.AddNode(side)
+	onSide := header(side, 0)
+	processHeaders(t, chain, 3, onSide)
+	park(onSide)
+	chain.index.SetStatusFlags(side, statusValidateFailed)
+	chain.BlocksToFetch(ptr(hashOf(onSide)))
+	expect("invalid chain", onSide)
+}
+
+// TestParkedHeaderTakeNotLogged ensures the log doesn't tell of a dropped
+// header when the parked block arrives and takes its node over.
+func TestParkedHeaderTakeNotLogged(t *testing.T) {
+	p := newParkingTest(t, upgrade2027Never, 5, nil)
+	blocks := p.next(p.main[5], 5, 1)
+	p.keepHeaders(blocks)
+	if err := p.chain.ParkBlock(blocks[0].Hash()); err != nil {
+		t.Fatal(err)
+	}
+	logs := captureInfoLog(t)
+	p.process(blocks...)
+	if isKept(p.chain, &blocks[0].MsgBlock().Header) {
+		t.Fatal("the header is still kept")
+	}
+	if strings.Contains(logs.String(), "Dropped") {
+		t.Fatalf("the log tells of a dropped header: %s", logs)
+	}
 }

@@ -50,7 +50,7 @@ func TestMarshalTransactionScriptClass(t *testing.T) {
 	}
 
 	s := &GrpcServer{chainParams: &chaincfg.MainNetParams}
-	tx := marshalTransaction(bchutil.NewTx(mtx), 0, nil, 0, s)
+	tx := marshalTransaction(bchutil.NewTx(mtx), 0, 0, nil, 0, 0, s)
 	for i, test := range tests {
 		if got := tx.Outputs[i].ScriptClass; got != test.want {
 			t.Errorf("%s: got %q, want %q", test.name, got, test.want)

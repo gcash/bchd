@@ -198,18 +198,18 @@ type headerNode struct {
 
 // peerSyncState stores additional information that the SyncManager tracks
 // about a peer.  The peer may send the blocks in requestedBlocks, but only
-// blocksInFlight of them are still waited for from it, since the others
+// those in blocksInFlight are still waited for from it, since the others
 // arrived from other peers, validBlocksInFlight of them with validated
-// headers, and its download timer runs from downloadingSince.  The
-// transactions it announced while another peer was asked for them are in
-// announcedTxns.
+// headers, and its download timer runs from downloadingSince, a time of
+// downloadClock.  The transactions it announced while another peer was asked
+// for them are in announcedTxns.
 type peerSyncState struct {
 	syncCandidate       bool
 	requestQueue        []*wire.InvVect
 	requestedTxns       map[chainhash.Hash]struct{}
 	announcedTxns       map[chainhash.Hash]struct{}
 	requestedBlocks     map[chainhash.Hash]struct{}
-	blocksInFlight      int
+	blocksInFlight      map[chainhash.Hash]struct{}
 	validBlocksInFlight int
 	downloadingSince    time.Time
 
@@ -300,6 +300,13 @@ type SyncManager struct {
 
 	// timeNow is the clock requests are timed with.
 	timeNow func() time.Time
+
+	// handling is what the block handler handles now, nil while it waits,
+	// which it does since idleSince.  stoppedTime is how long the clock
+	// block downloads are timed with stood still before.
+	handling    *handling
+	idleSince   time.Time
+	stoppedTime time.Duration
 
 	// The following fields are used for headers-first mode.
 	headersFirstMode bool
@@ -393,7 +400,9 @@ func (sm *SyncManager) startSync() {
 	}
 
 	best := sm.chain.BestSnapshot()
+	parkedHeight := sm.chain.BestParkedHeight()
 	bestPeers := []*peerpkg.Peer{}
+	maybePeers := []*peerpkg.Peer{}
 	okPeers := []*peerpkg.Peer{}
 	behindPeers := []*peerpkg.Peer{}
 	for peer, state := range sm.peerStates {
@@ -406,9 +415,19 @@ func (sm *SyncManager) startSync() {
 			continue
 		}
 
+		// A peer that isn't known to be on a parked chain the node
+		// has, but is no higher, is picked if none is above that chain.
+		inParked := peer.LastBlock() > best.Height &&
+			peer.LastBlock() <= parkedHeight
+		if inParked && !sm.countsAsParked(peer) {
+			maybePeers = append(maybePeers, peer)
+			continue
+		}
+
 		// Add any peers on the same block to okPeers. These should
-		// only be used as a last resort.
-		if peer.LastBlock() == best.Height {
+		// only be used as a last resort.  So are peers that count as
+		// being on a parked chain.
+		if peer.LastBlock() == best.Height || inParked {
 			okPeers = append(okPeers, peer)
 			continue
 		}
@@ -433,6 +452,8 @@ func (sm *SyncManager) startSync() {
 	// every honest peer behind it, so then fall back to a peer behind us.
 	if len(bestPeers) > 0 {
 		bestPeer = bestPeers[rand.Intn(len(bestPeers))]
+	} else if len(maybePeers) > 0 {
+		bestPeer = maybePeers[rand.Intn(len(maybePeers))]
 	} else if len(okPeers) > 0 {
 		bestPeer = okPeers[rand.Intn(len(okPeers))]
 	} else if len(behindPeers) > 0 && !sm.chain.HasMinimumChainWork() {
@@ -449,7 +470,7 @@ func (sm *SyncManager) startSync() {
 		sm.validBlockRequests = make(map[chainhash.Hash]struct{})
 		sm.blockAnnouncers = make(map[chainhash.Hash][]*peerpkg.Peer)
 		for _, state := range sm.peerStates {
-			state.blocksInFlight = 0
+			state.blocksInFlight = make(map[chainhash.Hash]struct{})
 			state.validBlocksInFlight = 0
 		}
 
@@ -622,9 +643,24 @@ func (sm *SyncManager) handleCheckSyncPeer() {
 		return
 	}
 
+	// A sync peer on a parked chain the node has counts as being at the
+	// tip, as it has no block the node lacks.
+	best := sm.chain.BestSnapshot()
+	parkedHeight := sm.chain.BestParkedHeight()
+	topBlock := sm.topBlock()
+	if sm.countsAsParked(sm.syncPeer.Load()) {
+		topBlock = heightToSync(topBlock, best.Height, parkedHeight)
+	}
+
 	// Check if a majority of our sync peer candidates are at a greater height than our current sync peer.
 	// If they are, it is time to select a new peer, as ours is obviously behind.
-	if sm.topBlock() < sm.medianSyncPeerCandidateBlockHeight() {
+	// While the chain is current, a sync peer behind the tip is no reason: a
+	// peer that got a block from this node or another doesn't announce it
+	// back, so it can have the tip without this node knowing.
+	current := sm.current()
+	median := sm.medianSyncPeerCandidateBlockHeight(topBlock, best.Height,
+		parkedHeight)
+	if topBlock < median && (!current || median > best.Height) {
 		sm.updateSyncPeer()
 		return
 	}
@@ -643,8 +679,8 @@ func (sm *SyncManager) handleCheckSyncPeer() {
 	// they make up a chain with less than the minimum chain work.  Then the
 	// sync peer can't bring this node to that work, and may be holding it on
 	// a low-work fork while it ignores other peers' block announcements.
-	best := sm.chain.BestSnapshot()
-	haveAll := sm.topBlock() == best.Height && sm.chain.HasMinimumChainWork()
+	haveAll := (topBlock == best.Height || current && topBlock < best.Height) &&
+		sm.chain.HasMinimumChainWork()
 
 	if haveAll || sm.chain.UtxoCacheFlushInProgress() || (sm.fastSyncMode && best.Height == sm.lastCheckpoint().Height) {
 		// Update the time and violations to prevent disconnects.
@@ -656,9 +692,38 @@ func (sm *SyncManager) handleCheckSyncPeer() {
 	sm.updateSyncPeer()
 }
 
+// heightToSync returns the height a peer at the passed height counts as when
+// looking for blocks to sync: that of the main chain's tip, bestHeight, when the
+// peer is above it but no higher than parkedHeight, the height of a parked
+// chain the node has and doesn't follow, and its own height otherwise.
+func heightToSync(height, bestHeight, parkedHeight int32) int32 {
+	if height > bestHeight && height <= parkedHeight {
+		return bestHeight
+	}
+	return height
+}
+
+// countsAsParked returns whether a peer above the tip, but no higher than a
+// parked chain the node has, counts as being on that chain.  It does when the
+// block it last announced is on a parked chain.  Without that it does only
+// while the chain is current: the sync peer would otherwise make the node not
+// current until it announces a block, and the blocks of the headers it
+// announces are only fetched while current.  While the chain isn't current, the
+// sync peer is asked for its blocks, so one on the parked chain announces it.
+func (sm *SyncManager) countsAsParked(peer *peerpkg.Peer) bool {
+	if sm.chain.IsCurrent() {
+		return true
+	}
+	announced := peer.LastAnnouncedBlock()
+	return announced != nil && sm.chain.IsOnParkedChain(announced)
+}
+
 // medianSyncPeerCandidateBlockHeight returns the median block height of sync peer candidates,
-// at or above our block height.
-func (sm *SyncManager) medianSyncPeerCandidateBlockHeight() int32 {
+// at or above our sync peer's height, as heightToSync counts them.  The other
+// peers aren't asked for their blocks while the chain isn't current, so what
+// they announced doesn't matter: a sync peer on the parked chain must not be
+// replaced because of others that are too.
+func (sm *SyncManager) medianSyncPeerCandidateBlockHeight(syncPeerHeight, bestHeight, parkedHeight int32) int32 {
 	heights := []int32{}
 
 	for peer, state := range sm.peerStates {
@@ -670,9 +735,13 @@ func (sm *SyncManager) medianSyncPeerCandidateBlockHeight() int32 {
 			continue
 		}
 
-		topBlock := max(peer.LastBlock(), peer.StartingHeight())
+		topBlock := heightToSync(max(peer.LastBlock(),
+			peer.StartingHeight()), bestHeight, parkedHeight)
+		if peer == sm.syncPeer.Load() {
+			topBlock = syncPeerHeight
+		}
 
-		if topBlock < sm.topBlock() {
+		if topBlock < syncPeerHeight {
 			continue
 		}
 
@@ -758,7 +827,7 @@ func (sm *SyncManager) clearRequestedState(peer *peerpkg.Peer,
 		}
 	}
 	state.requestedBlocks = make(map[chainhash.Hash]struct{})
-	state.blocksInFlight = 0
+	state.blocksInFlight = make(map[chainhash.Hash]struct{})
 	state.validBlocksInFlight = 0
 	q.send()
 }
@@ -910,8 +979,13 @@ func (sm *SyncManager) current() bool {
 	}
 
 	// No matter what chain thinks, if we are below the block we are syncing
-	// to we are not current.
-	if sm.chain.BestSnapshot().Height < syncPeer.LastBlock() {
+	// to we are not current, unless the node has a parked chain that high,
+	// which the sync peer may be on, as countsAsParked tells while the
+	// chain is current.  The node doesn't follow that chain.
+	lastBlock := syncPeer.LastBlock()
+	if sm.chain.BestSnapshot().Height < lastBlock &&
+		sm.chain.BestParkedHeight() < lastBlock {
+
 		return false
 	}
 	return true
@@ -990,7 +1064,14 @@ func (sm *SyncManager) handleBlockMsg(bmsg *blockMsg) {
 
 	// Process the block to include validation, best chain selection, orphan
 	// handling, etc.
+	hadBlock, _, _ := sm.chain.BlockValidity(blockHash)
 	_, isOrphan, err := sm.chain.ProcessBlock(bmsg.block, behaviorFlags)
+
+	// A peer can send a block again and again that the chain has already or
+	// doesn't take, which must not stretch download timeouts.
+	if known, _, _ := sm.chain.BlockValidity(blockHash); hadBlock || !known {
+		sm.countHandling()
+	}
 	var rerr blockchain.RuleError
 	if errors.As(err, &rerr) && rerr.ErrorCode == blockchain.ErrUnrequestedBlock {
 		log.Debugf("Ignoring block %v from %s: %v", blockHash, peer,
@@ -1026,9 +1107,18 @@ func (sm *SyncManager) handleBlockMsg(bmsg *blockMsg) {
 			rerr.ErrorCode == blockchain.ErrDuplicateBlock {
 			return
 		}
+		if rerr.ErrorCode == blockchain.ErrTimeTooNew {
+			peer.AllowRepeatedRequests()
+		}
 		code, _ := mempool.ErrToRejectErr(err)
 		reason := mempool.BlockRejectReason(err,
 			bmsg.block.MsgBlock().Header.Version)
+		if rerr.ErrorCode == blockchain.ErrUnexpectedDifficulty {
+			// A target out of range is high-hash, not bad-diffbits.
+			_, reason = HeaderBanScore(rerr.ErrorCode,
+				&bmsg.block.MsgBlock().Header,
+				sm.chainParams.PowLimit)
+		}
 		peer.PushRejectMsg(wire.CmdBlock, code, reason, blockHash, false)
 
 		// Punish the peer for an invalid block it sent in a block
@@ -1037,7 +1127,9 @@ func (sm *SyncManager) handleBlockMsg(bmsg *blockMsg) {
 		// is known: bchd checks some of BCHN's rules for the other blocks
 		// too, or earlier, so it could punish a peer BCHN does not.
 		if requested && parentKnown && !bmsg.compact {
-			score := blockBanScore(rerr.ErrorCode, extendsTip)
+			score := blockBanScore(rerr.ErrorCode,
+				&bmsg.block.MsgBlock().Header,
+				sm.chainParams.PowLimit, extendsTip)
 			if score > 0 {
 				sm.peerNotifier.Misbehaving(peer, score, reason)
 			}
@@ -1059,28 +1151,13 @@ func (sm *SyncManager) handleBlockMsg(bmsg *blockMsg) {
 
 	// Request the parents for the orphan block from the peer that sent it.
 	if isOrphan {
-		// We've just received an orphan block from a peer. In order
-		// to update the height of the peer, we try to extract the
-		// block height from the scriptSig of the coinbase transaction.
-		// Extraction is only attempted if the block's version is
-		// high enough (ver 2+).
-		header := &bmsg.block.MsgBlock().Header
-		if blockchain.ShouldHaveSerializedBlockHeight(header) {
-			coinbaseTx := bmsg.block.Transactions()[0]
-			cbHeight, err := blockchain.ExtractCoinbaseHeight(coinbaseTx)
-			if err != nil {
-				log.Warnf("Unable to extract height from "+
-					"coinbase tx: %v", err)
-			} else {
-				log.Debugf("Extracted height of %v from "+
-					"orphan block", cbHeight)
-				heightUpdate = cbHeight
-				blkHashUpdate = blockHash
-			}
-		}
-
 		// While current, the headers leading to the orphan are
 		// requested, so its chain is fetched once it has enough work.
+		// Leave the peer's height alone until the chain accepts the
+		// block: as in handleHeaders, raising a sync peer's height
+		// above this node's makes the chain not current and stops
+		// headers-based fetching while the missing parents are still
+		// being downloaded.
 		orphanRoot := sm.chain.GetOrphanRoot(blockHash)
 		locator, err := sm.chain.LatestBlockLocator()
 		if err != nil {
@@ -1089,6 +1166,24 @@ func (sm *SyncManager) handleBlockMsg(bmsg *blockMsg) {
 		} else if sm.current() {
 			_ = peer.PushGetHeadersMsg(locator, orphanRoot)
 		} else {
+			// We've just received an orphan block while not current.
+			// In order to update the height of the peer, try to
+			// extract the block height from the scriptSig of the
+			// coinbase transaction (ver 2+).
+			header := &bmsg.block.MsgBlock().Header
+			if blockchain.ShouldHaveSerializedBlockHeight(header) {
+				coinbaseTx := bmsg.block.Transactions()[0]
+				cbHeight, err := blockchain.ExtractCoinbaseHeight(coinbaseTx)
+				if err != nil {
+					log.Warnf("Unable to extract height from "+
+						"coinbase tx: %v", err)
+				} else {
+					log.Debugf("Extracted height of %v from "+
+						"orphan block", cbHeight)
+					heightUpdate = cbHeight
+					blkHashUpdate = blockHash
+				}
+			}
 			_ = peer.PushGetBlocksMsg(locator, orphanRoot)
 		}
 	} else {
@@ -1493,7 +1588,8 @@ func (sm *SyncManager) handleHeadersMsg(hmsg *headersMsg) {
 // compact block, which cmpct tells, costs the peer nothing when it doesn't
 // connect, and its block is fetched in full if it was requested from the
 // peer, or its chain when that has more work than the tip, as BCHN does
-// (3039-3075, 3115-3129).
+// (3039-3075, 3115-3129).  The headers before one refused only as too far in
+// the future are kept too.
 func (sm *SyncManager) handleHeaders(peer *peerpkg.Peer, state *peerSyncState,
 	headers []*wire.BlockHeader, cmpct bool) {
 
@@ -1543,7 +1639,19 @@ func (sm *SyncManager) handleHeaders(peer *peerpkg.Peer, state *peerSyncState,
 		if score > 0 {
 			sm.peerNotifier.Misbehaving(peer, score, reason)
 		}
-		return
+
+		// A header refused only as too far in the future is otherwise
+		// valid and may be accepted later, so the headers before it are
+		// kept and their blocks fetched, as BCHN does.  When it is the
+		// first, it explains why the peer's headers did not connect.
+		if rerr.ErrorCode != blockchain.ErrTimeTooNew {
+			return
+		}
+		peer.AllowRepeatedRequests()
+		if header == nil {
+			state.unconnectedHeaders = 0
+			return
+		}
 	}
 	state.unconnectedHeaders = 0
 	if state.bestHeader == nil || header.Work.Cmp(state.bestHeader.Work) >= 0 {
@@ -1562,8 +1670,9 @@ func (sm *SyncManager) handleHeaders(peer *peerpkg.Peer, state *peerSyncState,
 		peer.UpdateLastBlockHeight(height)
 	}
 
-	// The peer may have more headers after a full message.
-	if numHeaders == wire.MaxBlockHeadersPerMsg {
+	// The peer may have more headers after a full message of headers that
+	// were all accepted.
+	if numHeaders == wire.MaxBlockHeadersPerMsg && err == nil {
 		locator := blockchain.BlockLocator([]*chainhash.Hash{&header.Hash})
 		_ = peer.PushGetHeadersMsg(locator, &zeroHash)
 	}
@@ -1600,7 +1709,7 @@ func (sm *SyncManager) fetchHeaderChain(peer *peerpkg.Peer, state *peerSyncState
 		header.Height == sm.chain.BestSnapshot().Height+1
 	q := make(getDataQueue)
 	for i := range hashes {
-		if state.blocksInFlight >= maxBlocksInTransitPerPeer {
+		if len(state.blocksInFlight) >= maxBlocksInTransitPerPeer {
 			break
 		}
 		hash := &hashes[i]
@@ -1704,7 +1813,11 @@ func (sm *SyncManager) handleInvMsg(imsg *invMsg) {
 	// announced block for this peer. We'll use this information later to
 	// update the heights of peers based on blocks we've accepted that they
 	// previously announced.
-	if lastBlock != -1 && (peer != sm.syncPeer.Load() || sm.current()) {
+	// The sync peer's is also kept when it is on a parked chain, for
+	// countsAsParked.
+	if lastBlock != -1 && (peer != sm.syncPeer.Load() || sm.current() ||
+		sm.chain.IsOnParkedChain(&invVects[lastBlock].Hash)) {
+
 		peer.UpdateLastAnnouncedBlock(&invVects[lastBlock].Hash)
 	}
 
@@ -1943,12 +2056,21 @@ func (sm *SyncManager) blockHandler() {
 
 out:
 	for {
+		sm.stopHandling()
 		select {
 		case <-ticker.C:
+			sm.startHandling(false)
 			sm.handleCheckSyncPeer()
 		case <-requestTicker.C:
+			sm.startHandling(false)
 			sm.handleRequestTimeouts()
 		case m := <-sm.msgChan:
+			switch m.(type) {
+			case *blockMsg, processBlockMsg, pauseMsg:
+				sm.startHandling(true)
+			default:
+				sm.startHandling(false)
+			}
 			switch msg := m.(type) {
 			case *newPeerMsg:
 				sm.handleNewPeerMsg(msg.peer)
@@ -2097,6 +2219,12 @@ func (sm *SyncManager) handleBlockchainNotification(notification *blockchain.Not
 			break
 		}
 
+		// A block on a parked chain is not announced, as in Bitcoin
+		// Cash Node, since the node doesn't follow its chain.
+		if sm.chain.IsOnParkedChain(block.Hash()) {
+			break
+		}
+
 		// Generate the inventory vector and relay it.
 		iv := wire.NewInvVect(wire.InvTypeBlock, block.Hash())
 		sm.peerNotifier.RelayInventory(iv, block.MsgBlock())
@@ -2115,8 +2243,9 @@ func (sm *SyncManager) handleBlockchainNotification(notification *blockchain.Not
 		// new transactions.  Finally, remove any transaction that is
 		// no longer an orphan. Transactions which depend on a confirmed
 		// transaction are NOT removed recursively because they are still
-		// valid.
-		for _, tx := range block.Transactions()[1:] {
+		// valid.  Parents go first: with a child gone and its parent still
+		// in the pool, the pool would accept a double spend of the child.
+		for _, tx := range parentsFirst(block.Transactions()[1:]) {
 			sm.txMemPool.RemoveTransaction(tx, false)
 			sm.txMemPool.RemoveDoubleSpends(tx)
 			sm.txMemPool.RemoveOrphan(tx)
@@ -2175,6 +2304,16 @@ func (sm *SyncManager) handleBlockchainNotification(notification *blockchain.Not
 		// Rollback previous block recorded by the fee estimator.
 		if sm.feeEstimator != nil {
 			_ = sm.feeEstimator.Rollback(block.Hash())
+		}
+
+	// The rules for the next block changed, and the blocks that did it are
+	// all connected or disconnected.  A transaction that can't be mined
+	// any more would keep those that spend the same outputs out of the
+	// memory pool.
+	case blockchain.NTNextBlockRulesChanged:
+		if n := sm.txMemPool.Recheck(); n > 0 {
+			log.Infof("Removed %d transactions the next block can't "+
+				"hold any more from the mempool", n)
 		}
 	}
 }

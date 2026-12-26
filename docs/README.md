@@ -7,6 +7,8 @@
    2. [Configuration](#Configuration)
       1. [Checkpoints and Initial Block Download](#Checkpoints)
       2. [Finalization and Deep Reorganizations](#Finalization)
+      3. [Block Parking](#Parking)
+      4. [Upgrading or Downgrading Around the 1-Minute Block Activation](#Upgrade2027)
    3. [Controlling and Querying bchd via bchctl](#BchctlConfig)
    4. [Mining](#Mining)
    5. [Kubernetes](#Kubernetes)
@@ -21,7 +23,8 @@
    2. [JSON-RPC Reference](#JSONRPCReference)
    3. [gRPC API Reference](#GRPCReference)
    4. [Changelog](#Changelog)
-   5. [The gcash Bitcoin Cash-related Go Packages](#GoPackages)
+   5. [Release Checklist](#ReleaseChecklist)
+   6. [The gcash Bitcoin Cash-related Go Packages](#GoPackages)
 
 <a name="About" />
 
@@ -99,10 +102,11 @@ templates.
 
 At any time, a block that a peer sends without being asked for it is only
 stored if its chain has at least as much work as the current tip and the
-minimum chain work, and it is at most 288 blocks ahead of the tip. Once synced,
-bchd answers a peer that announces a block by asking for the headers leading to
-it, as Bitcoin Cash Node does, and only downloads the blocks once their chain
-has at least as much work as the tip.
+minimum chain work, and it is at most two days of blocks ahead of the tip: 288
+10-minute blocks, or 2,880 1-minute blocks after the May 2027 upgrade. Once
+synced, bchd answers a peer that announces a block by asking for the headers
+leading to it, as Bitcoin Cash Node does, and only downloads the blocks once
+their chain has at least as much work as the tip.
 
 To check every block in full, start bchd with `--nocheckpoints`; this also
 ignores `--addcheckpoint`, which adds a checkpoint of your own. With
@@ -118,18 +122,23 @@ checkpoints up to that block. `--fastsync` can't be combined with
 Finalization stops the node from following a very deep reorganization of the
 chain. Once a main chain block is 10 blocks deep and the node has known it for
 two hours (the defaults), the block is finalized: the node rejects any block
-that forks the chain below it.
+that forks the chain below it. The depth counts 10-minute blocks, so after the
+upgrade to 1-minute blocks (May 2027 on mainnet) a block is finalized 100
+blocks deep.
 
-Nothing is finalized until the node has been running for the finalization
-delay, two hours by default, and blocks loaded from disk at startup count as
-first seen at startup. Nothing is finalized while the chain has less than the
-minimum chain work either. The finalized block is kept in memory only, so a
-restart clears it until the finalization delay has passed again. Both values
-can be changed, and a negative `--maxreorgdepth` turns finalization off:
+Nothing is finalized until the node has been running for the finalization delay,
+two hours by default, and blocks loaded from disk at startup count as first seen
+at startup. The delay of a block counts from when its header arrived if the node
+kept the header until the block came, and otherwise from when the block arrived.
+Nothing is finalized while the chain has less than the minimum chain work
+either. The finalized block is kept in memory only, so a restart clears it until
+the finalization delay has passed again. Both values can be changed, and a
+negative `--maxreorgticks` turns finalization off (`--maxreorgdepth` is kept as
+a legacy alias in 600-tick units):
 
 ```
 [Application Options]
-maxreorgdepth=10
+maxreorgticks=6000
 finalizationdelay=7200
 ```
 
@@ -138,23 +147,123 @@ The `getfinalizedblockhash` RPC returns the finalized block, and
 
 If the network reorganizes below the finalized block, for example after a chain
 split, the node stays on its own chain: it rejects the other chain's blocks
-without storing them and disconnects the peers that send them. To switch to
+without storing them, disconnects the peers that send them, and bans those that
+send its headers. To switch to
 the other chain, do one of the following:
 
 1. Call `invalidateblock` with the first block of the node's chain after the
    fork point. The node disconnects its chain back to the fork point, moves
    finalization back with it, and fetches the other chain from peers that
-   have it.
+   have it. Call `clearbanned` too, to lift the bans of those peers.
 2. Restart the node. This clears the finalized block until the finalization
    delay has passed again, so the node can switch to the other chain if it
    has more work. To turn finalization off entirely, start it with
-   `--maxreorgdepth=-1`.
+   `--maxreorgticks=-1` (or `--maxreorgdepth=-1`, if that is the one the
+   configuration file sets, as the two can't be combined).
 
 `finalizeblock` refuses a block that conflicts with the finalized block, so
 it can only be used to switch to the other chain once finalization has moved
 back, for example after step 1 or a restart. Calling `reconsiderblock` on a
 block that was invalidated earlier also moves finalization back to the point
 where that block's chain forks.
+
+A split that is not yet as deep as the finalized block leaves the other
+chain's blocks stored but parked (see [Block Parking](#Parking)) until that
+chain has enough work. To switch to it sooner, call `invalidateblock` with the
+first block of the node's chain after the fork point: the other chain is then
+unparked and connected at once, since the node's chain has no work since the
+fork. Or call `unparkblock` with the other chain's tip, which switches to it at
+once if it has more work than the node's chain.
+
+<a name="Parking" />
+
+**2.2.3 Block Parking**
+
+Like Bitcoin Cash Node, bchd parks a block whose chain would take more than one
+block off the main chain. The block is stored, but its chain only replaces the
+main chain once it has enough more proof of work than the main chain has since
+the fork:
+
+- Before the upgrade to 1-minute blocks: one block more when the main chain is
+  2 blocks past the fork, two more at 3 blocks, and more than twice the work
+  from 4 blocks on.
+- After it: more than an eighth more work while the main chain is less than
+  2,400 ticks past the fork, which is 40 one-minute blocks, and more than
+  twice the work from there on.
+
+The depth at which a block is parked is counted in blocks, also after the
+upgrade, so a block racing the tip is not parked, and one more block on top of
+it replaces the main chain as before. With the default finalization depth of
+100 one-minute blocks, a fork from 40 to 100 blocks deep needs twice the work,
+and one below the finalized block is rejected. Parking is node policy, not a
+consensus rule.
+
+Parking can be turned off, so that the chain with the most work is followed
+however deep the fork, and automatic unparking can be turned off, so that a
+parked chain stays parked whatever its work:
+
+```
+[Application Options]
+noparkdeepreorg=1
+noautomaticunparking=1
+```
+
+Blocks parked before `noparkdeepreorg` was set stay parked until their chain
+has enough work. As Bitcoin Cash Node does, bchd chooses its chain again when it
+starts, so a parked chain that already has enough work when the node starts with
+automatic unparking turned back on is connected at once.
+
+The `unparkblock` RPC unparks a chain by hand, which is the only way a chain is
+unparked with `noautomaticunparking`, and `parkblock` parks a block by hand.
+Both also take a block of which the node only has the header yet. Unparking it
+unparks the blocks it builds on. Parking it parks only that block once it
+arrives, and is forgotten if the node restarts before. `getchaintips` shows the
+tip of a parked chain as `parked`, and a header built on one as `headers-only`.
+While unparking is automatic, a block parked by hand is
+connected again at once, since the main chain then has no work past the fork,
+so `parkblock` is mostly useful together with `noautomaticunparking`.
+
+A few details differ from Bitcoin Cash Node. A chain that forks below the
+finalized block is passed over but not marked invalid, so the node can follow
+it once finalization moves back. A `finalizeblock` that fails restores the
+state before it, `invalidateblock` marks the blocks built on the block at once,
+and of chains with equal work the one whose tip arrived first is taken, by its
+header if the node kept that.
+
+<a name="Upgrade2027" />
+
+**2.2.4 Upgrading or Downgrading Around the 1-Minute Block Activation**
+
+A release without the upgrade rejects the 1-minute blocks after the activation
+block and may follow a chain of 10-minute blocks instead. A node upgraded after
+the activation, on chipnet November 2026 and on the other networks May 2027,
+keeps its data directory. While its main chain has blocks past the activation
+block that such a release connected, every start warns and names the first of
+them. If the node doesn't switch to the upgraded chain by itself:
+
+1. Call `invalidateblock` with the block the warning names.
+2. Call `clearbanned` if the node has banned peers of the upgraded chain.
+   Without arguments it lifts the bans of `setban` too; `clearbanned false`
+   keeps those.
+
+The node may have stored other old chains. It checks their blocks past the
+activation block again before it switches to one, so they need no
+`invalidateblock`. `getchaintips` can show such a chain as `valid-headers`, and
+as `invalid` once the node tried it.
+
+A pruned node can't go back to the activation block when its old chain has more
+blocks past it than the node kept (`--prunedepth`). `invalidateblock` then
+fails, and the node needs a new data directory.
+
+Don't mine until the node is on the upgraded chain. On an old chain more than
+100 blocks past the activation block, a block mined once the node has run for
+the finalization delay, two hours by default, finalizes old blocks past the
+activation, and the node then rejects the upgraded chain (see
+[Finalization](#Finalization)). `invalidateblock` still moves it off that chain.
+
+An older release can open the data directory of this one, but rebuilds every
+ABLA state, and can't follow the chain past the activation. Upgrading again
+rebuilds the states of the blocks past the activation.
 
 <a name="BchctlConfig" />
 
@@ -341,6 +450,10 @@ information.
 <a name="Changelog" />
 
 - [Changelog](https://github.com/gcash/bchd/tree/master/CHANGELOG.md)
+
+<a name="ReleaseChecklist" />
+
+- [Release Checklist](https://github.com/gcash/bchd/tree/master/docs/release_checklist.md)
 
 <a name="GoPackages" />
 

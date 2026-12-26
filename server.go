@@ -1209,6 +1209,11 @@ func (sp *serverPeer) processCompactBlock(msg *wire.MsgCmpctBlock) {
 			if score > 0 {
 				sp.server.Misbehaving(sp.Peer, score, reason)
 			}
+			// The block may be valid soon, so the headers after the
+			// tip are worth asking for again.
+			if rerr.ErrorCode == blockchain.ErrTimeTooNew {
+				sp.AllowRepeatedRequests()
+			}
 		}
 		sp.server.syncManager.QueueBlockError(&targetHash, sp.Peer)
 		return
@@ -4861,12 +4866,16 @@ func newServer(listenAddrs, agentBlacklist, agentWhitelist []string, db database
 		Prune:              cfg.Prune,
 		PruneDepth:         cfg.PruneDepth,
 		ReIndexChainState:  cfg.ReIndexChainState,
-		MaxReorgDepth:      cfg.MaxReorgDepth,
+		MaxReorgTicks:      cfg.maxReorgTicks,
 		FinalizationDelay:  finalizationDelay,
 		FastSync:           cfg.FastSync,
 		FastSyncDataDir:    cfg.DataDir,
 		Proxy:              cfg.Proxy,
 
+		NoParkDeepReorg:      cfg.NoParkDeepReorg,
+		NoAutomaticUnparking: cfg.NoAutomaticUnparking,
+
+		Upgrade2027ActivationTime:   cfg.Upgrade2027Time,
 		NotifyMaxBlockSizeLookAhead: wire.SetMaxBlockSizeLookAhead,
 	})
 	if err != nil {
@@ -4940,8 +4949,7 @@ func newServer(listenAddrs, agentBlacklist, agentWhitelist []string, db database
 		ChainParams:            chainParams,
 		FetchUtxoView:          s.chain.FetchUtxoView,
 		FetchUtxoEntryUncached: s.chain.FetchUtxoEntryUncached,
-		BestHeight:             func() int32 { return s.chain.BestSnapshot().Height },
-		MedianTimePast:         func() time.Time { return s.chain.BestSnapshot().MedianTime },
+		BestSnapshot:           s.chain.BestSnapshot,
 		CalcSequenceLock: func(tx *bchutil.Tx, view *blockchain.UtxoViewpoint) (*blockchain.SequenceLock, error) {
 			return s.chain.CalcSequenceLock(tx, view, true)
 		},

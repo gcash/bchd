@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"math/big"
 	"net"
 	"net/http"
@@ -25,6 +26,7 @@ import (
 	"github.com/gcash/bchd/chaincfg"
 	"github.com/gcash/bchd/chaincfg/chainhash"
 	"github.com/gcash/bchd/database"
+	"github.com/gcash/bchd/internal/upgradestatus"
 	"github.com/gcash/bchd/internal/utxoscan"
 	"github.com/gcash/bchd/mempool"
 	"github.com/gcash/bchd/mining"
@@ -667,7 +669,7 @@ func (s *GrpcServer) GetMempool(ctx context.Context, req *pb.GetMempoolRequest) 
 	resp := &pb.GetMempoolResponse{}
 	for _, txDesc := range rawMempool {
 		if req.FullTransactions {
-			respTx, err := marshalTransactionChecked(txDesc.Tx, 0, nil, 0, s)
+			respTx, err := marshalTransactionChecked(txDesc.Tx, 0, 0, nil, 0, 0, s)
 			if err != nil {
 				return nil, status.Error(codes.Internal, "failed to load slp index entry")
 			}
@@ -745,6 +747,8 @@ func (s *GrpcServer) GetBlockchainInfo(ctx context.Context, req *pb.GetBlockchai
 		gsEnabled = s.slpIndex.GraphSearchEnabled()
 	}
 
+	bestHeader := s.chain.BestHeader()
+
 	resp := &pb.GetBlockchainInfoResponse{
 		AddrIndex:      s.addrIndex != nil,
 		TxIndex:        s.txIndex != nil,
@@ -752,12 +756,41 @@ func (s *GrpcServer) GetBlockchainInfo(ctx context.Context, req *pb.GetBlockchai
 		SlpGraphsearch: gsEnabled,
 		BcmrIndex:      s.bcmrIndex != nil,
 		BestHeight:     bestSnapShot.Height,
+		BestTicks:      bestSnapShot.Ticks,
 		BestBlockHash:  bestSnapShot.Hash[:],
 		BitcoinNet:     net,
 		Difficulty:     getDifficultyRatio(bestSnapShot.Bits, s.chainParams),
 		MedianTime:     bestSnapShot.MedianTime.Unix(),
+		TargetTime:     bestSnapShot.TickSchedule.BlockInterval(bestSnapShot.Height),
+		NextTargetTime: bestSnapShot.NextBlockInterval,
+		Headers:        bestHeader.Height,
+		HeadersTicks:   bestHeader.Ticks,
+		UpgradeStatus: getPbUpgradeStatus(upgradestatus.Upgrade2027(s.chain,
+			s.chainParams, bestSnapShot)),
 	}
 	return resp, nil
+}
+
+// getPbUpgradeStatus returns the status of an upgrade for GetBlockchainInfo.
+func getPbUpgradeStatus(status *upgradestatus.Status) *pb.UpgradeStatus {
+	block := func(block *upgradestatus.Block) *pb.UpgradeStatus_ActivationBlock {
+		if block == nil {
+			return nil
+		}
+		return &pb.UpgradeStatus_ActivationBlock{
+			Height: block.Height,
+			Hash:   block.Hash[:],
+		}
+	}
+	return &pb.UpgradeStatus{
+		Name:             status.Name,
+		MempoolActivated: status.MempoolActivated,
+		// The override is limited to int64, but the parameter is not.
+		MempoolActivationMtp: int64(min(status.MempoolActivationMTP,
+			math.MaxInt64)),
+		BlockPreactivation:  block(status.PreActivation),
+		BlockPostactivation: block(status.PostActivation),
+	}
 }
 
 // GetBlockInfo returns metadata and info for a specified block.
@@ -785,8 +818,13 @@ func (s *GrpcServer) GetBlockInfo(ctx context.Context, req *pb.GetBlockInfoReque
 		return nil, status.Error(codes.Internal, "error calculating median time for block")
 	}
 
+	ticks, confirmations, confirmationsTicks, err := s.chain.BlockTicksAndConfirmationsByHash(block.Hash())
+	if err != nil {
+		return nil, status.Error(codes.Internal, "error calculating ticks for block")
+	}
+
 	resp := &pb.GetBlockInfoResponse{
-		Info: marshalBlockInfo(block, s.chain.BestSnapshot().Height-block.Height()+1, medianTime, s.chainParams),
+		Info: marshalBlockInfo(block, confirmations, confirmationsTicks, ticks, medianTime, s.chainParams),
 	}
 
 	nextHeader, err := s.chain.HeaderByHeight(block.Height() + 1)
@@ -818,14 +856,17 @@ func (s *GrpcServer) GetBlock(ctx context.Context, req *pb.GetBlockRequest) (*pb
 		return nil, status.Error(codes.NotFound, "block not found")
 	}
 
-	confirmations := s.chain.BestSnapshot().Height - block.Height() + 1
+	ticks, confirmations, confirmationsTicks, err := s.chain.BlockTicksAndConfirmationsByHash(block.Hash())
+	if err != nil {
+		return nil, status.Error(codes.Internal, "error calculating ticks for block")
+	}
 	medianTime, err := s.chain.MedianTimeByHash(block.Hash())
 	if err != nil {
 		return nil, status.Error(codes.Internal, "error calculating median time for block")
 	}
 	resp := &pb.GetBlockResponse{
 		Block: &pb.Block{
-			Info: marshalBlockInfo(block, confirmations, medianTime, s.chainParams),
+			Info: marshalBlockInfo(block, confirmations, confirmationsTicks, ticks, medianTime, s.chainParams),
 		},
 	}
 
@@ -846,7 +887,7 @@ func (s *GrpcServer) GetBlock(ctx context.Context, req *pb.GetBlockRequest) (*pb
 	for idx, tx := range block.Transactions() {
 		if req.FullTransactions {
 			header := block.MsgBlock().Header
-			respTx, err := marshalTransactionChecked(tx, confirmations, &header, block.Height(), s)
+			respTx, err := marshalTransactionChecked(tx, confirmations, confirmationsTicks, &header, block.Height(), ticks.Ticks, s)
 			if err != nil {
 				return nil, status.Error(codes.Internal, "failed to load slp index entry")
 			}
@@ -995,20 +1036,28 @@ func (s *GrpcServer) GetHeaders(ctx context.Context, req *pb.GetHeadersRequest) 
 			return nil, status.Error(codes.Internal, "error loading start header height")
 		}
 	}
-	bestHeight := s.chain.BestSnapshot().Height
 	for i, header := range headers {
 		hash := header.BlockHash()
+		height := startHeight + int32(i)
+		ticks, confirmations, confirmationsTicks, err := s.chain.BlockTicksAndConfirmationsByHash(&hash)
+		if err != nil {
+			return nil, status.Error(codes.Internal, "error loading header ticks")
+		}
 		resp.Headers = append(resp.Headers, &pb.BlockInfo{
-			Difficulty:    getDifficultyRatio(header.Bits, s.chainParams),
-			Hash:          hash.CloneBytes(),
-			Height:        startHeight + int32(i),
-			Version:       header.Version,
-			Timestamp:     header.Timestamp.Unix(),
-			MerkleRoot:    header.MerkleRoot.CloneBytes(),
-			Nonce:         header.Nonce,
-			Bits:          header.Bits,
-			PreviousBlock: header.PrevBlock.CloneBytes(),
-			Confirmations: bestHeight - (startHeight + int32(i)) + 1,
+			Difficulty:         getDifficultyRatio(header.Bits, s.chainParams),
+			Hash:               hash.CloneBytes(),
+			Height:             height,
+			Ticks:              ticks.Ticks,
+			Version:            header.Version,
+			Timestamp:          header.Timestamp.Unix(),
+			MerkleRoot:         header.MerkleRoot.CloneBytes(),
+			Nonce:              header.Nonce,
+			Bits:               header.Bits,
+			PreviousBlock:      header.PrevBlock.CloneBytes(),
+			Confirmations:      confirmations,
+			ConfirmationsTicks: confirmationsTicks,
+			TargetTime:         ticks.Interval,
+			NextTargetTime:     ticks.NextInterval,
 		})
 	}
 
@@ -1034,7 +1083,7 @@ func (s *GrpcServer) GetTransaction(ctx context.Context, req *pb.GetTransactionR
 	}
 
 	if txDesc, err := s.txMemPool.FetchTxDesc(txHash); err == nil {
-		tx, err := marshalTransactionChecked(txDesc.Tx, 0, nil, 0, s)
+		tx, err := marshalTransactionChecked(txDesc.Tx, 0, 0, nil, 0, 0, s)
 		if err != nil {
 			return nil, status.Error(codes.Internal, "failed to load slp index entry")
 		}
@@ -1098,7 +1147,12 @@ func (s *GrpcServer) GetTransaction(ctx context.Context, req *pb.GetTransactionR
 		return nil, status.Errorf(codes.Internal, "failed to load block header %v", err)
 	}
 
-	respTx, err := marshalTransactionChecked(bchutil.NewTx(&msgTx), s.chain.BestSnapshot().Height-blockHeight+1, &header, blockHeight, s)
+	ticks, confirmations, confirmationsTicks, err := s.chain.BlockTicksAndConfirmationsByHash(blockHash)
+	if err != nil {
+		return nil, status.Errorf(codes.Internal, "failed to load block ticks %v", err)
+	}
+
+	respTx, err := marshalTransactionChecked(bchutil.NewTx(&msgTx), confirmations, confirmationsTicks, &header, blockHeight, ticks.Ticks, s)
 	if err != nil {
 		return nil, status.Error(codes.Internal, "failed to load slp index entry")
 	}
@@ -1212,9 +1266,13 @@ func (s *GrpcServer) GetAddressTransactions(ctx context.Context, req *pb.GetAddr
 
 	resp := &pb.GetAddressTransactionsResponse{ConfirmedCount: confirmedCount}
 
-	tip := s.chain.BestSnapshot().Height
 	for _, cTx := range confirmedTxs {
-		tx, err := marshalTransactionChecked(bchutil.NewTx(&cTx.tx), tip-cTx.blockHeight+1, cTx.blockHeader, cTx.blockHeight, s)
+		blockHash := cTx.blockHeader.BlockHash()
+		ticks, confirmations, confirmationsTicks, err := s.chain.BlockTicksAndConfirmationsByHash(&blockHash)
+		if err != nil {
+			return nil, status.Error(codes.Internal, "failed to load block ticks")
+		}
+		tx, err := marshalTransactionChecked(bchutil.NewTx(&cTx.tx), confirmations, confirmationsTicks, cTx.blockHeader, cTx.blockHeight, ticks.Ticks, s)
 		if err != nil {
 			return nil, status.Error(codes.Internal, "failed to load slp index entry")
 		}
@@ -1229,7 +1287,7 @@ func (s *GrpcServer) GetAddressTransactions(ctx context.Context, req *pb.GetAddr
 	}
 
 	for _, uTx := range unconfirmedTxs {
-		tx, err := marshalTransactionChecked(uTx, 0, nil, 0, s)
+		tx, err := marshalTransactionChecked(uTx, 0, 0, nil, 0, 0, s)
 		if err != nil {
 			return nil, status.Error(codes.Internal, "failed to load slp index entry")
 		}
@@ -1263,6 +1321,7 @@ func (s *GrpcServer) GetAddressTransactions(ctx context.Context, req *pb.GetAddr
 			Fee:              txDesc.Fee,
 			AddedTime:        txDesc.Added.Unix(),
 			AddedHeight:      txDesc.Height,
+			AddedTicks:       txDesc.Ticks,
 			FeePerKb:         txDesc.FeePerKB,
 			StartingPriority: 0, // deprecated
 		}
@@ -1408,6 +1467,7 @@ func (s *GrpcServer) GetAddressUnspentOutputs(ctx context.Context, req *pb.GetAd
 	// repeated coinbase has two entries.  checkTxOutputs also tells whether
 	// it found an output of the transaction in the utxo set, which only a
 	// confirmed transaction's outputs are in.
+	var bestSnap *blockchain.BestState
 	found := make(map[wire.OutPoint]struct{})
 	checkTxOutputs := func(tx *bchutil.Tx) ([]*pb.UnspentOutput, bool, error) {
 		txHash := *tx.Hash()
@@ -1497,6 +1557,13 @@ func (s *GrpcServer) GetAddressUnspentOutputs(ctx context.Context, req *pb.GetAd
 
 			if _, dup := found[*op]; isMatch && !dup {
 				found[*op] = struct{}{}
+				blockTicks := int64(-1)
+				if h := entry.BlockHeight(); h != mining.UnminedHeight {
+					if bestSnap == nil || h > bestSnap.Height {
+						bestSnap = s.chain.BestSnapshot()
+					}
+					blockTicks = bestSnap.TickSchedule.HeightToTicks(h)
+				}
 				utxo := &pb.UnspentOutput{
 					Outpoint: &pb.Transaction_Input_Outpoint{
 						Hash:  txHash.CloneBytes(),
@@ -1507,6 +1574,7 @@ func (s *GrpcServer) GetAddressUnspentOutputs(ctx context.Context, req *pb.GetAd
 					CashToken:    cashToken,
 					IsCoinbase:   entry.IsCoinBase(),
 					BlockHeight:  entry.BlockHeight(),
+					BlockTicks:   blockTicks,
 					SlpToken:     slpToken,
 				}
 				utxos = append(utxos, utxo)
@@ -1530,6 +1598,7 @@ func (s *GrpcServer) GetAddressUnspentOutputs(ctx context.Context, req *pb.GetAd
 	// included.
 	disconnects := s.chain.DisconnectCount()
 	best := s.chain.BestSnapshot()
+	bestSnap = best
 	startHeight, startHash := best.Height, best.Hash
 	reorganized := func() bool {
 		return s.chain.DisconnectCount() != disconnects ||
@@ -1810,17 +1879,25 @@ func (s *GrpcServer) ScanTxOutSet(ctx context.Context, req *pb.ScanTxOutSetReque
 	reply := &pb.ScanTxOutSetResult{
 		Success:       scanResult.Success,
 		SearchedItems: scanResult.SearchedItems,
+		BestHeight:    scanResult.Height,
+		BestTicks:     scanResult.Ticks,
+		BestBlockHash: scanResult.BestBlock[:],
 		Unspents:      make([]*pb.ScanTxOutSetUnspent, 0, len(scanResult.Unspents)),
 		TotalAmount:   scanResult.TotalAmount(),
 	}
 	for i := range scanResult.Unspents {
 		unspent := &scanResult.Unspents[i]
 		result := &pb.ScanTxOutSetUnspent{
-			Txid:         unspent.OutPoint.Hash[:],
-			Vout:         unspent.OutPoint.Index,
-			PubkeyScript: unspent.PkScript,
-			Value:        unspent.Amount,
-			BlockHeight:  unspent.Height,
+			Txid:               unspent.OutPoint.Hash[:],
+			Vout:               unspent.OutPoint.Index,
+			PubkeyScript:       unspent.PkScript,
+			Value:              unspent.Amount,
+			BlockHeight:        unspent.Height,
+			IsCoinbase:         unspent.Coinbase,
+			BlockTicks:         unspent.Ticks,
+			BlockHash:          unspent.BlockHash[:],
+			Confirmations:      unspent.Confirmations,
+			ConfirmationsTicks: unspent.ConfirmationsTicks,
 		}
 		if !unspent.TokenData.IsEmpty() {
 			result.CashToken = getPbCashTokenDataFromTokenData(unspent.TokenData)
@@ -1860,6 +1937,7 @@ func (s *GrpcServer) GetUnspentOutput(ctx context.Context, req *pb.GetUnspentOut
 		op             = wire.NewOutPoint(txnHash, req.Index)
 		value          int64
 		blockHeight    int32
+		blockTicks     int64
 		scriptPubkey   []byte
 		cashToken      *pb.CashToken
 		coinbase       bool
@@ -1880,6 +1958,7 @@ func (s *GrpcServer) GetUnspentOutput(ctx context.Context, req *pb.GetUnspentOut
 		}
 		value = tx.MsgTx().TxOut[req.Index].Value
 		blockHeight = mining.UnminedHeight
+		blockTicks = -1
 		scriptPubkey = tx.MsgTx().TxOut[req.Index].PkScript
 		tokenData := tx.MsgTx().TxOut[req.Index].TokenData
 		if !tokenData.IsEmpty() {
@@ -1911,6 +1990,7 @@ func (s *GrpcServer) GetUnspentOutput(ctx context.Context, req *pb.GetUnspentOut
 
 		value = entry.Amount()
 		blockHeight = entry.BlockHeight()
+		blockTicks = s.chain.BestSnapshot().TickSchedule.HeightToTicks(blockHeight)
 		scriptPubkey = entry.PkScript()
 		tokenData := entry.TokenData()
 		if !tokenData.IsEmpty() {
@@ -1962,6 +2042,7 @@ func (s *GrpcServer) GetUnspentOutput(ctx context.Context, req *pb.GetUnspentOut
 		PubkeyScript:  scriptPubkey,
 		CashToken:     cashToken,
 		BlockHeight:   blockHeight,
+		BlockTicks:    blockTicks,
 		IsCoinbase:    coinbase,
 		SlpToken:      slpToken,
 		TokenMetadata: tm,
@@ -2013,8 +2094,12 @@ func (s *GrpcServer) GetMerkleProof(ctx context.Context, req *pb.GetMerkleProofR
 	if err != nil {
 		return nil, status.Error(codes.Internal, "error calculating median time for block")
 	}
+	ticks, confirmations, confirmationsTicks, err := s.chain.BlockTicksAndConfirmationsByHash(block.Hash())
+	if err != nil {
+		return nil, status.Error(codes.Internal, "error calculating ticks for block")
+	}
 	resp := &pb.GetMerkleProofResponse{
-		Block:  marshalBlockInfo(block, s.chain.BestSnapshot().Height-block.Height()+1, medianTime, s.chainParams),
+		Block:  marshalBlockInfo(block, confirmations, confirmationsTicks, ticks, medianTime, s.chainParams),
 		Flags:  mBlock.Flags,
 		Hashes: hashes,
 	}
@@ -2078,7 +2163,7 @@ func (s *GrpcServer) marshalBcmrIdentity(info *indexers.BcmrIdentityInfo) (*pb.G
 	resp := &pb.GetBcmrIdentityResponse{
 		Authbase:   info.Authbase.CloneBytes(),
 		Status:     pb.GetBcmrIdentityResponse_ACTIVE,
-		Head:       marshalBcmrLink(&info.Head),
+		Head:       s.marshalBcmrLink(&info.Head),
 		FirstIndex: info.FirstIndex,
 		More:       info.More,
 	}
@@ -2086,7 +2171,7 @@ func (s *GrpcServer) marshalBcmrIdentity(info *indexers.BcmrIdentityInfo) (*pb.G
 		resp.Status = pb.GetBcmrIdentityResponse_BURNED
 	}
 	if info.Publication != nil {
-		resp.Publication = marshalBcmrLink(info.Publication)
+		resp.Publication = s.marshalBcmrLink(info.Publication)
 		resp.PublicationCurrent = info.Current
 	}
 	if info.HasGenesisSupply {
@@ -2097,7 +2182,7 @@ func (s *GrpcServer) marshalBcmrIdentity(info *indexers.BcmrIdentityInfo) (*pb.G
 		resp.IdentityOutput = getPbCashTokenDataFromTokenData(*info.IdentityOutput)
 	}
 	for i := range info.Authchain {
-		resp.Authchain = append(resp.Authchain, marshalBcmrLink(&info.Authchain[i]))
+		resp.Authchain = append(resp.Authchain, s.marshalBcmrLink(&info.Authchain[i]))
 	}
 	if info.Proof != nil {
 		block := info.ProofBlock
@@ -2105,14 +2190,18 @@ func (s *GrpcServer) marshalBcmrIdentity(info *indexers.BcmrIdentityInfo) (*pb.G
 		if err != nil {
 			return nil, status.Error(codes.Internal, "error calculating median time for block")
 		}
+		ticks, confirmations, confirmationsTicks, err := s.chain.BlockTicksAndConfirmationsByHash(block.Hash())
+		if err != nil {
+			return nil, status.Error(codes.Internal, "error calculating ticks for block")
+		}
 		hashes := make([][]byte, 0, len(info.Proof.Hashes))
 		for _, h := range info.Proof.Hashes {
 			hashes = append(hashes, h.CloneBytes())
 		}
 		resp.Proof = &pb.GetBcmrIdentityResponse_Proof{
 			Index: info.ProofIndex,
-			Block: marshalBlockInfo(block, s.chain.BestSnapshot().Height-block.Height()+1,
-				medianTime, s.chainParams),
+			Block: marshalBlockInfo(block, confirmations, confirmationsTicks,
+				ticks, medianTime, s.chainParams),
 			Hashes:       hashes,
 			Flags:        info.Proof.Flags,
 			Transactions: info.Proof.Transactions,
@@ -2127,7 +2216,7 @@ func (s *GrpcServer) marshalBcmrIdentity(info *indexers.BcmrIdentityInfo) (*pb.G
 
 // marshalBcmrLink returns a link of an authchain for GetBcmrIdentity.  The
 // hash of a publication stays in the byte order it was pushed in.
-func marshalBcmrLink(link *indexers.BcmrLinkInfo) *pb.GetBcmrIdentityResponse_Link {
+func (s *GrpcServer) marshalBcmrLink(link *indexers.BcmrLinkInfo) *pb.GetBcmrIdentityResponse_Link {
 	result := &pb.GetBcmrIdentityResponse_Link{
 		Hash:        link.Hash.CloneBytes(),
 		Height:      link.Height,
@@ -2135,6 +2224,11 @@ func marshalBcmrLink(link *indexers.BcmrLinkInfo) *pb.GetBcmrIdentityResponse_Li
 	}
 	if link.BlockHash != nil {
 		result.BlockHash = link.BlockHash.CloneBytes()
+		if s.chain != nil {
+			if bt, err := s.chain.BlockTicksByHash(link.BlockHash); err == nil {
+				result.Ticks = bt.Ticks
+			}
+		}
 	}
 	if pub := link.Publication; pub != nil {
 		result.Publication = &pb.GetBcmrIdentityResponse_Publication{
@@ -2539,16 +2633,20 @@ func (s *GrpcServer) checkTransactionSlpValidity(msgTx *wire.MsgTx, requiredBurn
 
 	// slpValid() and slpInvalid() are helpers to keep the return statements clean
 	slpValid := func() *pb.CheckSlpTransactionResponse {
+		best := s.chain.BestSnapshot()
 		return &pb.CheckSlpTransactionResponse{
 			IsValid:    true,
-			BestHeight: s.chain.BestSnapshot().Height,
+			BestHeight: best.Height,
+			BestTicks:  best.Ticks,
 		}
 	}
 	slpInvalid := func(reason string) *pb.CheckSlpTransactionResponse {
+		best := s.chain.BestSnapshot()
 		return &pb.CheckSlpTransactionResponse{
 			IsValid:       false,
 			InvalidReason: reason,
-			BestHeight:    s.chain.BestSnapshot().Height,
+			BestHeight:    best.Height,
+			BestTicks:     best.Ticks,
 		}
 	}
 
@@ -3123,7 +3221,7 @@ func (s *GrpcServer) SubscribeTransactions(req *pb.SubscribeTransactionsRequest,
 					}
 
 				} else {
-					respTx := marshalTransaction(txDesc.Tx, 0, nil, 0, s)
+					respTx := marshalTransaction(txDesc.Tx, 0, 0, nil, 0, 0, s)
 
 					if view, err := s.txMemPool.FetchInputUtxos(txDesc.Tx); err == nil {
 						s.setInputMetadataFromView(respTx, txDesc, view)
@@ -3136,6 +3234,7 @@ func (s *GrpcServer) SubscribeTransactions(req *pb.SubscribeTransactionsRequest,
 							Fee:              txDesc.Fee,
 							FeePerKb:         txDesc.FeePerKB,
 							AddedHeight:      txDesc.Height,
+							AddedTicks:       txDesc.Ticks,
 							StartingPriority: 0, // deprecated
 						},
 					}
@@ -3152,6 +3251,13 @@ func (s *GrpcServer) SubscribeTransactions(req *pb.SubscribeTransactionsRequest,
 				// Search for all transactions.
 				block := event
 				spent := s.blockSpentScripts(block)
+
+				var (
+					blockMetaReady     bool
+					ticks              blockchain.BlockTicks
+					confirmations      int32
+					confirmationsTicks int64
+				)
 
 				for idx, tx := range block.Transactions() {
 					if !filter.MatchAndUpdate(tx, s.chainParams, spent) {
@@ -3177,9 +3283,17 @@ func (s *GrpcServer) SubscribeTransactions(req *pb.SubscribeTransactionsRequest,
 						}
 
 					} else {
+						if !blockMetaReady {
+							var err error
+							ticks, confirmations, confirmationsTicks, err = s.chain.BlockTicksAndConfirmationsByHash(block.Hash())
+							if err != nil {
+								log.Debugf("SubscribeTransactions: failed to load block ticks for %v: %v", block.Hash(), err)
+							}
+							blockMetaReady = true
+						}
 						header := block.MsgBlock().Header
 
-						respTx := marshalTransaction(tx, s.chain.BestSnapshot().Height-block.Height()+1, &header, block.Height(), s)
+						respTx := marshalTransaction(tx, confirmations, confirmationsTicks, &header, block.Height(), ticks.Ticks, s)
 						if s.txIndex != nil {
 							if err := s.setBlockInputMetadata(respTx, block, idx); err != nil {
 								return err
@@ -3300,7 +3414,7 @@ func (s *GrpcServer) SubscribeTransactionStream(stream pb.Bchrpc_SubscribeTransa
 					}
 
 				} else {
-					respTx := marshalTransaction(txDesc.Tx, 0, nil, 0, s)
+					respTx := marshalTransaction(txDesc.Tx, 0, 0, nil, 0, 0, s)
 
 					if view, err := s.txMemPool.FetchInputUtxos(txDesc.Tx); err == nil {
 						s.setInputMetadataFromView(respTx, txDesc, view)
@@ -3313,6 +3427,7 @@ func (s *GrpcServer) SubscribeTransactionStream(stream pb.Bchrpc_SubscribeTransa
 							Fee:              txDesc.Fee,
 							FeePerKb:         txDesc.FeePerKB,
 							AddedHeight:      txDesc.Height,
+							AddedTicks:       txDesc.Ticks,
 							StartingPriority: 0, // deprecated
 						},
 					}
@@ -3329,6 +3444,13 @@ func (s *GrpcServer) SubscribeTransactionStream(stream pb.Bchrpc_SubscribeTransa
 				// Search for all transactions.
 				block := event
 				spent := s.blockSpentScripts(block)
+
+				var (
+					blockMetaReady     bool
+					ticks              blockchain.BlockTicks
+					confirmations      int32
+					confirmationsTicks int64
+				)
 
 				for idx, tx := range block.Transactions() {
 					if !filter.MatchAndUpdate(tx, s.chainParams, spent) {
@@ -3354,9 +3476,17 @@ func (s *GrpcServer) SubscribeTransactionStream(stream pb.Bchrpc_SubscribeTransa
 						}
 
 					} else {
+						if !blockMetaReady {
+							var err error
+							ticks, confirmations, confirmationsTicks, err = s.chain.BlockTicksAndConfirmationsByHash(block.Hash())
+							if err != nil {
+								log.Debugf("SubscribeTransactions: failed to load block ticks for %v: %v", block.Hash(), err)
+							}
+							blockMetaReady = true
+						}
 						header := block.MsgBlock().Header
 
-						respTx := marshalTransaction(tx, s.chain.BestSnapshot().Height-block.Height()+1, &header, block.Height(), s)
+						respTx := marshalTransaction(tx, confirmations, confirmationsTicks, &header, block.Height(), ticks.Ticks, s)
 						if s.txIndex != nil {
 							if err := s.setBlockInputMetadata(respTx, block, idx); err != nil {
 								return err
@@ -3403,16 +3533,34 @@ func (s *GrpcServer) SubscribeBlocks(req *pb.SubscribeBlocksRequest, stream pb.B
 				toSend := &pb.BlockNotification{}
 				toSend.Type = pb.BlockNotification_CONNECTED
 
+				if req.SerializeBlock {
+					bytes, err := block.Bytes()
+					if err != nil {
+						return status.Error(codes.Internal, "block serialization error")
+					}
+
+					toSend.Block = &pb.BlockNotification_SerializedBlock{
+						SerializedBlock: bytes,
+					}
+					if err := stream.Send(toSend); err != nil {
+						return err
+					}
+					continue
+				}
+
 				medianTime, err := s.chain.MedianTimeByHash(block.Hash())
 				if err != nil {
 					return err
 				}
+				ticks, confirmations, confirmationsTicks, err := s.chain.BlockTicksAndConfirmationsByHash(block.Hash())
+				if err != nil {
+					return err
+				}
 
-				if req.FullBlock && !req.SerializeBlock {
-					confirmations := s.chain.BestSnapshot().Height - block.Height() + 1
+				if req.FullBlock {
 					respBlock := &pb.BlockNotification_MarshaledBlock{
 						MarshaledBlock: &pb.Block{
-							Info: marshalBlockInfo(block, confirmations, medianTime, s.chainParams),
+							Info: marshalBlockInfo(block, confirmations, confirmationsTicks, ticks, medianTime, s.chainParams),
 						},
 					}
 
@@ -3429,7 +3577,7 @@ func (s *GrpcServer) SubscribeBlocks(req *pb.SubscribeBlocksRequest, stream pb.B
 					for idx, tx := range block.Transactions() {
 						if req.FullTransactions {
 							header := block.MsgBlock().Header
-							respTx := marshalTransaction(tx, confirmations, &header, block.Height(), s)
+							respTx := marshalTransaction(tx, confirmations, confirmationsTicks, &header, block.Height(), ticks.Ticks, s)
 
 							for i := range tx.MsgTx().TxIn {
 								if idx > 0 {
@@ -3474,18 +3622,7 @@ func (s *GrpcServer) SubscribeBlocks(req *pb.SubscribeBlocksRequest, stream pb.B
 
 				} else {
 					toSend.Block = &pb.BlockNotification_BlockInfo{
-						BlockInfo: marshalBlockInfo(block, s.chain.BestSnapshot().Height-block.Height()+1, medianTime, s.chainParams),
-					}
-				}
-
-				if req.SerializeBlock {
-					bytes, err := block.Bytes()
-					if err != nil {
-						return status.Error(codes.Internal, "block serialization error")
-					}
-
-					toSend.Block = &pb.BlockNotification_SerializedBlock{
-						SerializedBlock: bytes,
+						BlockInfo: marshalBlockInfo(block, confirmations, confirmationsTicks, ticks, medianTime, s.chainParams),
 					}
 				}
 
@@ -3499,16 +3636,34 @@ func (s *GrpcServer) SubscribeBlocks(req *pb.SubscribeBlocksRequest, stream pb.B
 				toSend := &pb.BlockNotification{}
 				toSend.Type = pb.BlockNotification_DISCONNECTED
 
+				if req.SerializeBlock {
+					bytes, err := block.Bytes()
+					if err != nil {
+						return status.Error(codes.Internal, "block serialization error")
+					}
+
+					toSend.Block = &pb.BlockNotification_SerializedBlock{
+						SerializedBlock: bytes,
+					}
+					if err := stream.Send(toSend); err != nil {
+						return err
+					}
+					continue
+				}
+
 				medianTime, err := s.chain.MedianTimeByHash(block.Hash())
 				if err != nil {
 					return err
 				}
+				ticks, confirmations, confirmationsTicks, err := s.chain.BlockTicksAndConfirmationsByHash(block.Hash())
+				if err != nil {
+					return err
+				}
 
-				if req.FullBlock && !req.SerializeBlock {
-					confirmations := s.chain.BestSnapshot().Height - block.Height() + 1
+				if req.FullBlock {
 					respBlock := &pb.BlockNotification_MarshaledBlock{
 						MarshaledBlock: &pb.Block{
-							Info: marshalBlockInfo(block, confirmations, medianTime, s.chainParams),
+							Info: marshalBlockInfo(block, confirmations, confirmationsTicks, ticks, medianTime, s.chainParams),
 						},
 					}
 
@@ -3525,7 +3680,7 @@ func (s *GrpcServer) SubscribeBlocks(req *pb.SubscribeBlocksRequest, stream pb.B
 					for idx, tx := range block.Transactions() {
 						if req.FullTransactions {
 							header := block.MsgBlock().Header
-							respTx := marshalTransaction(tx, confirmations, &header, block.Height(), s)
+							respTx := marshalTransaction(tx, confirmations, confirmationsTicks, &header, block.Height(), ticks.Ticks, s)
 							for i := range tx.MsgTx().TxIn {
 								if idx > 0 {
 									stxo := spentTxos[spendIdx]
@@ -3569,18 +3724,7 @@ func (s *GrpcServer) SubscribeBlocks(req *pb.SubscribeBlocksRequest, stream pb.B
 
 				} else {
 					toSend.Block = &pb.BlockNotification_BlockInfo{
-						BlockInfo: marshalBlockInfo(block, s.chain.BestSnapshot().Height-block.Height()+1, medianTime, s.chainParams),
-					}
-				}
-
-				if req.SerializeBlock {
-					bytes, err := block.Bytes()
-					if err != nil {
-						return status.Error(codes.Internal, "block serialization error")
-					}
-
-					toSend.Block = &pb.BlockNotification_SerializedBlock{
-						SerializedBlock: bytes,
+						BlockInfo: marshalBlockInfo(block, confirmations, confirmationsTicks, ticks, medianTime, s.chainParams),
 					}
 				}
 
@@ -4535,25 +4679,29 @@ func getDifficultyRatio(bits uint32, params *chaincfg.Params) float64 {
 	return diff
 }
 
-func marshalBlockInfo(block *bchutil.Block, confirmations int32, medianTime time.Time, params *chaincfg.Params) *pb.BlockInfo {
+func marshalBlockInfo(block *bchutil.Block, confirmations int32, confirmationsTicks int64, ticks blockchain.BlockTicks, medianTime time.Time, params *chaincfg.Params) *pb.BlockInfo {
 	return &pb.BlockInfo{
-		Difficulty:    getDifficultyRatio(block.MsgBlock().Header.Bits, params),
-		Hash:          block.Hash().CloneBytes(),
-		Height:        block.Height(),
-		Version:       block.MsgBlock().Header.Version,
-		Timestamp:     block.MsgBlock().Header.Timestamp.Unix(),
-		MerkleRoot:    block.MsgBlock().Header.MerkleRoot.CloneBytes(),
-		Nonce:         block.MsgBlock().Header.Nonce,
-		Bits:          block.MsgBlock().Header.Bits,
-		PreviousBlock: block.MsgBlock().Header.PrevBlock.CloneBytes(),
-		Confirmations: confirmations,
-		Size:          int32(block.MsgBlock().SerializeSize()),
-		MedianTime:    medianTime.Unix(),
+		Difficulty:         getDifficultyRatio(block.MsgBlock().Header.Bits, params),
+		Hash:               block.Hash().CloneBytes(),
+		Height:             block.Height(),
+		Ticks:              ticks.Ticks,
+		Version:            block.MsgBlock().Header.Version,
+		Timestamp:          block.MsgBlock().Header.Timestamp.Unix(),
+		MerkleRoot:         block.MsgBlock().Header.MerkleRoot.CloneBytes(),
+		Nonce:              block.MsgBlock().Header.Nonce,
+		Bits:               block.MsgBlock().Header.Bits,
+		PreviousBlock:      block.MsgBlock().Header.PrevBlock.CloneBytes(),
+		Confirmations:      confirmations,
+		ConfirmationsTicks: confirmationsTicks,
+		Size:               int32(block.MsgBlock().SerializeSize()),
+		MedianTime:         medianTime.Unix(),
+		TargetTime:         ticks.Interval,
+		NextTargetTime:     ticks.NextInterval,
 	}
 }
 
-func marshalTransaction(tx *bchutil.Tx, confirmations int32, blockHeader *wire.BlockHeader, blockHeight int32, s *GrpcServer) *pb.Transaction {
-	respTx, _ := marshalTransactionChecked(tx, confirmations, blockHeader, blockHeight, s)
+func marshalTransaction(tx *bchutil.Tx, confirmations int32, confirmationsTicks int64, blockHeader *wire.BlockHeader, blockHeight int32, blockTicks int64, s *GrpcServer) *pb.Transaction {
+	respTx, _ := marshalTransactionChecked(tx, confirmations, confirmationsTicks, blockHeader, blockHeight, blockTicks, s)
 	return respTx
 }
 
@@ -4562,7 +4710,7 @@ func marshalTransaction(tx *bchutil.Tx, confirmations int32, blockHeader *wire.B
 // send a transaction with its slp state unknown.  A stream sends it, as ending
 // the stream for it would take more from the client than the transaction's
 // slp state.
-func marshalTransactionChecked(tx *bchutil.Tx, confirmations int32, blockHeader *wire.BlockHeader, blockHeight int32, s *GrpcServer) (*pb.Transaction, error) {
+func marshalTransactionChecked(tx *bchutil.Tx, confirmations int32, confirmationsTicks int64, blockHeader *wire.BlockHeader, blockHeight int32, blockTicks int64, s *GrpcServer) (*pb.Transaction, error) {
 	var (
 		txid        = tx.Hash()
 		slpMsg      v1parser.ParseResult
@@ -4745,6 +4893,7 @@ func marshalTransactionChecked(tx *bchutil.Tx, confirmations int32, blockHeader 
 	respTx := &pb.Transaction{
 		Hash:               txid.CloneBytes(),
 		Confirmations:      confirmations,
+		ConfirmationsTicks: confirmationsTicks,
 		Version:            tx.MsgTx().Version,
 		Size:               int32(tx.MsgTx().SerializeSize()),
 		LockTime:           tx.MsgTx().LockTime,
@@ -4756,6 +4905,7 @@ func marshalTransactionChecked(tx *bchutil.Tx, confirmations int32, blockHeader 
 		respTx.Timestamp = blockHeader.Timestamp.Unix()
 		respTx.BlockHash = blockHash.CloneBytes()
 		respTx.BlockHeight = blockHeight
+		respTx.BlockTicks = blockTicks
 	}
 
 	// loop through all inputs
