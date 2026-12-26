@@ -1302,6 +1302,82 @@ func CheckTransactionInputs(tx *bchutil.Tx, sched TickSchedule, utxoView *UtxoVi
 	return txFeeInSatoshi, nil
 }
 
+// nextBlockScriptFlags returns the script flags of the upgrades that apply to
+// the block after prevNode by its height or by the median time past of
+// prevNode.  The flags of the earlier soft forks, which also depend on the
+// block itself, are left to checkConnectBlock.
+//
+// Every upgrade that changes the script flags belongs here, as the memory pool
+// is checked again when they change, see changesNextBlockRules.
+func (b *BlockChain) nextBlockScriptFlags(prevNode *blockNode) txscript.ScriptFlags {
+	params := b.chainParams
+	height := prevNode.height + 1
+	medianTime := prevNode.pastMedianTime()
+
+	var scriptFlags txscript.ScriptFlags
+
+	// If Uahf is active we must enforce strict encoding on all signatures and enforce
+	// the replay protected sighash.
+	if height > params.UahfForkHeight {
+		scriptFlags |= txscript.ScriptVerifyStrictEncoding | txscript.ScriptVerifyBip143SigHash
+	}
+
+	// If Daa is active enforce Low S and Nullfail script validation rules.
+	if height > params.DaaForkHeight {
+		scriptFlags |= txscript.ScriptVerifyLowS | txscript.ScriptVerifyNullFail
+	}
+
+	// If MagneticAnomaly hardfork is active we must enforce PushOnly and CleanStack
+	// and enable OP_CHECKDATASIG and OP_CHECKDATASIGVERIFY.
+	if height > params.MagneticAnonomalyForkHeight {
+		scriptFlags |= txscript.ScriptVerifySigPushOnly |
+			txscript.ScriptVerifyCleanStack |
+			txscript.ScriptVerifyCheckDataSig
+	}
+
+	// If GreatWall hardfork is active enforce Schnorr and AllowSegwitRecovery script flags.
+	if height > params.GreatWallForkHeight {
+		scriptFlags |= txscript.ScriptVerifySchnorr | txscript.ScriptVerifyAllowSegwitRecovery
+	}
+
+	// If Graviton hardfork is active enforce MinimalData and SchnorrMultisig script flag.
+	if height > params.GravitonForkHeight {
+		scriptFlags |= txscript.ScriptVerifyMinimalData | txscript.ScriptVerifySchnorrMultisig
+	}
+
+	// If Phonon hardfork is active we need to check the sig checks for both blocks and
+	// transactions as well as activate OP_REVERSEBYTES.
+	if height > params.PhononForkHeight {
+		scriptFlags |= txscript.ScriptReportSigChecks | txscript.ScriptVerifyReverseBytes
+	}
+
+	// If CosmicInflation hardfork is active enforce 64BitIntegers and NativeIntrospection
+	if medianTime >= int64(params.CosmicInflationActivationTime) {
+		scriptFlags |= txscript.ScriptVerify64BitIntegers | txscript.ScriptVerifyNativeIntrospection
+	}
+
+	if height > params.Upgrade9ForkHeight {
+		scriptFlags |= txscript.ScriptAllowCashTokens
+	}
+
+	if medianTime >= int64(params.Upgrade11ActivationTime) {
+		scriptFlags |= txscript.ScriptAllowMay2025
+	}
+
+	if medianTime >= int64(params.Upgrade12ActivationTime) {
+		scriptFlags |= txscript.ScriptAllowMay2026
+	}
+	return scriptFlags
+}
+
+// changesNextBlockRules returns whether the rules for the transactions of the
+// block after node differ from those for node itself: the target interval, as
+// at the block that activates 1-minute blocks, or the script flags.
+func (b *BlockChain) changesNextBlockRules(node *blockNode) bool {
+	return node.changesInterval() || node.parent != nil &&
+		b.nextBlockScriptFlags(node) != b.nextBlockScriptFlags(node.parent)
+}
+
 // checkConnectBlock performs several checks to confirm connecting the passed
 // block to the chain represented by the passed view does not violate any rules.
 // In addition, the passed view is updated to spend all of the referenced
@@ -1337,37 +1413,8 @@ func (b *BlockChain) checkConnectBlock(node *blockNode, block *bchutil.Block, vi
 		return ruleError(ErrMissingTxOut, str)
 	}
 
-	// If Uahf is active then we need to calculate the max block size
-	// using the excessiveBlockSize rather than the LegacyBlockSize
-	uahfActive := node.height > b.chainParams.UahfForkHeight
-
-	// If Daa hardfork is active then we need to use the new difficulty
-	// adjustment algorithm and also enforce Low S and Nullfail.
-	daaActive := node.height > b.chainParams.DaaForkHeight
-
-	// If MagneticAnomaly hardfork is active we must enforce PushOnly and CleanStack
-	// and enable OP_CHECKDATASIG and OP_CHECKDATASIGVERIFY and CTOR.
+	// If MagneticAnomaly hardfork is active we must enforce CTOR.
 	magneticAnomalyActive := node.height > b.chainParams.MagneticAnonomalyForkHeight
-
-	// If GreatWall hardfork is active then we must enforce the Schnorr and AllowSegitRecovery
-	// script flags.
-	greatWallActive := node.height > b.chainParams.GreatWallForkHeight
-
-	// If Graviton hardfork is active we must enforce MinimalData
-	gravitonActive := node.height > b.chainParams.GravitonForkHeight
-
-	// If Phonon hardfork is active we must enforce the new sig check rules and
-	// OP_REVERSEBYTES.
-	phononActive := node.height > b.chainParams.PhononForkHeight
-
-	// If CosmicInflation is active we enforce 64BitIntegers and NativeIntrospection
-	cosmicInflationActive := node.parent.CalcPastMedianTime().Unix() >= int64(b.chainParams.CosmicInflationActivationTime)
-
-	upgrade9Active := node.height > b.chainParams.Upgrade9ForkHeight
-
-	upgrade11Active := node.parent.CalcPastMedianTime().Unix() >= int64(b.chainParams.Upgrade11ActivationTime)
-
-	upgrade12Active := node.parent.CalcPastMedianTime().Unix() >= int64(b.chainParams.Upgrade12ActivationTime)
 
 	// BIP0030 added a rule to prevent blocks which contain duplicate
 	// transactions that 'overwrite' older transactions which are not fully
@@ -1415,7 +1462,7 @@ func (b *BlockChain) checkConnectBlock(node *blockNode, block *bchutil.Block, vi
 
 	// Blocks created after the BIP0016 activation time need to have the
 	// pay-to-script-hash checks enabled.
-	var scriptFlags txscript.ScriptFlags
+	scriptFlags := b.nextBlockScriptFlags(node.parent)
 	if enforceBIP0016 {
 		scriptFlags |= txscript.ScriptBip16
 	}
@@ -1431,58 +1478,6 @@ func (b *BlockChain) checkConnectBlock(node *blockNode, block *bchutil.Block, vi
 	// activation threshold has been reached.  This is part of BIP0065.
 	if blockHeader.Version >= 4 && node.height >= b.chainParams.BIP0065Height {
 		scriptFlags |= txscript.ScriptVerifyCheckLockTimeVerify
-	}
-
-	// If Uahf is active we must enforce strict encoding on all signatures and enforce
-	// the replay protected sighash.
-	if uahfActive {
-		scriptFlags |= txscript.ScriptVerifyStrictEncoding | txscript.ScriptVerifyBip143SigHash
-	}
-
-	// If Daa is active enforce Low S and Nullfail script validation rules.
-	if daaActive {
-		scriptFlags |= txscript.ScriptVerifyLowS | txscript.ScriptVerifyNullFail
-	}
-
-	// If MagneticAnomaly hardfork is active we must enforce PushOnly and CleanStack
-	// and enable OP_CHECKDATASIG and OP_CHECKDATASIGVERIFY.
-	if magneticAnomalyActive {
-		scriptFlags |= txscript.ScriptVerifySigPushOnly |
-			txscript.ScriptVerifyCleanStack |
-			txscript.ScriptVerifyCheckDataSig
-	}
-
-	// If GreatWall hardfork is active enforce Schnorr and AllowSegwitRecovery script flags.
-	if greatWallActive {
-		scriptFlags |= txscript.ScriptVerifySchnorr | txscript.ScriptVerifyAllowSegwitRecovery
-	}
-
-	// If Graviton hardfork is active enforce MinimalData and SchnorrMultisig script flag.
-	if gravitonActive {
-		scriptFlags |= txscript.ScriptVerifyMinimalData | txscript.ScriptVerifySchnorrMultisig
-	}
-
-	// If Phonon hardfork is active we need to check the sig checks for both blocks and
-	// transactions as well as activate OP_REVERSEBYTES.
-	if phononActive {
-		scriptFlags |= txscript.ScriptReportSigChecks | txscript.ScriptVerifyReverseBytes
-	}
-
-	// If CosmicInflation hardfork is active enforce 64BitIntegers and NativeIntrospection
-	if cosmicInflationActive {
-		scriptFlags |= txscript.ScriptVerify64BitIntegers | txscript.ScriptVerifyNativeIntrospection
-	}
-
-	if upgrade9Active {
-		scriptFlags |= txscript.ScriptAllowCashTokens
-	}
-
-	if upgrade11Active {
-		scriptFlags |= txscript.ScriptAllowMay2025
-	}
-
-	if upgrade12Active {
-		scriptFlags |= txscript.ScriptAllowMay2026
 	}
 
 	// Perform several checks on the inputs for each transaction.  Also

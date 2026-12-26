@@ -37,9 +37,10 @@ const (
 
 	// NTNextBlockRulesChanged indicates that a transaction that was valid
 	// for the next block of the main chain can be invalid now though no
-	// block spent its inputs, as blocks were disconnected or the interval
-	// between blocks changed.  It is sent once for a reorganization, after
-	// the notifications of its blocks, also when it stopped half way.
+	// block spent its inputs, as blocks were disconnected, or a connected
+	// block changed the interval between blocks or the script flags of the
+	// next block.  It is sent once for a reorganization, after the
+	// notifications of its blocks, also when it stopped half way.
 	NTNextBlockRulesChanged
 )
 

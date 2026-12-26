@@ -1481,7 +1481,7 @@ func (b *BlockChain) reorganizeChain(detachNodes, attachNodes *list.List) error 
 		if err != nil {
 			return err
 		}
-		rulesChanged = rulesChanged || n.changesInterval()
+		rulesChanged = rulesChanged || b.changesNextBlockRules(n)
 
 		// Notify other peers that this block was accepted. Since it was
 		// originally seen as an orphan the accept message was never sent
@@ -1614,7 +1614,7 @@ func (b *BlockChain) connectBestChain(node *blockNode, block *bchutil.Block, fla
 			flushIndexState()
 		}
 
-		if node.changesInterval() {
+		if b.changesNextBlockRules(node) {
 			b.notifyNextBlockRulesChanged()
 		}
 
