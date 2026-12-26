@@ -749,15 +749,19 @@ func loadConfig() (*config, []string, error) {
 	}
 
 	// A block is not final before it has been known for the finalization
-	// delay either, in which the 1-minute chain grows by a block for every
-	// 60 seconds.  Without finalization the delay has no effect.
+	// delay either.  That is wall-clock time, in which the 1-minute chain
+	// grows by about a block every 60 seconds, and by more when blocks come
+	// faster, so it is limited to half the blocks the index can undo.
+	// Without finalization the delay has no effect.
+	const maxBcmrFinalizationDelay = maxBcmrReorgTicks / 2
 	if cfg.BcmrIndex && cfg.maxReorgTicks >= 0 &&
-		cfg.FinalizationDelay > maxBcmrReorgTicks {
+		cfg.FinalizationDelay > maxBcmrFinalizationDelay {
 
 		str := "%s: bcmrindex can not be used with a finalizationdelay " +
-			"above %d seconds (%d blocks after the 1-minute block upgrade)"
-		err := fmt.Errorf(str, funcName, maxBcmrReorgTicks,
-			indexers.BcmrUndoDepth)
+			"above %d seconds (about %d blocks on target after the " +
+			"1-minute block upgrade)"
+		err := fmt.Errorf(str, funcName, maxBcmrFinalizationDelay,
+			indexers.BcmrUndoDepth/2)
 		fmt.Fprintln(os.Stderr, err)
 		fmt.Fprintln(os.Stderr, usageMessage)
 		return nil, nil, err
