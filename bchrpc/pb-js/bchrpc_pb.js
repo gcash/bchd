@@ -3749,8 +3749,7 @@ name: jspb.Message.getFieldWithDefault(msg, 1, ""),
 mempoolActivated: jspb.Message.getBooleanFieldWithDefault(msg, 2, false),
 mempoolActivationMtp: jspb.Message.getFieldWithDefault(msg, 3, 0),
 blockPreactivation: (f = msg.getBlockPreactivation()) && proto.pb.UpgradeStatus.ActivationBlock.toObject(includeInstance, f),
-blockPostactivation: (f = msg.getBlockPostactivation()) && proto.pb.UpgradeStatus.ActivationBlock.toObject(includeInstance, f),
-softwareExpirationTime: jspb.Message.getFieldWithDefault(msg, 6, 0)
+blockPostactivation: (f = msg.getBlockPostactivation()) && proto.pb.UpgradeStatus.ActivationBlock.toObject(includeInstance, f)
   };
 
   if (includeInstance) {
@@ -3796,7 +3795,7 @@ proto.pb.UpgradeStatus.deserializeBinaryFromReader = function(msg, reader) {
       msg.setMempoolActivated(value);
       break;
     case 3:
-      var value = /** @type {number} */ (reader.readUint64());
+      var value = /** @type {number} */ (reader.readInt64());
       msg.setMempoolActivationMtp(value);
       break;
     case 4:
@@ -3808,10 +3807,6 @@ proto.pb.UpgradeStatus.deserializeBinaryFromReader = function(msg, reader) {
       var value = new proto.pb.UpgradeStatus.ActivationBlock;
       reader.readMessage(value,proto.pb.UpgradeStatus.ActivationBlock.deserializeBinaryFromReader);
       msg.setBlockPostactivation(value);
-      break;
-    case 6:
-      var value = /** @type {number} */ (reader.readInt64());
-      msg.setSoftwareExpirationTime(value);
       break;
     default:
       reader.skipField();
@@ -3858,7 +3853,7 @@ proto.pb.UpgradeStatus.serializeBinaryToWriter = function(message, writer) {
   }
   f = message.getMempoolActivationMtp();
   if (f !== 0) {
-    writer.writeUint64(
+    writer.writeInt64(
       3,
       f
     );
@@ -3877,13 +3872,6 @@ proto.pb.UpgradeStatus.serializeBinaryToWriter = function(message, writer) {
       5,
       f,
       proto.pb.UpgradeStatus.ActivationBlock.serializeBinaryToWriter
-    );
-  }
-  f = message.getSoftwareExpirationTime();
-  if (f !== 0) {
-    writer.writeInt64(
-      6,
-      f
     );
   }
 };
@@ -4110,7 +4098,7 @@ proto.pb.UpgradeStatus.prototype.setMempoolActivated = function(value) {
 
 
 /**
- * optional uint64 mempool_activation_mtp = 3;
+ * optional int64 mempool_activation_mtp = 3;
  * @return {number}
  */
 proto.pb.UpgradeStatus.prototype.getMempoolActivationMtp = function() {
@@ -4198,24 +4186,6 @@ proto.pb.UpgradeStatus.prototype.clearBlockPostactivation = function() {
  */
 proto.pb.UpgradeStatus.prototype.hasBlockPostactivation = function() {
   return jspb.Message.getField(this, 5) != null;
-};
-
-
-/**
- * optional int64 software_expiration_time = 6;
- * @return {number}
- */
-proto.pb.UpgradeStatus.prototype.getSoftwareExpirationTime = function() {
-  return /** @type {number} */ (jspb.Message.getFieldWithDefault(this, 6, 0));
-};
-
-
-/**
- * @param {number} value
- * @return {!proto.pb.UpgradeStatus} returns this
- */
-proto.pb.UpgradeStatus.prototype.setSoftwareExpirationTime = function(value) {
-  return jspb.Message.setProto3IntField(this, 6, value);
 };
 
 

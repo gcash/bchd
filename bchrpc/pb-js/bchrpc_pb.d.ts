@@ -253,9 +253,6 @@ export class UpgradeStatus extends jspb.Message {
   getBlockPostactivation(): UpgradeStatus.ActivationBlock | undefined;
   setBlockPostactivation(value?: UpgradeStatus.ActivationBlock): void;
 
-  getSoftwareExpirationTime(): number;
-  setSoftwareExpirationTime(value: number): void;
-
   serializeBinary(): Uint8Array;
   toObject(includeInstance?: boolean): UpgradeStatus.AsObject;
   static toObject(includeInstance: boolean, msg: UpgradeStatus): UpgradeStatus.AsObject;
@@ -273,7 +270,6 @@ export namespace UpgradeStatus {
     mempoolActivationMtp: number,
     blockPreactivation?: UpgradeStatus.ActivationBlock.AsObject,
     blockPostactivation?: UpgradeStatus.ActivationBlock.AsObject,
-    softwareExpirationTime: number,
   }
 
   export class ActivationBlock extends jspb.Message {

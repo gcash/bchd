@@ -7,6 +7,7 @@ package bchrpc
 import (
 	"bytes"
 	"context"
+	"math"
 	"net/http"
 	"testing"
 	"time"
@@ -18,6 +19,7 @@ import (
 	"github.com/gcash/bchd/chaincfg/chainhash"
 	"github.com/gcash/bchd/database"
 	_ "github.com/gcash/bchd/database/ffldb"
+	"github.com/gcash/bchd/internal/upgradestatus"
 	"github.com/gcash/bchd/internal/utxoscan"
 	"github.com/gcash/bchd/mempool"
 	"github.com/gcash/bchd/mining"
@@ -234,7 +236,7 @@ func TestGrpcTickFields(t *testing.T) {
 		want := &pb.UpgradeStatus{
 			Name:                 "May 2027 Upgrade (regtestnet)",
 			MempoolActivated:     info.BestHeight >= 105,
-			MempoolActivationMtp: activationTime,
+			MempoolActivationMtp: int64(activationTime),
 		}
 		activationBlock := func(height int32) *pb.UpgradeStatus_ActivationBlock {
 			if info.BestHeight < height {
@@ -706,4 +708,27 @@ func TestGrpcTickFields(t *testing.T) {
 	blkSubCancel()
 	<-txSubDone
 	<-blkSubDone
+}
+
+// TestUpgradeStatusActivationMTP ensures an activation time that never comes
+// stays one in the int64 of upgrade_status, rather than turning negative.
+func TestUpgradeStatusActivationMTP(t *testing.T) {
+	for _, test := range []struct {
+		mtp  uint64
+		want int64
+	}{
+		{0, 0},
+		{1810382400, 1810382400},
+		{1<<48 - 1, 281474976710655},
+		{math.MaxInt64, 9223372036854775807},
+		{math.MaxInt64 + 1, 9223372036854775807},
+		{math.MaxUint64, 9223372036854775807},
+	} {
+		got := getPbUpgradeStatus(&upgradestatus.Status{
+			MempoolActivationMTP: test.mtp}).MempoolActivationMtp
+		if got != test.want {
+			t.Errorf("activation time %d: got %d, want %d", test.mtp,
+				got, test.want)
+		}
+	}
 }

@@ -292,14 +292,11 @@ message UpgradeStatus {
     // block.
     bool mempool_activated = 2;
     // The median time past at which the upgrade activates.
-    uint64 mempool_activation_mtp = 3;
+    int64 mempool_activation_mtp = 3;
     // The last block before the upgrade applies, unset before activation.
     ActivationBlock block_preactivation = 4;
     // The first block the upgrade applies to, unset until it is mined.
     ActivationBlock block_postactivation = 5;
-    // When this build of the node expires, in unix time.  Always 0, as BCHD
-    // does not expire.
-    int64 software_expiration_time = 6;
 }
 
 message GetBlockInfoRequest {

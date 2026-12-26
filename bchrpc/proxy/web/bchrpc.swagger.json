@@ -3171,7 +3171,7 @@
         },
         "mempool_activation_mtp": {
           "type": "string",
-          "format": "uint64",
+          "format": "int64",
           "description": "The median time past at which the upgrade activates."
         },
         "block_preactivation": {
@@ -3181,11 +3181,6 @@
         "block_postactivation": {
           "$ref": "#/definitions/UpgradeStatusActivationBlock",
           "description": "The first block the upgrade applies to, unset until it is mined."
-        },
-        "software_expiration_time": {
-          "type": "string",
-          "format": "int64",
-          "description": "When this build of the node expires, in unix time.  Always 0, as BCHD\ndoes not expire."
         }
       },
       "description": "UpgradeStatus describes the next scheduled network upgrade."

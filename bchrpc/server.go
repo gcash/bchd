@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"math/big"
 	"net"
 	"net/http"
@@ -782,11 +783,13 @@ func getPbUpgradeStatus(status *upgradestatus.Status) *pb.UpgradeStatus {
 		}
 	}
 	return &pb.UpgradeStatus{
-		Name:                 status.Name,
-		MempoolActivated:     status.MempoolActivated,
-		MempoolActivationMtp: status.MempoolActivationMTP,
-		BlockPreactivation:   block(status.PreActivation),
-		BlockPostactivation:  block(status.PostActivation),
+		Name:             status.Name,
+		MempoolActivated: status.MempoolActivated,
+		// The override is limited to int64, but the parameter is not.
+		MempoolActivationMtp: int64(min(status.MempoolActivationMTP,
+			math.MaxInt64)),
+		BlockPreactivation:  block(status.PreActivation),
+		BlockPostactivation: block(status.PostActivation),
 	}
 }
 

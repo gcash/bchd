@@ -878,16 +878,13 @@ type UpgradeStatus struct {
 	// block.
 	MempoolActivated bool `protobuf:"varint,2,opt,name=mempool_activated,json=mempoolActivated,proto3" json:"mempool_activated,omitempty"`
 	// The median time past at which the upgrade activates.
-	MempoolActivationMtp uint64 `protobuf:"varint,3,opt,name=mempool_activation_mtp,json=mempoolActivationMtp,proto3" json:"mempool_activation_mtp,omitempty"`
+	MempoolActivationMtp int64 `protobuf:"varint,3,opt,name=mempool_activation_mtp,json=mempoolActivationMtp,proto3" json:"mempool_activation_mtp,omitempty"`
 	// The last block before the upgrade applies, unset before activation.
 	BlockPreactivation *UpgradeStatus_ActivationBlock `protobuf:"bytes,4,opt,name=block_preactivation,json=blockPreactivation,proto3" json:"block_preactivation,omitempty"`
 	// The first block the upgrade applies to, unset until it is mined.
 	BlockPostactivation *UpgradeStatus_ActivationBlock `protobuf:"bytes,5,opt,name=block_postactivation,json=blockPostactivation,proto3" json:"block_postactivation,omitempty"`
-	// When this build of the node expires, in unix time.  Always 0, as BCHD
-	// does not expire.
-	SoftwareExpirationTime int64 `protobuf:"varint,6,opt,name=software_expiration_time,json=softwareExpirationTime,proto3" json:"software_expiration_time,omitempty"`
-	unknownFields          protoimpl.UnknownFields
-	sizeCache              protoimpl.SizeCache
+	unknownFields       protoimpl.UnknownFields
+	sizeCache           protoimpl.SizeCache
 }
 
 func (x *UpgradeStatus) Reset() {
@@ -934,7 +931,7 @@ func (x *UpgradeStatus) GetMempoolActivated() bool {
 	return false
 }
 
-func (x *UpgradeStatus) GetMempoolActivationMtp() uint64 {
+func (x *UpgradeStatus) GetMempoolActivationMtp() int64 {
 	if x != nil {
 		return x.MempoolActivationMtp
 	}
@@ -953,13 +950,6 @@ func (x *UpgradeStatus) GetBlockPostactivation() *UpgradeStatus_ActivationBlock 
 		return x.BlockPostactivation
 	}
 	return nil
-}
-
-func (x *UpgradeStatus) GetSoftwareExpirationTime() int64 {
-	if x != nil {
-		return x.SoftwareExpirationTime
-	}
-	return 0
 }
 
 type GetBlockInfoRequest struct {
@@ -8132,14 +8122,13 @@ const file_bchrpc_proto_rawDesc = "" +
 	"\n" +
 	"\x06SIMNET\x10\x03\x12\f\n" +
 	"\bTESTNET4\x10\x04\x12\v\n" +
-	"\aCHIPNET\x10\x05\"\xa9\x03\n" +
+	"\aCHIPNET\x10\x05\"\xef\x02\n" +
 	"\rUpgradeStatus\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12+\n" +
 	"\x11mempool_activated\x18\x02 \x01(\bR\x10mempoolActivated\x124\n" +
-	"\x16mempool_activation_mtp\x18\x03 \x01(\x04R\x14mempoolActivationMtp\x12R\n" +
+	"\x16mempool_activation_mtp\x18\x03 \x01(\x03R\x14mempoolActivationMtp\x12R\n" +
 	"\x13block_preactivation\x18\x04 \x01(\v2!.pb.UpgradeStatus.ActivationBlockR\x12blockPreactivation\x12T\n" +
-	"\x14block_postactivation\x18\x05 \x01(\v2!.pb.UpgradeStatus.ActivationBlockR\x13blockPostactivation\x128\n" +
-	"\x18software_expiration_time\x18\x06 \x01(\x03R\x16softwareExpirationTime\x1a=\n" +
+	"\x14block_postactivation\x18\x05 \x01(\v2!.pb.UpgradeStatus.ActivationBlockR\x13blockPostactivation\x1a=\n" +
 	"\x0fActivationBlock\x12\x16\n" +
 	"\x06height\x18\x01 \x01(\x05R\x06height\x12\x12\n" +
 	"\x04hash\x18\x02 \x01(\fR\x04hash\"W\n" +
