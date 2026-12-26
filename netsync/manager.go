@@ -1257,9 +1257,13 @@ func (sm *SyncManager) handleBlockMsg(bmsg *blockMsg) {
 	// flush the blockchain cache because we don't expect new blocks immediately.
 	// After that, there is nothing more to do.
 	if !sm.headersFirstMode {
-		if err := sm.chain.FlushCachedState(blockchain.FlushPeriodic); err != nil {
-			log.Errorf("Error while flushing the blockchain cache: %v", err)
-		}
+		sm.stopClockDuring(func() {
+			err := sm.chain.FlushCachedState(blockchain.FlushPeriodic)
+			if err != nil {
+				log.Errorf("Error while flushing the blockchain "+
+					"cache: %v", err)
+			}
+		})
 		return
 	}
 

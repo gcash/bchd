@@ -1459,3 +1459,40 @@ func TestEndedBlockRequestsIgnoredByTimeout(t *testing.T) {
 			"its timeout")
 	}
 }
+
+// TestDownloadClockFlush ensures the time of a UTXO cache flush the block
+// handler does while handling a block that counts for the download timeouts,
+// such as an orphan, doesn't count, once, and that a flush inside handling that
+// stops the clock anyway isn't taken off twice.  A periodic flush after an
+// orphan used up the timeouts of the peers whose blocks waited for it.
+func TestDownloadClockFlush(t *testing.T) {
+	h := newRequestTestHarness(t)
+	flush := func() { h.clock = h.clock.Add(20 * time.Second) }
+
+	tests := []struct {
+		name    string
+		counted bool
+	}{
+		{"counted block", true},
+		{"block taken", false},
+	}
+	for _, test := range tests {
+		h.sm.stoppedTime = 0
+		h.sm.startHandling(true)
+		if test.counted {
+			h.sm.countHandling()
+		}
+		h.clock = h.clock.Add(5 * time.Second)
+		h.sm.stopClockDuring(flush)
+		h.sm.stopHandling()
+
+		want := 20 * time.Second
+		if !test.counted {
+			want = 25 * time.Second
+		}
+		if h.sm.stoppedTime != want {
+			t.Errorf("%s: clock stopped for %v, want %v", test.name,
+				h.sm.stoppedTime, want)
+		}
+	}
+}

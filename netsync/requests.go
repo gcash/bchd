@@ -117,6 +117,10 @@ type handling struct {
 	blocks       bool
 	chainChanged atomic.Bool
 
+	// stopped is the time of a UTXO cache flush the handler did while
+	// handling something that otherwise counts, as a peer can't cause one.
+	stopped time.Duration
+
 	// slow looks for a change of the chain once this takes long.
 	slow *time.Timer
 }
@@ -156,6 +160,22 @@ func (sm *SyncManager) countHandling() {
 	}
 }
 
+// stopClockDuring calls flush, which flushes the UTXO cache, with downloadClock
+// standing still meanwhile.  How long a flush takes depends on the cache, not on
+// what the peer sent, so a peer whose block the handler is processing when one
+// is due can't use it to stretch the download timeouts, and the peers whose
+// blocks wait for it don't lose their time.
+func (sm *SyncManager) stopClockDuring(flush func()) {
+	h := sm.handling
+	if h == nil {
+		flush()
+		return
+	}
+	start := sm.now()
+	flush()
+	h.stopped += sm.now().Sub(start)
+}
+
 // stopHandling tells that the block handler waits for something to handle
 // again, if it handled something.
 func (sm *SyncManager) stopHandling() {
@@ -169,6 +189,8 @@ func (sm *SyncManager) stopHandling() {
 	now := sm.now()
 	if h.stopsClock() {
 		sm.stoppedTime += now.Sub(h.since)
+	} else {
+		sm.stoppedTime += h.stopped
 	}
 	sm.handling = nil
 	sm.idleSince = now
