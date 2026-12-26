@@ -28,19 +28,121 @@ func init() {
 }
 
 // checkSetUpBalance checks the wallet balance of a harness right after SetUp:
-// never when it doesn't activate 1-minute blocks, and past when it does.  The
-// first block a harness mines has the time of the wall clock, and with the
-// genesis block a median time past of the same, so block 1 is the activation
-// block of any time in the past.
+// never when it doesn't activate 1-minute blocks, and past when it activates
+// them at Upgrade2027InThePast.  The first block a harness mines has the time
+// of the wall clock, and with the genesis block a median time past of the same,
+// so block 1 is the activation block then.  Any other time can activate at any
+// block or not yet, so the balance follows from where the node has the
+// activation block.
 func checkSetUpBalance(t *testing.T, h *Harness, never, past bchutil.Amount) {
 	t.Helper()
-	want := never
-	if h.upgrade2027Time <= uint64(time.Now().Unix()) {
+	var want bchutil.Amount
+	switch h.upgrade2027Time {
+	case Upgrade2027Never:
+		want = never
+	case Upgrade2027InThePast:
 		want = past
+	default:
+		info, err := h.Node.GetBlockChainInfo()
+		if err != nil {
+			t.Fatalf("unable to get chain info: %v", err)
+		}
+		if info.UpgradeStatus == nil {
+			t.Fatal("the node gives no upgrade status")
+		}
+		activation := int32(-1)
+		if height := info.UpgradeStatus.BlockPreActivationHeight; height != nil {
+			activation = *height
+		}
+		want = setUpBalance(activation, info.Blocks)
 	}
 	if got := h.ConfirmedBalance(); got != want {
 		t.Fatalf("wallet balance is %v, want %v", got, want)
 	}
+}
+
+// setUpBalance returns what the mature coinbases of a simnet chain pay when its
+// activation block is at activation, or -1 for none.  The blocks up to that one
+// take 600 ticks and pay 50 BCH, those after it 60 ticks and 5 BCH, and a
+// coinbase is mature 60,000 ticks below the tip.
+func setUpBalance(activation, tip int32) bchutil.Amount {
+	legacy := tip
+	if activation >= 0 {
+		legacy = min(activation, tip)
+	}
+	depth := int64(legacy)*600 + int64(tip-legacy)*60
+	var balance bchutil.Amount
+	for height := int32(1); height <= tip; height++ {
+		interval, subsidy := int64(600), bchutil.Amount(5000000000)
+		if height > legacy {
+			interval, subsidy = 60, 500000000
+		}
+		depth -= interval
+		if depth < 60000 {
+			break
+		}
+		balance += subsidy
+	}
+	return balance
+}
+
+// TestSetUpBalance pins setUpBalance for chains that activate at block 1, not
+// at all and in between.
+func TestSetUpBalance(t *testing.T) {
+	tests := []struct {
+		activation, tip int32
+		want            bchutil.Amount
+	}{
+		// 25 coinbases of 50 BCH, and one of 50 and 24 of 5 BCH.
+		{-1, 125, 125000000000},
+		{1, 1025, 17000000000},
+		// Not activated yet: 925 of 50 BCH.
+		{-1, 1025, 4625000000000},
+		// The tip is at 72,300 ticks: 20 of 50 and 5 of 5 BCH.
+		{20, 1025, 102500000000},
+		// The tip is at 115,500 ticks: 92 of 50 BCH.
+		{100, 1025, 460000000000},
+		// The activation block is the tip.
+		{1025, 1025, 4625000000000},
+		// Nothing is mature.
+		{-1, 100, 0},
+		{1, 1000, 0},
+	}
+	for _, test := range tests {
+		if got := setUpBalance(test.activation, test.tip); got != test.want {
+			t.Errorf("activation %d, tip %d: got %v, want %v",
+				test.activation, test.tip, got, test.want)
+		}
+	}
+}
+
+// TestSetUpBalanceActivation sets up a harness whose upgrade activates while it
+// mines its chain.  Its blocks run ahead of the clock, a second for every six
+// once they share one, so the 1,005 blocks span at least 160 seconds.
+func TestSetUpBalanceActivation(t *testing.T) {
+	h, err := New(&chaincfg.SimNetParams, nil,
+		[]string{Upgrade2027Arg(uint64(time.Now().Unix()) + 90)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer h.TearDown()
+	if err := h.SetUp(true, 5); err != nil {
+		t.Fatalf("unable to complete rpctest setup: %v", err)
+	}
+	tipHash, tip, err := h.Node.GetBestBlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	activation, err := h.upgrade2027Height(tipHash, tip)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if activation <= 1 || activation >= tip {
+		t.Fatalf("activation block at %d, want it between block 1 and "+
+			"the tip at %d", activation, tip)
+	}
+	t.Logf("activation block at %d", activation)
+	checkSetUpBalance(t, h, 25000000000, 7000000000)
 }
 
 func testSendOutputs(r *Harness, t *testing.T) {

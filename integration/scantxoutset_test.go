@@ -159,7 +159,8 @@ func TestScanTxOutSetRPC(t *testing.T) {
 		t.Fatal(err)
 	}
 	fundingTicks := sched.HeightToTicks(fundingHeight)
-	confirmationsTicks := 2 * sched.BlockInterval(fundingHeight)
+	confirmationsTicks := sched.HeightToTicks(tokenHeight) - fundingTicks +
+		sched.BlockInterval(fundingHeight)
 	tokenTxID := tokenTx.TxHash()
 
 	start := func(objects ...btcjson.ScantxoutsetScanObject) *btcjson.ScantxoutsetResult {
