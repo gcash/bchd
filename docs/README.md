@@ -242,7 +242,11 @@ block that such a release connected, every start warns and names the first of
 them. If the node doesn't switch to the upgraded chain by itself:
 
 1. Call `invalidateblock` with the block the warning names.
-2. Call `clearbanned` if the node has banned peers of the upgraded chain.
+2. If `getchaintips` shows the upgraded chain as `invalid`, call
+   `reconsiderblock` with its first 1-minute block. An older release can mark
+   that block invalid on a test network, where a minimum-difficulty block can
+   pass its header checks and fail later.
+3. Call `clearbanned` if the node has banned peers of the upgraded chain.
    Without arguments it lifts the bans of `setban` too; `clearbanned false`
    keeps those.
 
