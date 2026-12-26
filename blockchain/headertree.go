@@ -267,11 +267,16 @@ func (t *headerTree) remove(e *headerEntry) {
 	logDroppedHeader(e.node)
 }
 
-// logDroppedHeader tells that a header was dropped when its block was parked,
-// as it isn't any more when it arrives later.  Only parkblock parks the block
-// of a kept header.
+// logDroppedHeader tells that a header was dropped when its block was parked
+// or marked invalid, as it isn't any more when it arrives later.  Only
+// parkblock and invalidateblock mark the block of a kept header.
 func logDroppedHeader(node *blockNode) {
-	if node.status.Parked() {
+	switch {
+	case node.status.KnownInvalid():
+		log.Infof("Dropped the header of invalidated block %v "+
+			"(height %d), which is no longer invalid", node.hash,
+			node.height)
+	case node.status.Parked():
 		log.Infof("Dropped the header of parked block %v (height %d), "+
 			"which is no longer parked", node.hash, node.height)
 	}
@@ -420,6 +425,10 @@ func (b *BlockChain) processBlockHeader(header *wire.BlockHeader, peerID int32, 
 		return node, false, nil
 	}
 	if node := b.headers.lookup(&hash); node != nil {
+		if node.status.KnownInvalid() {
+			str := fmt.Sprintf("block %v is known to be invalid", hash)
+			return nil, false, ruleError(ErrDuplicateBlock, str)
+		}
 		return node, false, nil
 	}
 
@@ -507,22 +516,90 @@ func (b *BlockChain) BestHeader() *HeaderState {
 	}
 }
 
-// headerChainInvalid returns whether the first block in node's chain that is
-// not a kept header is known to be invalid.
+// headerChainInvalid returns whether a kept header in node's chain, or the
+// first block in it that is not a kept header, is known to be invalid.
 //
 // This function MUST be called with the chain state lock held (for reads).
 func (b *BlockChain) headerChainInvalid(node *blockNode) bool {
 	for b.headers.contains(node) {
+		if node.status.KnownInvalid() {
+			return true
+		}
 		node = node.parent
 	}
 	return b.index.NodeStatus(node).KnownInvalid()
 }
 
+// invalidateHeader marks the block whose header is kept under the given hash
+// invalid, as Bitcoin Cash Node's invalidateblock does for a block it only has
+// the header of, so that the block and the headers built on it are refused.
+// The main chain doesn't change.  As the node of a kept header is not written
+// to the block index, the mark is forgotten on a restart, or when the header
+// is dropped, which is logged.
+//
+// This function MUST be called with processLock held.
+func (b *BlockChain) invalidateHeader(hash *chainhash.Hash) error {
+	b.chainLock.Lock()
+	defer b.chainLock.Unlock()
+
+	node := b.headers.lookup(hash)
+	if node == nil {
+		return fmt.Errorf("block %s is not known", hash)
+	}
+	if node.status.KnownInvalid() {
+		return fmt.Errorf("block %s is already invalid", hash)
+	}
+	node.status |= statusValidateFailed
+	log.Debugf("Invalidated header %v (height %d)", node.hash, node.height)
+	return nil
+}
+
+// reconsiderHeader takes the invalid marks off the block whose header is kept
+// under the given hash, the kept headers it builds on and those built on it,
+// as Bitcoin Cash Node's reconsiderblock does, and reconsiders the first block
+// of its chain that is not a kept header when that one is known to be invalid.
+//
+// This function MUST be called with processLock held.
+func (b *BlockChain) reconsiderHeader(hash *chainhash.Hash) error {
+	b.chainLock.Lock()
+	node := b.headers.lookup(hash)
+	if node == nil {
+		b.chainLock.Unlock()
+		return fmt.Errorf("block %s is not known", hash)
+	}
+	n := node
+	for ; b.headers.contains(n); n = n.parent {
+		n.status &^= statusValidateFailed | statusInvalidAncestor
+	}
+	b.clearKeptInvalid(node)
+	invalid := b.index.NodeStatus(n).KnownInvalid()
+	b.chainLock.Unlock()
+	log.Debugf("Reconsidered header %v (height %d)", node.hash, node.height)
+
+	if invalid {
+		return b.reconsiderBlock(&n.hash)
+	}
+	return nil
+}
+
+// clearKeptInvalid takes the invalid marks off the kept headers built on node.
+//
+// This function MUST be called with the chain state lock held (for writes).
+func (b *BlockChain) clearKeptInvalid(node *blockNode) {
+	for _, e := range b.headers.entries {
+		if e.node.status.KnownInvalid() &&
+			e.node.Ancestor(node.height) == node {
+
+			e.node.status &^= statusValidateFailed | statusInvalidAncestor
+		}
+	}
+}
+
 // BlocksToFetch returns the hashes of the blocks of the kept headers between
 // the main chain and the block or kept header with the passed hash, earliest
 // first, when the chain up to it has at least the tip's work and none of its
-// blocks is known to be invalid, and none otherwise.  The kept headers of a
-// chain with an invalid block are dropped.
+// blocks or kept headers is known to be invalid, and none otherwise.  The
+// kept headers built on one known to be invalid are dropped.
 //
 // This function is safe for concurrent access.
 func (b *BlockChain) BlocksToFetch(hash *chainhash.Hash) []chainhash.Hash {
@@ -541,16 +618,15 @@ func (b *BlockChain) BlocksToFetch(hash *chainhash.Hash) []chainhash.Hash {
 	var hashes []chainhash.Hash
 	var kept *blockNode
 	for n := node; !b.bestChain.Contains(n); n = n.parent {
-		if b.headers.contains(n) {
-			hashes = append(hashes, n.hash)
-			kept = n
-			continue
-		}
 		if b.index.NodeStatus(n).KnownInvalid() {
 			if kept != nil {
 				b.headers.removeSubtree(b.headers.entries[kept.hash])
 			}
 			return nil
+		}
+		if b.headers.contains(n) {
+			hashes = append(hashes, n.hash)
+			kept = n
 		}
 	}
 	slices.Reverse(hashes)

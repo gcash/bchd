@@ -2266,10 +2266,10 @@ func (b *BlockChain) InvalidateBlock(hash *chainhash.Hash) error {
 //
 // This function MUST be called with processLock held.
 func (b *BlockChain) invalidateBlock(hash *chainhash.Hash) error {
+	// A kept header can't move to the block index while processLock is held.
 	node := b.index.LookupNode(hash)
 	if node == nil {
-		err := fmt.Errorf("block %s is not known", hash)
-		return err
+		return b.invalidateHeader(hash)
 	}
 
 	// No need to invalidate if its already invalid.
@@ -2347,8 +2347,7 @@ func (b *BlockChain) ReconsiderBlock(hash *chainhash.Hash) error {
 func (b *BlockChain) reconsiderBlock(hash *chainhash.Hash) error {
 	node := b.index.LookupNode(hash)
 	if node == nil {
-		err := fmt.Errorf("block %s is not known", hash)
-		return err
+		return b.reconsiderHeader(hash)
 	}
 
 	// No need to reconsider, it is already valid.  A block can have been
@@ -2380,6 +2379,7 @@ func (b *BlockChain) reconsiderBlock(hash *chainhash.Hash) error {
 	// finalization moves back to where its chain forks.
 	b.chainLock.Lock()
 	b.unfinalizeTo(node)
+	b.clearKeptInvalid(node)
 	b.chainLock.Unlock()
 
 	// The blocks from there on are no longer known to be invalid.

@@ -64,6 +64,7 @@ This release implements 1-minute blocks for the May 2027 upgrade (CHIP-2025-03 v
 ### RPC & gRPC
 
 - Add `parkblock` and `unparkblock`, as in Bitcoin Cash Node. They also take a block of which the node only has the header: unparking it unparks the blocks it builds on, and parking it parks only that block once it arrives, unless the node restarts or drops the header before, which it logs.
+- `invalidateblock` and `reconsiderblock` also take a block of which the node only has the header, as in Bitcoin Cash Node. Invalidating it refuses that block and the headers built on it, unless the node restarts or drops the header before, which it logs, and reconsidering it also reconsiders the blocks it builds on.
 - Report ticks and target times in `getblockchaininfo`, `getblock`, `getblockheader`, `getrawtransaction`, `getmininginfo`, `getblocktemplate`, `getchaintips`, `getblockstats`, `getindexinfo`, `gettxout` and `scantxoutset`. `getblockchaininfo` has `upgrade_status`, whose `software_expiration_time` is always null, as bchd doesn't expire. `getrawtransaction` gives `confirmations_ticks` 0 for a transaction off the main chain.
 - `maxtime` in `getblocktemplate` is the latest time the node accepts for the block: 2 hours ahead before the activation, as it was, and 12 minutes after it. `mutable` leaves out `time` when only one time is valid.
 - `estimatefee` still counts blocks, so after the activation its argument, up to 25, counts minutes.

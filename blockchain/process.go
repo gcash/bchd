@@ -300,6 +300,15 @@ func (b *BlockChain) processBlock(block *bchutil.Block, flags BehaviorFlags) (bo
 		}
 	}
 
+	// A block whose kept header was marked invalid is refused, as its
+	// header is.
+	if node := b.headers.lookup(blockHash); node != nil &&
+		node.status.KnownInvalid() {
+
+		str := fmt.Sprintf("block %v is known to be invalid", blockHash)
+		return false, false, ruleError(ErrDuplicateBlock, str)
+	}
+
 	prevHash := &block.MsgBlock().Header.PrevBlock
 	prevNode := b.index.LookupNode(prevHash)
 

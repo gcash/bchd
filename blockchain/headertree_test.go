@@ -810,3 +810,111 @@ func TestParkedHeaderTakeNotLogged(t *testing.T) {
 		t.Fatalf("the log tells of a dropped header: %s", logs)
 	}
 }
+
+// expectDuplicateBlock fails the test unless err is a rule error that the
+// block is known to be invalid.
+func expectDuplicateBlock(t *testing.T, what string, err error) {
+	t.Helper()
+	var rerr RuleError
+	if !errors.As(err, &rerr) || rerr.ErrorCode != ErrDuplicateBlock {
+		t.Fatalf("%s: got %v, want ErrDuplicateBlock", what, err)
+	}
+}
+
+// TestInvalidateKeptHeader ensures invalidateblock on a kept header refuses
+// that header, the headers built on it and its block, and that
+// reconsiderblock takes that back, as in Bitcoin Cash Node.
+func TestInvalidateKeptHeader(t *testing.T) {
+	p := newParkingTest(t, upgrade2027Never, 5, nil)
+	blocks := p.next(p.main[5], 5, 3)
+	p.keepHeaders(blocks[:2])
+	if err := p.chain.InvalidateBlock(blocks[0].Hash()); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.chain.InvalidateBlock(blocks[0].Hash()); err == nil {
+		t.Fatal("invalidated an invalid header again")
+	}
+	p.requireTip(p.main[5], "after invalidating a header")
+	if best := p.chain.BestHeader(); best.Hash != *p.main[5].Hash() {
+		t.Fatalf("best header %+v, want the tip's", best)
+	}
+	tips := p.chain.ChainTips()
+	if len(tips) != 2 || tips[0].Hash != *blocks[1].Hash() ||
+		tips[0].Status != ChainTipInvalid {
+
+		t.Fatalf("chain tips %+v, want the kept headers invalid", tips)
+	}
+
+	_, _, err := p.chain.ProcessBlockHeaders(
+		[]*wire.BlockHeader{&blocks[0].MsgBlock().Header}, 1)
+	expectDuplicateBlock(t, "invalid header", err)
+	expectHeaderError(t, p.chain, "header built on an invalid one",
+		ErrInvalidAncestorBlock, 0, &blocks[2].MsgBlock().Header)
+	if hashes := p.chain.BlocksToFetch(blocks[1].Hash()); hashes != nil {
+		t.Fatalf("blocks to fetch %v, want none", hashes)
+	}
+	if !isKept(p.chain, &blocks[0].MsgBlock().Header) ||
+		isKept(p.chain, &blocks[1].MsgBlock().Header) {
+
+		t.Fatal("want the invalid header kept and the one on it dropped")
+	}
+	_, _, err = p.chain.ProcessBlock(blocks[0], BFNone)
+	expectDuplicateBlock(t, "block of an invalid header", err)
+	p.requireTip(p.main[5], "after the block of an invalid header")
+
+	if err := p.chain.ReconsiderBlock(blocks[0].Hash()); err != nil {
+		t.Fatal(err)
+	}
+	p.keepHeaders(blocks)
+	if hashes := p.chain.BlocksToFetch(blocks[2].Hash()); len(hashes) != 3 {
+		t.Fatalf("blocks to fetch %v, want all three", hashes)
+	}
+	p.process(blocks...)
+	p.requireTip(blocks[2], "after reconsidering")
+}
+
+// TestReconsiderKeptHeaderAncestor ensures reconsiderblock on a kept header
+// also reconsiders the invalid block it builds on.
+func TestReconsiderKeptHeaderAncestor(t *testing.T) {
+	p := newParkingTest(t, upgrade2027Never, 5, nil)
+	side := p.mine(p.main[3], 2)
+	kept := p.next(side[1], 5, 1)
+	p.keepHeaders(kept)
+	if err := p.chain.InvalidateBlock(side[0].Hash()); err != nil {
+		t.Fatal(err)
+	}
+	if tips := p.chain.ChainTips(); tips[0].Hash != *kept[0].Hash() ||
+		tips[0].Status != ChainTipInvalid {
+
+		t.Fatalf("chain tips %+v, want the kept header invalid", tips)
+	}
+	if err := p.chain.ReconsiderBlock(kept[0].Hash()); err != nil {
+		t.Fatal(err)
+	}
+	if p.chain.index.NodeStatus(p.node(side[0])).KnownInvalid() {
+		t.Fatal("the block the header builds on is still invalid")
+	}
+	if tips := p.chain.ChainTips(); tips[0].Hash != *kept[0].Hash() ||
+		tips[0].Status == ChainTipInvalid {
+
+		t.Fatalf("chain tips %+v, want the kept header valid", tips)
+	}
+}
+
+// TestInvalidatedHeaderDropLogged ensures the log tells when the header of
+// an invalidated block is dropped, as its block is no longer refused.
+func TestInvalidatedHeaderDropLogged(t *testing.T) {
+	p := newParkingTest(t, upgrade2027Never, 5, nil)
+	blocks := p.next(p.main[5], 5, 1)
+	p.keepHeaders(blocks)
+	if err := p.chain.InvalidateBlock(blocks[0].Hash()); err != nil {
+		t.Fatal(err)
+	}
+	logs := captureInfoLog(t)
+	p.chain.chainLock.Lock()
+	p.chain.headers.remove(p.chain.headers.entries[*blocks[0].Hash()])
+	p.chain.chainLock.Unlock()
+	if !strings.Contains(logs.String(), "Dropped the header of invalidated") {
+		t.Fatalf("the log doesn't tell of the dropped header: %s", logs)
+	}
+}
