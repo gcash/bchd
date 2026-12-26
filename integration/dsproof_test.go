@@ -72,7 +72,8 @@ func TestDSProofRelay(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer h1.TearDown()
-	// A single mature coinbase makes both transactions spend it.
+	// One coinbase is mature, or more when the upgrade activates during the
+	// setup.
 	if err := h1.SetUp(true, 1); err != nil {
 		t.Fatal(err)
 	}
@@ -102,9 +103,13 @@ func TestDSProofRelay(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	tx1, err := h1.CreateTransaction([]*wire.TxOut{wire.NewTxOut(1e8, pkScript, wire.TokenData{})}, 10, true)
-	if err != nil {
-		t.Fatal(err)
+	// Lock every coinbase, then unlock one so that both transactions spend it.
+	var tx1 *wire.MsgTx
+	for tx1 == nil || h1.ConfirmedBalance() > 0 {
+		tx1, err = h1.CreateTransaction([]*wire.TxOut{wire.NewTxOut(1e8, pkScript, wire.TokenData{})}, 10, true)
+		if err != nil {
+			t.Fatal(err)
+		}
 	}
 	h1.UnlockOutputs(tx1.TxIn)
 	tx2, err := h1.CreateTransaction([]*wire.TxOut{wire.NewTxOut(2e8, pkScript, wire.TokenData{})}, 10, true)

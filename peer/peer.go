@@ -1172,6 +1172,21 @@ func (p *Peer) PushGetHeadersMsg(locator blockchain.BlockLocator, stopHash *chai
 	return nil
 }
 
+// AllowRepeatedRequests lets the next getblocks and getheaders be sent even if
+// they repeat the ones before.  A request is worth repeating when its answer
+// was refused only for now, as with a block too far in the future.
+//
+// This function is safe for concurrent access.
+func (p *Peer) AllowRepeatedRequests() {
+	p.prevGetBlocksMtx.Lock()
+	p.prevGetBlocksBegin, p.prevGetBlocksStop = nil, nil
+	p.prevGetBlocksMtx.Unlock()
+
+	p.prevGetHdrsMtx.Lock()
+	p.prevGetHdrsBegin, p.prevGetHdrsStop = nil, nil
+	p.prevGetHdrsMtx.Unlock()
+}
+
 // maxSentRejectReasonLen is the length in bytes of the longest reject reason
 // BCHN sends or reads (MAX_REJECT_MESSAGE_LENGTH).
 const maxSentRejectReasonLen = 111

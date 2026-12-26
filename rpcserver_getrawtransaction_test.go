@@ -75,10 +75,7 @@ func newGetRawTxTest(t *testing.T, withTxIndex bool) *getRawTxTest {
 		},
 		ChainParams:   params,
 		FetchUtxoView: chain.FetchUtxoView,
-		BestHeight:    func() int32 { return chain.BestSnapshot().Height },
-		MedianTimePast: func() time.Time {
-			return chain.BestSnapshot().MedianTime
-		},
+		BestSnapshot:  chain.BestSnapshot,
 		CalcSequenceLock: func(tx *bchutil.Tx, view *blockchain.UtxoViewpoint) (*blockchain.SequenceLock, error) {
 			return chain.CalcSequenceLock(tx, view, true)
 		},

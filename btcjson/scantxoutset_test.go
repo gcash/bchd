@@ -107,12 +107,20 @@ func TestScantxoutsetResultJSON(t *testing.T) {
 	result := ScantxoutsetResult{
 		Success:       true,
 		SearchedItems: 42,
+		Height:        101,
+		Ticks:         60060,
+		BestBlock:     "ff",
 		Unspents: []ScantxoutsetUnspent{{
-			Txid:         "00",
-			Vout:         1,
-			ScriptPubKey: "51",
-			Amount:       0.003,
-			Height:       100,
+			Txid:               "00",
+			Vout:               1,
+			ScriptPubKey:       "51",
+			Amount:             0.003,
+			Coinbase:           true,
+			Height:             100,
+			Ticks:              60000,
+			BlockHash:          "ee",
+			Confirmations:      2,
+			ConfirmationsTicks: 660,
 			TokenData: &TokenDataResult{
 				Category: "01",
 				Amount:   "7",
@@ -129,7 +137,7 @@ func TestScantxoutsetResultJSON(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := `{"success":true,"searched_items":42,"unspents":[{"txid":"00","vout":1,"scriptPubKey":"51","amount":0.003,"height":100,"tokenData":{"category":"01","amount":"7","nft":{"capability":"mutable","commitment":"beef"}}}],"total_amount":0.003,"token_total_amounts":{"01":"7"}}`
+	want := `{"success":true,"searched_items":42,"height":101,"ticks":60060,"bestblock":"ff","unspents":[{"txid":"00","vout":1,"scriptPubKey":"51","amount":0.003,"coinbase":true,"height":100,"ticks":60000,"blockhash":"ee","confirmations":2,"confirmations_ticks":660,"tokenData":{"category":"01","amount":"7","nft":{"capability":"mutable","commitment":"beef"}}}],"total_amount":0.003,"token_total_amounts":{"01":"7"}}`
 	if string(got) != want {
 		t.Fatalf("marshalled = %s, want %s", got, want)
 	}

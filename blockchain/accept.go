@@ -76,16 +76,31 @@ func (b *BlockChain) maybeAcceptBlock(block *bchutil.Block, prevHash *chainhash.
 	// on a side chain.  A block whose header is kept gets the kept header's
 	// node, which the kept headers built on it have as their parent, and a
 	// block being reconsidered keeps its node, which the blocks built on it
-	// have as theirs.
+	// have as theirs.  A kept header that was parked stays parked.
 	newNode := b.index.LookupNode(block.Hash())
 	if newNode == nil {
 		blockHeader := &block.MsgBlock().Header
 		newNode = b.headers.take(block.Hash(), prevNode)
 		if newNode == nil {
-			newNode = newBlockNode(blockHeader, prevNode)
+			newNode = newBlockNode(blockHeader, prevNode,
+				b.upgrade2027ActivationTime)
 		}
-		newNode.status = statusDataStored
-		newNode.received = uint32(time.Now().Unix())
+		newNode.status |= statusDataStored
+		if newNode.received == 0 {
+			newNode.received = uint32(time.Now().Unix())
+		}
+
+		// A block whose chain would take more than one block off the
+		// main chain is parked, as in Bitcoin Cash Node, so that its
+		// chain only replaces the main chain with enough more work.
+		if b.parkDeepReorg {
+			fork := b.bestChain.FindFork(prevNode)
+			if fork.height+1 < b.bestChain.Tip().height {
+				newNode.status |= statusParked
+				log.Infof("Park block %v as it would cause a deep "+
+					"reorg", newNode.hash)
+			}
+		}
 
 		b.index.AddNode(newNode)
 	}
@@ -113,9 +128,9 @@ func (b *BlockChain) maybeAcceptBlock(block *bchutil.Block, prevHash *chainhash.
 	return isMainChain, nil
 }
 
-// maxUnrequestedBlocksAhead is how far above the tip an unrequested block may
-// be.
-const maxUnrequestedBlocksAhead = 288
+// maxUnrequestedTicksAhead is how many ticks above the tip an unrequested
+// block may be: 288 10-minute blocks, or 2,880 1-minute blocks.
+const maxUnrequestedTicksAhead = 288 * legacyBlockInterval
 
 // checkUnrequestedBlock returns an error when a block that was not requested
 // has less work than the tip or the minimum chain work, or is too far ahead
@@ -124,7 +139,7 @@ const maxUnrequestedBlocksAhead = 288
 // This function MUST be called with the chain state lock held (for reads).
 func (b *BlockChain) checkUnrequestedBlock(block *bchutil.Block, prevNode *blockNode) error {
 	tip := b.bestChain.Tip()
-	height := prevNode.height + 1
+	ticks := prevNode.ticks + int64(prevNode.nextInterval)
 	workSum := new(big.Int).Add(prevNode.workSum,
 		CalcWork(block.MsgBlock().Header.Bits))
 	minWork := b.chainParams.MinimumChainWork
@@ -133,10 +148,10 @@ func (b *BlockChain) checkUnrequestedBlock(block *bchutil.Block, prevNode *block
 		str := fmt.Sprintf("unrequested block %v has less work than "+
 			"the tip", block.Hash())
 		return ruleError(ErrUnrequestedBlock, str)
-	case height > tip.height+maxUnrequestedBlocksAhead:
-		str := fmt.Sprintf("unrequested block %v at height %d is too "+
-			"far ahead of the tip at height %d", block.Hash(), height,
-			tip.height)
+	case ticks > tip.ticks+maxUnrequestedTicksAhead:
+		str := fmt.Sprintf("unrequested block %v at height %d is %d "+
+			"ticks ahead of the tip at height %d", block.Hash(),
+			prevNode.height+1, ticks-tip.ticks, tip.height)
 		return ruleError(ErrUnrequestedBlock, str)
 	case minWork != nil && workSum.Cmp(minWork) < 0:
 		str := fmt.Sprintf("unrequested block %v has less than the "+

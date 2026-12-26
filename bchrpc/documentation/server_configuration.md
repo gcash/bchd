@@ -107,7 +107,9 @@ addresses replace loopback rather than add to it, so name `127.0.0.1` and `::1` 
 callers. The node warns at startup when it is enabled while the RPC or gRPC server listens beyond loopback.
 It shares its one-scan-at-a-time state with the JSON-RPC method and logs nothing of the request or
 the outputs found. A call that is off or not allowed fails with `FailedPrecondition`, and one
-made while a fast sync is still downloading the unspent output set fails with `Unavailable`.
+made while a fast sync is still downloading the unspent output set fails with `Unavailable`. Blocks
+can connect while the scan runs: the heights, ticks and confirmations of its result are those at the
+tip it gives in `best_height`, `best_ticks` and `best_block_hash`.
 
 The REST gateway in `bchrpc/proxy` does not offer `ScanTxOutSet`: every call it relays comes from the
 address of the gateway, usually loopback, so the allowlist could not tell its callers apart. For the

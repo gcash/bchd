@@ -184,17 +184,25 @@ func handleScantxoutset(s *rpcServer, cmd interface{}, closeNotifier <-chan stru
 	reply := &btcjson.ScantxoutsetResult{
 		Success:       scanResult.Success,
 		SearchedItems: scanResult.SearchedItems,
+		Height:        scanResult.Height,
+		Ticks:         scanResult.Ticks,
+		BestBlock:     scanResult.BestBlock.String(),
 		Unspents:      make([]btcjson.ScantxoutsetUnspent, 0, len(scanResult.Unspents)),
 		TotalAmount:   bchutil.Amount(scanResult.TotalAmount()).ToBCH(),
 	}
 	for _, unspent := range scanResult.Unspents {
 		reply.Unspents = append(reply.Unspents, btcjson.ScantxoutsetUnspent{
-			Txid:         unspent.OutPoint.Hash.String(),
-			Vout:         unspent.OutPoint.Index,
-			ScriptPubKey: hex.EncodeToString(unspent.PkScript),
-			Amount:       bchutil.Amount(unspent.Amount).ToBCH(),
-			Height:       unspent.Height,
-			TokenData:    createTokenDataResult(&unspent.TokenData),
+			Txid:               unspent.OutPoint.Hash.String(),
+			Vout:               unspent.OutPoint.Index,
+			ScriptPubKey:       hex.EncodeToString(unspent.PkScript),
+			Amount:             bchutil.Amount(unspent.Amount).ToBCH(),
+			Coinbase:           unspent.Coinbase,
+			Height:             unspent.Height,
+			Ticks:              unspent.Ticks,
+			BlockHash:          unspent.BlockHash.String(),
+			Confirmations:      int64(unspent.Confirmations),
+			ConfirmationsTicks: unspent.ConfirmationsTicks,
+			TokenData:          createTokenDataResult(&unspent.TokenData),
 		})
 	}
 	if totals := scanResult.TokenTotals(); len(totals) > 0 {

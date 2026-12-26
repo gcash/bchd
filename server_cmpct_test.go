@@ -1301,3 +1301,40 @@ func solveHeader(header *wire.BlockHeader) {
 		header.Nonce++
 	}
 }
+
+// TestCompactBlockTooNewAsksAgain ensures the headers after the tip are asked
+// for again after a compact block refused as too far in the future, though the
+// request repeats the one before.  The node otherwise never got that block.
+func TestCompactBlockTooNewAsksAgain(t *testing.T) {
+	h := newCmpctHarness(t)
+	askHeaders := func() {
+		locator, err := h.s.chain.LatestBlockLocator()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err := h.sp.PushGetHeadersMsg(locator, &chainhash.Hash{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	askHeaders()
+	h.expectGetHeaders(t, chainhash.Hash{})
+	askHeaders()
+	select {
+	case <-h.getHeaders:
+		t.Fatal("a repeated getheaders was sent")
+	case <-time.After(100 * time.Millisecond):
+	}
+
+	msg := shortIDsOnly(t, solvedBlock(t, h.s.chain, 0, nil))
+	msg.Header.Timestamp = time.Unix(time.Now().Add(3*time.Hour).Unix(), 0)
+	solveHeader(&msg.Header)
+	waitDone(t, h.process(msg))
+
+	next, err := wire.NewMsgCmpctBlockFromBlock(solvedBlock(t, h.s.chain, 0,
+		&chainhash.Hash{0x55}).MsgBlock(), nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitDone(t, h.process(next))
+	h.expectGetHeaders(t, chainhash.Hash{})
+}

@@ -442,8 +442,8 @@ func (view *UtxoViewpoint) Entries() map[wire.OutPoint]*UtxoEntry {
 	return view.entries
 }
 
-// prune prunes all entries marked modified that are now fully spent and marks
-// all entries as unmodified.
+// prune prunes all entries marked modified that are now fully spent and clears
+// the modified and fresh flags on all remaining entries.
 func (view *UtxoViewpoint) prune() {
 	for outpoint, entry := range view.entries {
 		if entry == nil || (entry.isModified() && entry.IsSpent()) {
@@ -451,7 +451,7 @@ func (view *UtxoViewpoint) prune() {
 			continue
 		}
 
-		entry.packedFlags ^= tfModified
+		entry.packedFlags &^= tfModified | tfFresh
 	}
 }
 

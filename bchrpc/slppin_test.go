@@ -112,7 +112,7 @@ func TestSlpTxBackInPoolStaysValid(t *testing.T) {
 	} else if got := resp.Results[0].GetV1TokenAmount(); got != 1000 {
 		t.Errorf("GetSlpTrustedValidation: amount %d, want 1000", got)
 	}
-	tx := marshalTransaction(bchutil.NewTx(genesis), 0, nil, 0, s)
+	tx := marshalTransaction(bchutil.NewTx(genesis), 0, 0, nil, 0, 0, s)
 	if got := tx.SlpTransactionInfo.ValidityJudgement; got !=
 		pb.SlpTransactionInfo_VALID {
 

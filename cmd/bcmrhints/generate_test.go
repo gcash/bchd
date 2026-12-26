@@ -7,6 +7,7 @@ package main
 import (
 	"reflect"
 	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/gcash/bchd/bcmr"
@@ -26,6 +27,7 @@ type testLink struct {
 // testNode answers for authchains from their links, paging both calls.
 type testNode struct {
 	tip       int64
+	fast      int64 // blocks at the tip that are 1-minute blocks
 	chains    map[chainhash.Hash][]testLink
 	burned    map[chainhash.Hash]bool
 	pageSize  int
@@ -49,6 +51,17 @@ func testHash(c byte, i int) chainhash.Hash {
 
 func (n *testNode) GetBlockCount() (int64, error) {
 	return n.tip, nil
+}
+
+func (n *testNode) GetBlockHash(height int64) (*chainhash.Hash, error) {
+	return &chainhash.Hash{byte(height), byte(height >> 8), byte(height >> 16)}, nil
+}
+
+func (n *testNode) GetBlockHeaderVerbose(hash *chainhash.Hash) (*btcjson.GetBlockHeaderVerboseResult, error) {
+	height := int64(hash[0]) | int64(hash[1])<<8 | int64(hash[2])<<16
+	return &btcjson.GetBlockHeaderVerboseResult{
+		Ticks: height*600 - max(0, height-(n.tip-n.fast))*540,
+	}, nil
 }
 
 // categories returns the categories in the order the index lists them.
@@ -248,11 +261,30 @@ func TestGenerateHeightLimits(t *testing.T) {
 			t.Errorf("height %d was accepted", height)
 		}
 	}
+	// The tip is a block of the chain, but not deep enough.
+	for height, want := range map[int32]string{
+		10000: "height 10000 is 0 ticks below the tip at 10000, and",
+		10001: "height 10001 must be above 0 and not above the tip at 10000",
+	} {
+		_, err := generate(node, height)
+		if err == nil || !strings.HasPrefix(err.Error(), want) {
+			t.Errorf("height %d: got %v, want %q", height, err, want)
+		}
+	}
 	if node.listCalls != 0 {
 		t.Fatal("the index was read for a refused height")
 	}
 	if _, err := generate(node, 9900); err != nil {
-		t.Fatalf("the deepest allowed height: %v", err)
+		t.Fatalf("the highest allowed height: %v", err)
+	}
+
+	// 500 1-minute blocks count as 50 10-minute ones.
+	node.fast = 500
+	if _, err := generate(node, 9451); err == nil {
+		t.Error("height 9451 was accepted with 1-minute blocks")
+	}
+	if _, err := generate(node, 9450); err != nil {
+		t.Fatalf("the highest allowed height with 1-minute blocks: %v", err)
 	}
 }
 

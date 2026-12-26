@@ -89,10 +89,9 @@ func (ctx *testContext) Setup(config *testConfig) error {
 			MaxOrphanTxSize: 100,
 			MaxOrphanTxs:    1,
 		},
-		ChainParams:    ctx.cfg.chainParams,
-		FetchUtxoView:  chain.FetchUtxoView,
-		BestHeight:     func() int32 { return chain.BestSnapshot().Height },
-		MedianTimePast: func() time.Time { return chain.BestSnapshot().MedianTime },
+		ChainParams:   ctx.cfg.chainParams,
+		FetchUtxoView: chain.FetchUtxoView,
+		BestSnapshot:  chain.BestSnapshot,
 		CalcSequenceLock: func(tx *bchutil.Tx, view *blockchain.UtxoViewpoint) (*blockchain.SequenceLock, error) {
 			return chain.CalcSequenceLock(tx, view, true)
 		},
@@ -324,7 +323,8 @@ func TestBlockchainSync(t *testing.T) {
 	prevBlock := genesisBlock
 	for range 3 {
 		block, err := rpctest.CreateBlock(prevBlock, nil, blockVersion,
-			nullTime, address, []wire.TxOut{}, &chainParams)
+			nullTime, address, []wire.TxOut{}, &chainParams,
+			blockchain.TickSchedule{})
 		if err != nil {
 			t.Fatalf("failed to generate block: %v", err)
 		}
@@ -394,7 +394,8 @@ func TestBlockchainSync(t *testing.T) {
 	prevBlock = blocks[len(blocks)-1]
 	txns := []*bchutil.Tx{spendTx}
 	block, err := rpctest.CreateBlock(prevBlock, txns, blockVersion,
-		timestamp, address, []wire.TxOut{}, &chainParams)
+		timestamp, address, []wire.TxOut{}, &chainParams,
+		blockchain.TickSchedule{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -476,7 +477,7 @@ func TestBlockchainSync(t *testing.T) {
 	// has.
 	known, err := rpctest.CreateBlock(block, nil, blockVersion,
 		time.Now().Truncate(time.Second), address, []wire.TxOut{},
-		&chainParams)
+		&chainParams, blockchain.TickSchedule{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -510,7 +511,8 @@ func TestBlockchainSync(t *testing.T) {
 	prevBlock = block
 	timestamp = time.Now().Truncate(time.Second).Add(1000 * time.Hour)
 	block, err = rpctest.CreateBlock(prevBlock, nil, blockVersion,
-		timestamp, address, []wire.TxOut{}, &chainParams)
+		timestamp, address, []wire.TxOut{}, &chainParams,
+		blockchain.TickSchedule{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -607,7 +609,8 @@ func TestMempoolSync(t *testing.T) {
 	blockVersion := int32(2)
 	timestamp := time.Now().Truncate(time.Second)
 	block, err := rpctest.CreateBlock(genesisBlock, nil, blockVersion,
-		timestamp, address, []wire.TxOut{}, &chainParams)
+		timestamp, address, []wire.TxOut{}, &chainParams,
+		blockchain.TickSchedule{})
 	if err != nil {
 		t.Fatalf("failed to generate block: %v", err)
 	}
@@ -958,7 +961,8 @@ func TestDSProofInv(t *testing.T) {
 		t.Fatal(err)
 	}
 	block, err := rpctest.CreateBlock(bchutil.NewBlock(chainParams.GenesisBlock), nil, 2,
-		time.Now().Truncate(time.Second), address, []wire.TxOut{}, &chainParams)
+		time.Now().Truncate(time.Second), address, []wire.TxOut{}, &chainParams,
+		blockchain.TickSchedule{})
 	if err != nil {
 		t.Fatal(err)
 	}

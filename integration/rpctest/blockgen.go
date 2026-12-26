@@ -97,10 +97,11 @@ func standardCoinbaseScript(nextBlockHeight int32, extraNonce uint64) ([]byte, e
 }
 
 // createCoinbaseTx returns a coinbase transaction paying an appropriate
-// subsidy based on the passed block height to the provided address.
+// subsidy based on the passed block height and tick schedule to the provided
+// address.
 func createCoinbaseTx(coinbaseScript []byte, nextBlockHeight int32,
 	addr bchutil.Address, mineTo []wire.TxOut,
-	net *chaincfg.Params) (*bchutil.Tx, error) {
+	net *chaincfg.Params, schedule blockchain.TickSchedule) (*bchutil.Tx, error) {
 
 	// Create the script to pay to the provided payment address.
 	pkScript, err := txscript.PayToAddrScript(addr)
@@ -108,7 +109,10 @@ func createCoinbaseTx(coinbaseScript []byte, nextBlockHeight int32,
 		return nil, err
 	}
 
-	tx := wire.NewMsgTx(wire.TxVersion)
+	// Version 2 keeps the coinbase clear of the version 1, lock time 0
+	// shape that the 1-minute block upgrade forbids for coinbases paying 25
+	// BCH or more.
+	tx := wire.NewMsgTx(2)
 	tx.AddTxIn(&wire.TxIn{
 		// Coinbase transactions have no inputs, so previous outpoint is
 		// zero hash and max index.
@@ -118,8 +122,10 @@ func createCoinbaseTx(coinbaseScript []byte, nextBlockHeight int32,
 		Sequence:        wire.MaxTxInSequenceNum,
 	})
 	if len(mineTo) == 0 {
+		ticks := schedule.HeightToTicks(nextBlockHeight)
+		interval := schedule.BlockInterval(nextBlockHeight)
 		tx.AddTxOut(&wire.TxOut{
-			Value:    blockchain.CalcBlockSubsidy(nextBlockHeight, net),
+			Value:    blockchain.CalcBlockSubsidy(ticks, interval, net),
 			PkScript: pkScript,
 		})
 	} else {
@@ -146,10 +152,13 @@ func createCoinbaseTx(coinbaseScript []byte, nextBlockHeight int32,
 // specified blockversion and timestamp. If the timestamp passed is zero (not
 // initialized), then the timestamp of the previous block will be used plus 1
 // second is used. Passing nil for the previous block results in a block that
-// builds off of the genesis block for the specified chain.
+// builds off of the genesis block for the specified chain.  When mineTo is
+// empty, schedule determines the block's ticks and target interval for its
+// subsidy; the zero TickSchedule pays the legacy 600-tick subsidy.
 func CreateBlock(prevBlock *bchutil.Block, inclusionTxs []*bchutil.Tx,
 	blockVersion int32, blockTime time.Time, miningAddr bchutil.Address,
-	mineTo []wire.TxOut, net *chaincfg.Params) (*bchutil.Block, error) {
+	mineTo []wire.TxOut, net *chaincfg.Params,
+	schedule blockchain.TickSchedule) (*bchutil.Block, error) {
 
 	var (
 		prevHash      *chainhash.Hash
@@ -186,7 +195,7 @@ func CreateBlock(prevBlock *bchutil.Block, inclusionTxs []*bchutil.Tx,
 		return nil, err
 	}
 	coinbaseTx, err := createCoinbaseTx(coinbaseScript, blockHeight,
-		miningAddr, mineTo, net)
+		miningAddr, mineTo, net, schedule)
 	if err != nil {
 		return nil, err
 	}

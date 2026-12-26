@@ -108,15 +108,17 @@ func TestGetIndexInfo(t *testing.T) {
 		wire.TokenData{}))
 	pub.AddTxOut(wire.NewTxOut(0, publication, wire.TokenData{}))
 	mineTestBlock(t, chain, nil, pub)
-	height := chain.BestSnapshot().Height
+	best := chain.BestSnapshot()
+	height := best.Height
+	ticks := best.Ticks
 
 	all := map[string]btcjson.GetIndexInfoResult{
-		"txindex":           {Synced: true, BestBlockHeight: height},
-		"cfindex":           {Synced: true, BestBlockHeight: height},
-		"scriptfilterindex": {Synced: true, BestBlockHeight: height},
-		"rpafilterindex":    {Synced: true, BestBlockHeight: height},
-		"slpindex":          {Synced: false, BestBlockHeight: indexInfoSlpStart},
-		"bcmrindex":         {Synced: false, BestBlockHeight: height},
+		"txindex":           {Synced: true, BestBlockHeight: height, BestBlockTicks: ticks},
+		"cfindex":           {Synced: true, BestBlockHeight: height, BestBlockTicks: ticks},
+		"scriptfilterindex": {Synced: true, BestBlockHeight: height, BestBlockTicks: ticks},
+		"rpafilterindex":    {Synced: true, BestBlockHeight: height, BestBlockTicks: ticks},
+		"slpindex":          {Synced: false, BestBlockHeight: indexInfoSlpStart, BestBlockTicks: 0},
+		"bcmrindex":         {Synced: false, BestBlockHeight: height, BestBlockTicks: ticks},
 	}
 	tests := []struct {
 		name *string
@@ -154,7 +156,7 @@ func TestGetIndexInfo(t *testing.T) {
 	bcmrIndex := btcjson.String("bcmrindex")
 	s.cfg.BcmrIndex.StartWalker()
 	defer s.cfg.BcmrIndex.StopWalker()
-	want := btcjson.GetIndexInfoResult{Synced: true, BestBlockHeight: height}
+	want := btcjson.GetIndexInfoResult{Synced: true, BestBlockHeight: height, BestBlockTicks: ticks}
 	for deadline := time.Now().Add(30 * time.Second); ; {
 		got := getIndexInfo(t, s, bcmrIndex)["bcmrindex"]
 		if got == want {

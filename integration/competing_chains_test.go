@@ -28,7 +28,10 @@ import (
 // neither fetch nor store the fork's block, which it fetched when announced and
 // stored though its chain had less work.
 func TestCompetingChains(t *testing.T) {
-	h1, err := rpctest.New(&chaincfg.SimNetParams, nil, nil)
+	// The competing chain forks at genesis with half again as many blocks,
+	// which parking would refuse.
+	h1, err := rpctest.New(&chaincfg.SimNetParams, nil,
+		[]string{"--noparkdeepreorg"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -52,9 +55,13 @@ func TestCompetingChains(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	sched, err := h1.TickSchedule(mined[17], 18)
+	if err != nil {
+		t.Fatal(err)
+	}
 	fork, err := rpctest.CreateBlock(parentBlock, nil, parent.Header.Version,
 		parent.Header.Timestamp.Add(time.Second), addr, nil,
-		&chaincfg.SimNetParams)
+		&chaincfg.SimNetParams, sched)
 	if err != nil {
 		t.Fatal(err)
 	}

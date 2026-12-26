@@ -355,7 +355,7 @@ func TestZeroSendNoGenesisLogLevel(t *testing.T) {
 	show := func(name string, tx *wire.MsgTx) {
 		t.Helper()
 		buf.Reset()
-		resp := marshalTransaction(bchutil.NewTx(tx), 0, nil, 0, s)
+		resp := marshalTransaction(bchutil.NewTx(tx), 0, 0, nil, 0, 0, s)
 		if got := resp.SlpTransactionInfo.ValidityJudgement; got !=
 			pb.SlpTransactionInfo_VALID {
 
@@ -496,7 +496,7 @@ func TestNftChildGenesisNoGroupLogLevel(t *testing.T) {
 	saved := log
 	UseLogger(logger)
 	defer UseLogger(saved)
-	marshalTransaction(bchutil.NewTx(child), 0, nil, 0, s)
+	marshalTransaction(bchutil.NewTx(child), 0, 0, nil, 0, 0, s)
 	want := "[CRT] GRPC: missing group id in token metadata for nft child " +
 		childHash.String()
 	if !strings.Contains(buf.String(), want) {
@@ -651,10 +651,9 @@ func TestSlpBlockEventPoolDeadlock(t *testing.T) {
 	t.Cleanup(stop)
 	poolWaits := make(chan struct{})
 	s.txMemPool = mempool.New(&mempool.Config{
-		Policy:         mempool.Policy{AcceptNonStd: true, MaxTxVersion: 2},
-		ChainParams:    &chaincfg.RegressionNetParams,
-		BestHeight:     func() int32 { return 1 },
-		MedianTimePast: time.Now,
+		Policy:       mempool.Policy{AcceptNonStd: true, MaxTxVersion: 2},
+		ChainParams:  &chaincfg.RegressionNetParams,
+		BestSnapshot: testBestState(1),
 		FetchUtxoView: func(*bchutil.Tx) (*blockchain.UtxoViewpoint, error) {
 			close(poolWaits)
 			select {
@@ -1071,10 +1070,9 @@ func newOpTruePool(t *testing.T) (*mempool.TxPool, *wire.MsgTx) {
 			}
 			return view, nil
 		},
-		BestHeight:     func() int32 { return 1000 },
-		MedianTimePast: time.Now,
+		BestSnapshot: testBestState(1000),
 		CalcSequenceLock: func(*bchutil.Tx, *blockchain.UtxoViewpoint) (*blockchain.SequenceLock, error) {
-			return &blockchain.SequenceLock{Seconds: -1, BlockHeight: -1}, nil
+			return &blockchain.SequenceLock{Seconds: -1, BlockTicks: -1}, nil
 		},
 	})
 	return pool, funding
@@ -1902,7 +1900,7 @@ func TestMarshalTransactionIndexFailure(t *testing.T) {
 		{"an input's entry, beside tokens it can tell", beside},
 	} {
 		logged.Reset()
-		resp := marshalTransaction(bchutil.NewTx(test.tx), 0, nil, 0, s)
+		resp := marshalTransaction(bchutil.NewTx(test.tx), 0, 0, nil, 0, 0, s)
 		info := resp.SlpTransactionInfo
 		if info.ValidityJudgement != pb.SlpTransactionInfo_UNKNOWN_OR_INVALID ||
 			len(info.BurnFlags) != 0 {
@@ -1944,7 +1942,7 @@ func TestMarshalTransactionIndexFailure(t *testing.T) {
 	// A transaction the index does not hold.
 	logged.Reset()
 	other := sendTx(token, []uint64{1000}, wire.OutPoint{Hash: chainhash.Hash{0xee, 9}})
-	resp := marshalTransaction(bchutil.NewTx(other), 0, nil, 0, s)
+	resp := marshalTransaction(bchutil.NewTx(other), 0, 0, nil, 0, 0, s)
 	flags := resp.SlpTransactionInfo.BurnFlags
 	if resp.SlpTransactionInfo.ValidityJudgement != pb.SlpTransactionInfo_UNKNOWN_OR_INVALID ||
 		len(flags) != 1 || flags[0] != pb.SlpTransactionInfo_BURNED_INPUTS_OUTPUTS_TOO_HIGH ||
@@ -2812,13 +2810,13 @@ func TestSlpTokenMetadataCorruptRecord(t *testing.T) {
 		}
 	})
 	noPanic("a transaction marshalled for a call", func() {
-		_, err := marshalTransactionChecked(bchutil.NewTx(child), 0, nil, 0, s)
+		_, err := marshalTransactionChecked(bchutil.NewTx(child), 0, 0, nil, 0, 0, s)
 		if err == nil {
 			t.Error("a transaction marshalled for a call: no failure")
 		}
 	})
 	noPanic("a transaction sent to a stream", func() {
-		tx := marshalTransaction(bchutil.NewTx(child), 0, nil, 0, s)
+		tx := marshalTransaction(bchutil.NewTx(child), 0, 0, nil, 0, 0, s)
 		if tx.SlpTransactionInfo.ValidityJudgement != pb.SlpTransactionInfo_UNKNOWN_OR_INVALID ||
 			tx.Outputs[1].SlpToken != nil {
 			t.Errorf("a transaction sent to a stream: got %v, want its slp "+
@@ -2944,10 +2942,10 @@ func TestSlpUnparsableEntryCalls(t *testing.T) {
 	spend.AddTxIn(wire.NewTxIn(&op, nil))
 	spend.AddTxOut(&wire.TxOut{Value: 500, PkScript: []byte{txscript.OP_TRUE}})
 	for _, tx := range []*wire.MsgTx{spend, send} {
-		if _, err := marshalTransactionChecked(bchutil.NewTx(tx), 0, nil, 0, s); err == nil {
+		if _, err := marshalTransactionChecked(bchutil.NewTx(tx), 0, 0, nil, 0, 0, s); err == nil {
 			t.Errorf("transaction %v marshalled for a call: no failure", tx.TxHash())
 		}
-		got := marshalTransaction(bchutil.NewTx(tx), 0, nil, 0, s)
+		got := marshalTransaction(bchutil.NewTx(tx), 0, 0, nil, 0, 0, s)
 		if got.SlpTransactionInfo.ValidityJudgement != pb.SlpTransactionInfo_UNKNOWN_OR_INVALID ||
 			got.Inputs[0].SlpToken != nil {
 

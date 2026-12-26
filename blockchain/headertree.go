@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"math/big"
 	"slices"
+	"time"
 
 	"github.com/gcash/bchd/chaincfg/chainhash"
 	"github.com/gcash/bchd/wire"
@@ -106,7 +107,8 @@ func (h *leafHeap) setIndex(i, place int) {
 // work that nothing builds on makes room, but not one on a chain with at least
 // the tip's work, whose blocks are about to be requested.
 //
-// The header tree is protected by the chain lock.
+// The header tree is protected by the chain lock, and so is the status of its
+// nodes, which only tells whether the block is parked.
 type headerTree struct {
 	entries map[chainhash.Hash]*headerEntry
 
@@ -262,6 +264,17 @@ func (t *headerTree) unlink(e *headerEntry) {
 func (t *headerTree) remove(e *headerEntry) {
 	t.unlink(e)
 	t.releaseParent(e)
+	logDroppedHeader(e.node)
+}
+
+// logDroppedHeader tells that a header was dropped when its block was parked,
+// as it isn't any more when it arrives later.  Only parkblock parks the block
+// of a kept header.
+func logDroppedHeader(node *blockNode) {
+	if node.status.Parked() {
+		log.Infof("Dropped the header of parked block %v (height %d), "+
+			"which is no longer parked", node.hash, node.height)
+	}
 }
 
 // releaseParent makes the parent of the removed header a leaf if the header
@@ -285,6 +298,7 @@ func (t *headerTree) removeSubtree(e *headerEntry) {
 	}
 	for _, e := range subtree {
 		t.unlink(e)
+		logDroppedHeader(e.node)
 	}
 	t.releaseParent(e)
 }
@@ -334,6 +348,7 @@ func (t *headerTree) prune(b *BlockChain) {
 type HeaderState struct {
 	Hash   chainhash.Hash
 	Height int32
+	Ticks  int64
 
 	// Work is the work of the chain up to and including the block, and
 	// WorkCmp compares it with the tip's: it is -1 when it is less, 0 when
@@ -348,9 +363,9 @@ type HeaderState struct {
 // ContextualCheckBlockHeader, validation.cpp:3685-3781, 3901-4007), and keeps
 // the headers of the blocks the chain doesn't have, as sent by the peer with
 // the passed ID, until their blocks arrive.  It returns the state of the last
-// header or, for the first one that fails, the error and the header's index.
-// A header that doesn't fit in the header tree fails with an error that is not
-// a RuleError.
+// header or, for the first one that fails, the error, the header's index and
+// the state of the last header before it, if any.  A header that doesn't fit
+// in the header tree fails with an error that is not a RuleError.
 //
 // This function is safe for concurrent access.
 func (b *BlockChain) ProcessBlockHeaders(headers []*wire.BlockHeader, peerID int32) (*HeaderState, int, error) {
@@ -358,28 +373,36 @@ func (b *BlockChain) ProcessBlockHeaders(headers []*wire.BlockHeader, peerID int
 	defer b.chainLock.Unlock()
 
 	b.headers.prune(b)
-	var node, added *blockNode
+	var last, added *blockNode
 	for i, header := range headers {
-		var isNew bool
-		var err error
-		node, isNew, err = b.processBlockHeader(header, peerID, added)
+		node, isNew, err := b.processBlockHeader(header, peerID, added)
 		if err != nil {
-			return nil, i, err
+			return b.headerState(last), i, err
 		}
+		last = node
 		added = nil
 		if isNew {
 			added = node
 		}
 	}
+	return b.headerState(last), -1, nil
+}
+
+// headerState returns the state of the passed block or kept header, or nil
+// when it is nil.
+//
+// This function MUST be called with the chain state lock held (for reads).
+func (b *BlockChain) headerState(node *blockNode) *HeaderState {
 	if node == nil {
-		return nil, -1, nil
+		return nil
 	}
 	return &HeaderState{
 		Hash:    node.hash,
 		Height:  node.height,
+		Ticks:   node.ticks,
 		Work:    new(big.Int).Set(node.workSum),
 		WorkCmp: node.workSum.Cmp(b.bestChain.Tip().workSum),
-	}, -1, nil
+	}
 }
 
 // processBlockHeader processes the header for ProcessBlockHeaders and returns
@@ -400,8 +423,10 @@ func (b *BlockChain) processBlockHeader(header *wire.BlockHeader, peerID int32, 
 		return node, false, nil
 	}
 
-	err := checkBlockHeaderSanity(header, b.chainParams.PowLimit,
-		b.timeSource, BFNone)
+	// The time is checked against the parent, after the other checks, so
+	// a header refused only as too new is otherwise valid.
+	err := checkBlockHeaderSanity(header, b.chainParams.PowLimit, nil,
+		BFNone)
 	if err != nil {
 		return nil, false, err
 	}
@@ -423,7 +448,8 @@ func (b *BlockChain) processBlockHeader(header *wire.BlockHeader, peerID int32, 
 		return nil, false, err
 	}
 
-	node := newBlockNode(header, prevNode)
+	node := newBlockNode(header, prevNode, b.upgrade2027ActivationTime)
+	node.received = uint32(time.Now().Unix())
 	if !b.headers.add(node, peerID, b.bestChain.Tip().workSum) {
 		return nil, false, errHeaderTreeFull
 	}
@@ -441,9 +467,10 @@ func (b *BlockChain) HaveHeader(hash *chainhash.Hash) bool {
 }
 
 // BestHeader returns the state of the header with the most work the chain
-// knows, as BCHN's best header: the tip's, or a kept header's whose chain has
-// more work and no block known to be invalid.  Of headers with the same work,
-// the tip's comes first, and then the one kept first, as in BCHN.
+// knows, as BCHN's best header: the tip's, that of the best parked chain, or a
+// kept header's whose chain has more work and no block known to be invalid.  Of
+// headers with the same work, the tip's comes first, then the parked chain's,
+// and then the one kept first, as in BCHN.
 //
 // This function is safe for concurrent access.
 func (b *BlockChain) BestHeader() *HeaderState {
@@ -452,6 +479,11 @@ func (b *BlockChain) BestHeader() *HeaderState {
 
 	tip := b.bestChain.Tip()
 	best := tip
+	if n := b.bestParked; n != nil && n.workSum.Cmp(tip.workSum) > 0 &&
+		!b.index.NodeStatus(n).KnownInvalid() {
+
+		best = n
+	}
 	var bestEntry *headerEntry
 
 	// The header with the most work of a chain is a leaf, as each header
@@ -469,6 +501,7 @@ func (b *BlockChain) BestHeader() *HeaderState {
 	return &HeaderState{
 		Hash:    best.hash,
 		Height:  best.height,
+		Ticks:   best.ticks,
 		Work:    new(big.Int).Set(best.workSum),
 		WorkCmp: best.workSum.Cmp(tip.workSum),
 	}

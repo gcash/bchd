@@ -47,32 +47,50 @@ func checkChainTips(t *testing.T, chain *BlockChain, want ...ChainTip) {
 func TestChainTips(t *testing.T) {
 	chain, nodes := headerTestChain(t, 5)
 	bits := chain.chainParams.PowLimitBits
-	sideNode := func(parent *blockNode, status blockStatus) *blockNode {
-		node := newFakeNode(parent, 4, bits, after(parent, 11*time.Minute))
+	sideNodeAt := func(parent *blockNode, offset time.Duration, status blockStatus) *blockNode {
+		node := newFakeNode(parent, 4, bits, after(parent, offset))
 		node.status = status
 		chain.index.AddNode(node)
 		return node
 	}
+	sideNode := func(parent *blockNode, status blockStatus) *blockNode {
+		return sideNodeAt(parent, 11*time.Minute, status)
+	}
 	tip := func(node *blockNode, branchLen int32, status ChainTipStatus) ChainTip {
-		return ChainTip{Hash: node.hash, Height: node.height,
-			BranchLen: branchLen, Status: status}
+		return ChainTip{
+			Hash:           node.hash,
+			Height:         node.height,
+			Ticks:          node.ticks,
+			BranchLen:      branchLen,
+			BranchLenTicks: int64(branchLen) * legacyBlockInterval,
+			Status:         status,
+		}
 	}
 	checkChainTips(t, chain, tip(nodes[5], 0, ChainTipActive))
 
 	// A branch that was the main chain once, one never validated, one with
-	// an invalid block, and a header of fastsync without its block.
+	// an invalid block, one with a parked block (and a descendant on it,
+	// plus an invalid descendant to check invalid takes precedence over
+	// parked), and a header of fastsync without its block.
 	fork := sideNode(sideNode(nodes[3], statusDataStored|statusValid),
 		statusDataStored|statusValid)
 	unvalidated := sideNode(nodes[4], statusDataStored)
 	invalid := sideNode(sideNode(nodes[2], statusDataStored|statusValidateFailed),
 		statusDataStored|statusInvalidAncestor)
+	parkedRoot := sideNodeAt(nodes[3], 13*time.Minute, statusDataStored|statusParked)
+	parkedChild := sideNodeAt(parkedRoot, 11*time.Minute, statusDataStored)
+	parkedInvalid := sideNodeAt(parkedRoot, 12*time.Minute, statusDataStored|statusValidateFailed)
 	noData := sideNode(nodes[1], statusValid)
 
-	// Kept headers on the main chain's tip, and on a block found invalid
-	// after they were kept.
+	// Kept headers on the main chain's tip, on a parked block, which are
+	// not parked themselves, and on a block found invalid after they were
+	// kept.
 	onTip := testHeader(nodes[5].hash, after(nodes[5], 10*time.Minute),
 		bits, 0)
 	processHeaders(t, chain, 1, onTip)
+	onParked := testHeader(parkedRoot.hash, after(parkedRoot, 10*time.Minute),
+		bits, 0)
+	processHeaders(t, chain, 1, onParked)
 	invalidated := newFakeNode(nodes[2], 4, bits, after(nodes[2], 12*time.Minute))
 	invalidated.status = statusDataStored
 	chain.index.AddNode(invalidated)
@@ -88,11 +106,15 @@ func TestChainTips(t *testing.T) {
 		tip(fork, 2, ChainTipValidFork),
 		tip(unvalidated, 1, ChainTipValidHeaders),
 		tip(invalid, 2, ChainTipInvalid),
+		tip(parkedChild, 2, ChainTipParked),
+		tip(parkedInvalid, 2, ChainTipInvalid),
 		tip(noData, 1, ChainTipHeadersOnly),
-		ChainTip{Hash: hashOf(onTip), Height: 6, BranchLen: 1,
-			Status: ChainTipHeadersOnly},
-		ChainTip{Hash: hashOf(kept2), Height: 5, BranchLen: 3,
-			Status: ChainTipInvalid},
+		ChainTip{Hash: hashOf(onTip), Height: 6, Ticks: 3600, BranchLen: 1,
+			BranchLenTicks: 600, Status: ChainTipHeadersOnly},
+		ChainTip{Hash: hashOf(onParked), Height: 5, Ticks: 3000, BranchLen: 2,
+			BranchLenTicks: 1200, Status: ChainTipHeadersOnly},
+		ChainTip{Hash: hashOf(kept2), Height: 5, Ticks: 3000, BranchLen: 3,
+			BranchLenTicks: 1800, Status: ChainTipInvalid},
 	)
 }
 
@@ -106,8 +128,9 @@ func TestChainTipStatusString(t *testing.T) {
 		{ChainTipValidFork, "valid-fork"},
 		{ChainTipValidHeaders, "valid-headers"},
 		{ChainTipHeadersOnly, "headers-only"},
+		{ChainTipParked, "parked"},
 		{ChainTipInvalid, "invalid"},
-		{ChainTipInvalid + 1, "Unknown ChainTipStatus (5)"},
+		{ChainTipInvalid + 1, "Unknown ChainTipStatus (6)"},
 	}
 	for _, test := range tests {
 		if got := test.status.String(); got != test.want {

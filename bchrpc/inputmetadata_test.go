@@ -377,8 +377,9 @@ func TestSubscriptionInputMetadataFromSpendJournal(t *testing.T) {
 		for i, tx := range sent {
 			c.checkInputs(t, h, tx)
 			header := c.block.MsgBlock().Header
-			want := marshalTransaction(txs[i], tx.Confirmations, &header,
-				c.block.Height(), h.s)
+			want := marshalTransaction(txs[i], tx.Confirmations,
+				tx.ConfirmationsTicks, &header, c.block.Height(),
+				tx.BlockTicks, h.s)
 			if err := h.s.setInputMetadata(want); err != nil {
 				t.Fatalf("setInputMetadata: %v", err)
 			}

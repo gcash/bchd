@@ -134,18 +134,31 @@ func newCFProofTestServer(t *testing.T) (*server, *blockchain.BlockChain, databa
 // completes the version/verack handshake, returning the peer and remote conn.
 func attachCFProofPeer(t *testing.T, s *server) (*serverPeer, net.Conn) {
 	t.Helper()
+	return attachCFProofPeerListeners(t, s, nil)
+}
+
+// attachCFProofPeerListeners is attachCFProofPeer with the listeners passed to
+// change, if not nil, before the peer starts.
+func attachCFProofPeerListeners(t *testing.T, s *server,
+	change func(*peer.MessageListeners)) (*serverPeer, net.Conn) {
+
+	t.Helper()
 	params := s.chainParams
 	sp := newServerPeer(s, false)
-	listeners := newPeerConfig(sp).Listeners
+	all := newPeerConfig(sp).Listeners
+	listeners := peer.MessageListeners{
+		OnGetCFRange: all.OnGetCFRange,
+		OnGetCFProof: all.OnGetCFProof,
+	}
+	if change != nil {
+		change(&listeners)
+	}
 	sp.Peer = peer.NewInboundPeer(&peer.Config{
 		ChainParams:            params,
 		ProtocolVersion:        peer.MaxProtocolVersion,
 		Services:               s.services,
 		TstAllowSelfConnection: true,
-		Listeners: peer.MessageListeners{
-			OnGetCFRange: listeners.OnGetCFRange,
-			OnGetCFProof: listeners.OnGetCFProof,
-		},
+		Listeners:              listeners,
 	})
 	local, remote := net.Pipe()
 	sp.AssociateConnection(&addrConn{Conn: local,
@@ -354,7 +367,16 @@ func TestCFProofBanScoreAndBackpressure(t *testing.T) {
 
 	// 5. Same backpressure check for OnGetCFProof + clean disconnect while
 	// blocked waiting for <-done.
-	bp2, bp2Remote := attachCFProofPeer(t, s)
+	started, returned := make(chan struct{}), make(chan struct{})
+	bp2, bp2Remote := attachCFProofPeerListeners(t, s,
+		func(listeners *peer.MessageListeners) {
+			onGetCFProof := listeners.OnGetCFProof
+			listeners.OnGetCFProof = func(p *peer.Peer, msg *wire.MsgGetCFProof) {
+				defer close(returned)
+				close(started)
+				onGetCFProof(p, msg)
+			}
+		})
 	writeDone2 := make(chan error, 1)
 	go func() {
 		if err := wire.WriteMessage(bp2Remote,
@@ -367,6 +389,11 @@ func TestCFProofBanScoreAndBackpressure(t *testing.T) {
 			wire.NewMsgGetCFProof(wire.GCSFilterScripts, blk1Hash, 0),
 			pver, s.chainParams.Net)
 	}()
+	select {
+	case <-started:
+	case <-time.After(5 * time.Second):
+		t.Fatal("getcfproof was not handled")
+	}
 	time.Sleep(100 * time.Millisecond)
 	if score := bp2.banScore.Int(); score > cfTreeRequestBanScore {
 		t.Fatalf("ban score %d before first cfproof was read, want <= %d", score, cfTreeRequestBanScore)
@@ -382,6 +409,13 @@ func TestCFProofBanScoreAndBackpressure(t *testing.T) {
 	case <-disconnected:
 	case <-time.After(5 * time.Second):
 		t.Fatal("peer did not disconnect cleanly while cfproof reply was blocked")
+	}
+
+	// The handler reads the config, which the test puts back at its end.
+	select {
+	case <-returned:
+	case <-time.After(5 * time.Second):
+		t.Fatal("getcfproof handler did not return after the disconnect")
 	}
 }
 

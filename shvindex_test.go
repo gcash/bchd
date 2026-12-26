@@ -20,8 +20,10 @@ import (
 
 	"github.com/gcash/bchd/addrmgr"
 	"github.com/gcash/bchd/blockchain"
+	"github.com/gcash/bchd/chaincfg"
 	"github.com/gcash/bchd/chaincfg/chainhash"
 	"github.com/gcash/bchd/database"
+	"github.com/gcash/bchd/mining"
 	"github.com/gcash/bchd/shv"
 	"github.com/gcash/bchd/wire"
 	"github.com/gcash/bchlog"
@@ -143,7 +145,31 @@ func checkSHVIndex(t *testing.T, x *shvIndex, chain *blockchain.BlockChain) {
 // connected, disconnected and reorganized, and that building it again, also on
 // the chain reopened from its database, gives the same index.
 func TestSHVIndexFollowsChain(t *testing.T) {
-	chain, db := newTestChainDB(t)
+	// This test reorganizes 6 blocks deep with one extra block, so run
+	// without deep-reorg parking.
+	blockchain.UseLogger(bchlog.Disabled)
+	mining.UseLogger(bchlog.Disabled)
+	t.Cleanup(func() {
+		blockchain.UseLogger(chanLog)
+		mining.UseLogger(minrLog)
+	})
+	db, err := database.Create("ffldb", filepath.Join(t.TempDir(), "db"),
+		wire.TestNet)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { db.Close() })
+	chain, err := blockchain.New(&blockchain.Config{
+		DB:                 db,
+		ChainParams:        &chaincfg.RegressionNetParams,
+		TimeSource:         blockchain.NewMedianTime(),
+		UtxoCacheMaxSize:   16 * 1024 * 1024,
+		ExcessiveBlockSize: 32000000,
+		NoParkDeepReorg:    true,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
 	quietSHVLog(t)
 
 	// Once built, the index can't read hashes from the chain, so that it

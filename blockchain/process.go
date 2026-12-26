@@ -170,7 +170,7 @@ func (b *BlockChain) processOrphans(hash *chainhash.Hash, flags BehaviorFlags) e
 				orphanFlags |= BFUnrequested
 			}
 			err := checkBlockSanity(orphan.block, b.chainParams.PowLimit,
-				b.timeSource, orphanFlags)
+				nil, orphanFlags)
 			if err == nil {
 				_, err = b.maybeAcceptBlock(orphan.block, prevHash,
 					prevNode, orphanFlags)
@@ -242,14 +242,32 @@ func (b *BlockChain) ProcessBlock(block *bchutil.Block, flags BehaviorFlags) (bo
 
 // lockAndProcessBlock takes the chain lock and processes the block as
 // described for ProcessBlock, asking the node to shut down on a database
-// error.
+// error.  When a chain the block switched to is found invalid, the best chain
+// is then searched for again, as in Bitcoin Cash Node.
 //
 // This function MUST be called with processLock held.
 func (b *BlockChain) lockAndProcessBlock(block *bchutil.Block, flags BehaviorFlags) (bool, bool, error) {
-	b.chainLock.Lock()
-	defer b.chainLock.Unlock()
+	b.chooseChainAgain = false
+	isMainChain, isOrphan, err := func() (bool, bool, error) {
+		b.chainLock.Lock()
+		defer b.chainLock.Unlock()
+		return b.processBlock(block, flags)
+	}()
 
-	isMainChain, isOrphan, err := b.processBlock(block, flags)
+	if b.chooseChainAgain && !isDbErr(err) {
+		chooseErr := b.reorganizeToBestKnown()
+		if writeErr := b.index.flushToDB(); writeErr != nil {
+			log.Warnf("Error flushing block index changes to disk: %v",
+				writeErr)
+		}
+		if chooseErr != nil {
+			log.Errorf("Failed to switch to the best chain: %v",
+				chooseErr)
+		}
+		if isDbErr(chooseErr) {
+			err = chooseErr
+		}
+	}
 	if isDbErr(err) {
 		b.requestDatabaseErrorShutdown(err)
 	}
@@ -292,7 +310,10 @@ func (b *BlockChain) processBlock(block *bchutil.Block, flags BehaviorFlags) (bo
 	flags = b.heightFlags(block.Height(), flags)
 
 	// Perform preliminary sanity checks on the block and its transactions.
-	err := checkBlockSanity(block, b.chainParams.PowLimit, b.timeSource, flags)
+	// Future-time validation is deferred to checkBlockHeaderContext (or to
+	// the orphan path below) so invalid blocks stamped far in the future
+	// are rejected for their actual rule error rather than ErrTimeTooNew.
+	err := checkBlockSanity(block, b.chainParams.PowLimit, nil, flags)
 	if err != nil {
 		return false, false, err
 	}
@@ -303,6 +324,13 @@ func (b *BlockChain) processBlock(block *bchutil.Block, flags BehaviorFlags) (bo
 		return false, false, err
 	}
 	if !prevHashExists {
+		// Reject orphans stamped beyond the legacy 2-hour future limit
+		// after body sanity checks so they cannot fill the orphan pool
+		// without masking invalid-block errors.
+		if err := checkBlockHeaderSanity(&block.MsgBlock().Header,
+			b.chainParams.PowLimit, b.timeSource, flags); err != nil {
+			return false, false, err
+		}
 		if err := b.addOrphanBlock(block, flags); err != nil {
 			return false, false, err
 		}

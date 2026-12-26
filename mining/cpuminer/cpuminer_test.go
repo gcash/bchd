@@ -29,6 +29,7 @@ type emptyTxSource struct {
 }
 
 func (*emptyTxSource) LastUpdated() time.Time               { return time.Time{} }
+func (*emptyTxSource) Changes() uint64                      { return 0 }
 func (*emptyTxSource) HaveTransaction(*chainhash.Hash) bool { return false }
 func (s *emptyTxSource) MiningDescs() []*mining.TxDesc {
 	if s.onDescs != nil {

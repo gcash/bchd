@@ -27,7 +27,128 @@ func init() {
 	wire.SetLimits(fixedExcessiveBlockSize)
 }
 
+// checkSetUpBalance checks the wallet balance of a harness right after SetUp:
+// never when it doesn't activate 1-minute blocks, and past when it activates
+// them at Upgrade2027InThePast.  The first block a harness mines has the time
+// of the wall clock, and with the genesis block a median time past of the same,
+// so block 1 is the activation block then.  Any other time can activate at any
+// block or not yet, so the balance follows from where the node has the
+// activation block.
+func checkSetUpBalance(t *testing.T, h *Harness, never, past bchutil.Amount) {
+	t.Helper()
+	var want bchutil.Amount
+	switch h.upgrade2027Time {
+	case Upgrade2027Never:
+		want = never
+	case Upgrade2027InThePast:
+		want = past
+	default:
+		info, err := h.Node.GetBlockChainInfo()
+		if err != nil {
+			t.Fatalf("unable to get chain info: %v", err)
+		}
+		if info.UpgradeStatus == nil {
+			t.Fatal("the node gives no upgrade status")
+		}
+		activation := int32(-1)
+		if height := info.UpgradeStatus.BlockPreActivationHeight; height != nil {
+			activation = *height
+		}
+		want = setUpBalance(activation, info.Blocks)
+	}
+	if got := h.ConfirmedBalance(); got != want {
+		t.Fatalf("wallet balance is %v, want %v", got, want)
+	}
+}
+
+// setUpBalance returns what the mature coinbases of a simnet chain pay when its
+// activation block is at activation, or -1 for none.  The blocks up to that one
+// take 600 ticks and pay 50 BCH, those after it 60 ticks and 5 BCH, and a
+// coinbase is mature 60,000 ticks below the tip.
+func setUpBalance(activation, tip int32) bchutil.Amount {
+	legacy := tip
+	if activation >= 0 {
+		legacy = min(activation, tip)
+	}
+	depth := int64(legacy)*600 + int64(tip-legacy)*60
+	var balance bchutil.Amount
+	for height := int32(1); height <= tip; height++ {
+		interval, subsidy := int64(600), bchutil.Amount(5000000000)
+		if height > legacy {
+			interval, subsidy = 60, 500000000
+		}
+		depth -= interval
+		if depth < 60000 {
+			break
+		}
+		balance += subsidy
+	}
+	return balance
+}
+
+// TestSetUpBalance pins setUpBalance for chains that activate at block 1, not
+// at all and in between.
+func TestSetUpBalance(t *testing.T) {
+	tests := []struct {
+		activation, tip int32
+		want            bchutil.Amount
+	}{
+		// 25 coinbases of 50 BCH, and one of 50 and 24 of 5 BCH.
+		{-1, 125, 125000000000},
+		{1, 1025, 17000000000},
+		// Not activated yet: 925 of 50 BCH.
+		{-1, 1025, 4625000000000},
+		// The tip is at 72,300 ticks: 20 of 50 and 5 of 5 BCH.
+		{20, 1025, 102500000000},
+		// The tip is at 115,500 ticks: 92 of 50 BCH.
+		{100, 1025, 460000000000},
+		// The activation block is the tip.
+		{1025, 1025, 4625000000000},
+		// Nothing is mature.
+		{-1, 100, 0},
+		{1, 1000, 0},
+	}
+	for _, test := range tests {
+		if got := setUpBalance(test.activation, test.tip); got != test.want {
+			t.Errorf("activation %d, tip %d: got %v, want %v",
+				test.activation, test.tip, got, test.want)
+		}
+	}
+}
+
+// TestSetUpBalanceActivation sets up a harness whose upgrade activates while it
+// mines its chain.  Its blocks run ahead of the clock, a second for every six
+// once they share one, so the 1,005 blocks span at least 160 seconds.
+func TestSetUpBalanceActivation(t *testing.T) {
+	h, err := New(&chaincfg.SimNetParams, nil,
+		[]string{Upgrade2027Arg(uint64(time.Now().Unix()) + 90)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer h.TearDown()
+	if err := h.SetUp(true, 5); err != nil {
+		t.Fatalf("unable to complete rpctest setup: %v", err)
+	}
+	tipHash, tip, err := h.Node.GetBestBlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	activation, err := h.upgrade2027Height(tipHash, tip)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if activation <= 1 || activation >= tip {
+		t.Fatalf("activation block at %d, want it between block 1 and "+
+			"the tip at %d", activation, tip)
+	}
+	t.Logf("activation block at %d", activation)
+	checkSetUpBalance(t, h, 25000000000, 7000000000)
+}
+
 func testSendOutputs(r *Harness, t *testing.T) {
+	// The spends are a 250th and two fifths of the balance, 5 and 500 BCH
+	// with 25 mature 50 BCH coinbases.
+	balance := r.ConfirmedBalance()
 	genSpend := func(amt bchutil.Amount) *chainhash.Hash {
 		// Grab a fresh address from the wallet.
 		addr, err := r.NewAddress()
@@ -70,7 +191,7 @@ func testSendOutputs(r *Harness, t *testing.T) {
 
 	// First, generate a small spend which will require only a single
 	// input.
-	txid := genSpend(bchutil.Amount(5 * bchutil.SatoshiPerBitcoin))
+	txid := genSpend(balance / 250)
 
 	// Generate a single block, the transaction the wallet created should
 	// be found in this block.
@@ -82,7 +203,7 @@ func testSendOutputs(r *Harness, t *testing.T) {
 
 	// Next, generate a spend much greater than the block reward. This
 	// transaction should also have been mined properly.
-	txid = genSpend(bchutil.Amount(500 * bchutil.SatoshiPerBitcoin))
+	txid = genSpend(balance * 2 / 5)
 	blockHashes, err = r.Node.Generate(1)
 	if err != nil {
 		t.Fatalf("unable to generate single block: %v", err)
@@ -478,8 +599,10 @@ func testGenerateAndSubmitBlockWithCustomCoinbaseOutputs(r *Harness,
 
 func testMemWalletReorg(r *Harness, t *testing.T) {
 	// Create a fresh harness, we'll be using the main harness to force a
-	// re-org on this local harness.
-	harness, err := New(&chaincfg.SimNetParams, nil, nil)
+	// re-org on this local harness.  The main harness's chain forks near
+	// genesis without twice the work, which parking would refuse.
+	harness, err := New(&chaincfg.SimNetParams, nil,
+		[]string{"--noparkdeepreorg"})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -488,13 +611,11 @@ func testMemWalletReorg(r *Harness, t *testing.T) {
 		t.Fatalf("unable to complete rpctest setup: %v", err)
 	}
 
-	// The internal wallet of this harness should now have 250 BCH.
-	expectedBalance := bchutil.Amount(250 * bchutil.SatoshiPerBitcoin)
-	walletBalance := harness.ConfirmedBalance()
-	if expectedBalance != walletBalance {
-		t.Fatalf("wallet balance incorrect: expected %v, got %v",
-			expectedBalance, walletBalance)
-	}
+	// The internal wallet of this harness should now have the coinbases
+	// of the first 5 blocks.
+	// Without the upgrade they pay 5*50 = 250 BCH.  With it block 1 pays 50
+	// BCH and the 60-tick blocks after it 5 BCH: 50 + 4*5 = 70 BCH.
+	checkSetUpBalance(t, harness, 25000000000, 7000000000)
 
 	// Now connect this local harness to the main harness then wait for
 	// their chains to synchronize.
@@ -509,8 +630,8 @@ func testMemWalletReorg(r *Harness, t *testing.T) {
 	// The original wallet should now have a balance of 0 BCH as its entire
 	// chain should have been decimated in favor of the main harness'
 	// chain.
-	expectedBalance = bchutil.Amount(0)
-	walletBalance = harness.ConfirmedBalance()
+	expectedBalance := bchutil.Amount(0)
+	walletBalance := harness.ConfirmedBalance()
 	if expectedBalance != walletBalance {
 		t.Fatalf("wallet balance incorrect: expected %v, got %v",
 			expectedBalance, walletBalance)
@@ -618,14 +739,11 @@ func TestMain(m *testing.M) {
 }
 
 func TestHarness(t *testing.T) {
-	// We should have (numMatureOutputs * 50 BCH) of mature unspendable
-	// outputs.
-	expectedBalance := bchutil.Amount(numMatureOutputs * 50 * bchutil.SatoshiPerBitcoin)
-	harnessBalance := mainHarness.ConfirmedBalance()
-	if harnessBalance != expectedBalance {
-		t.Fatalf("expected wallet balance of %v instead have %v",
-			expectedBalance, harnessBalance)
-	}
+	// We should have the coinbases of the first numMatureOutputs blocks
+	// as mature unspendable outputs.  Without the upgrade the 25 blocks pay
+	// 25*50 = 1250 BCH.  With it block 1 pays 50 BCH and the 60-tick blocks
+	// after it 5 BCH: 50 + 24*5 = 170 BCH.
+	checkSetUpBalance(t, mainHarness, 125000000000, 17000000000)
 
 	// Current tip should be at a height of numMatureOutputs plus the
 	// required number of blocks for coinbase maturity.
@@ -633,7 +751,7 @@ func TestHarness(t *testing.T) {
 	if err != nil {
 		t.Fatalf("unable to execute getinfo on node: %v", err)
 	}
-	expectedChainHeight := numMatureOutputs + uint32(mainHarness.ActiveNet.CoinbaseMaturity)
+	expectedChainHeight := numMatureOutputs + mainHarness.coinbaseMaturityBlocks()
 	if uint32(nodeInfo.Blocks) != expectedChainHeight {
 		t.Errorf("Chain height is %v, should be %v",
 			nodeInfo.Blocks, expectedChainHeight)

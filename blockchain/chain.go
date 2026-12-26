@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"math"
 	"math/big"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -79,20 +80,32 @@ type BestState struct {
 	NumTxns    uint64         // The number of txns in the block.
 	TotalTxns  uint64         // The total number of txns in the chain.
 	MedianTime time.Time      // Median time as per CalcPastMedianTime.
+
+	Ticks             int64 // The ticks of the block.
+	NextBlockInterval int64 // The target interval of the next block.
+	Upgrade2027Active bool  // Whether the next block is a 1-minute block.
+
+	// TickSchedule maps the heights of the chain to ticks, up to the next
+	// block.
+	TickSchedule TickSchedule
 }
 
 // newBestState returns a new best stats instance for the given parameters.
-func newBestState(node *blockNode, blockSize, numTxns,
+func newBestState(node *blockNode, sched TickSchedule, blockSize, numTxns,
 	totalTxns uint64, medianTime time.Time) *BestState {
 
 	return &BestState{
-		Hash:       node.hash,
-		Height:     node.height,
-		Bits:       node.bits,
-		BlockSize:  blockSize,
-		NumTxns:    numTxns,
-		TotalTxns:  totalTxns,
-		MedianTime: medianTime,
+		Hash:              node.hash,
+		Height:            node.height,
+		Bits:              node.bits,
+		BlockSize:         blockSize,
+		NumTxns:           numTxns,
+		TotalTxns:         totalTxns,
+		MedianTime:        medianTime,
+		Ticks:             node.ticks,
+		NextBlockInterval: int64(node.nextInterval),
+		Upgrade2027Active: isUpgrade2027Active(node),
+		TickSchedule:      sched,
 	}
 }
 
@@ -194,9 +207,43 @@ type BlockChain struct {
 	// finalizedNode is the main chain block below which the chain can no
 	// longer be reorged.  It is protected by the chain lock.
 	finalizedNode     *blockNode
-	maxReorgDepth     int32
+	maxReorgTicks     int64
 	finalizationDelay time.Duration
 	startTime         int64
+
+	// finalizeQueue finds the block to finalize.  It is protected by the
+	// chain lock.
+	finalizeQueue receiveQueue
+
+	// parkDeepReorg parks a block that would reorganize the chain more
+	// than one block deep, and automaticUnparking unparks its chain once
+	// it has enough work.
+	parkDeepReorg      bool
+	automaticUnparking bool
+
+	// bestParked is the tip of the parked chain with the most work found
+	// with more work than the main chain, as Bitcoin Cash Node tracks it.
+	// It is left in place when its chain is unparked or connected, so it
+	// is checked when read.  It is protected by chainLock.
+	bestParked *blockNode
+
+	// chooseChainAgain is set when a block switched the main chain to a
+	// chain found invalid, so that the best chain is searched for again
+	// once the block is processed.  It is protected by processLock.
+	chooseChainAgain bool
+
+	// upgrade2027ActivationTime is the network's activation time of the
+	// 1-minute block upgrade, or its override.
+	upgrade2027ActivationTime uint64
+
+	// upgrade2027Node caches the last activation block of the 1-minute
+	// block upgrade found by upgrade2027ActivationNode.
+	upgrade2027Node atomic.Pointer[blockNode]
+
+	// unvalidatedNode is the first main chain block past the activation
+	// block that a release without the 1-minute block upgrade connected, or
+	// nil.  It is protected by the chain lock.
+	unvalidatedNode *blockNode
 
 	// The state is used as a fairly efficient way to cache information
 	// about the current best chain state that is returned to callers when
@@ -227,12 +274,13 @@ type BlockChain struct {
 	shutdownRequestOnce sync.Once
 
 	// processLock is held throughout each change to the chain, which
-	// ProcessBlock, InvalidateBlock, ReconsiderBlock, FinalizeBlock and
-	// AddHeader make, and is taken before chainLock.  A change releases
-	// chainLock while it sends a notification, so that the callbacks can
-	// call into the chain, though they can't make a change, and
-	// processLock keeps the other changes out meanwhile: none starts in
-	// the middle of another, and the notifications are sent serially.
+	// ProcessBlock, InvalidateBlock, ReconsiderBlock, ParkBlock,
+	// UnparkBlock, FinalizeBlock and AddHeader make, and is taken before
+	// chainLock.  A change releases chainLock while it sends a
+	// notification, so that the callbacks can call into the chain, though
+	// they can't make a change, and processLock keeps the other changes
+	// out meanwhile: none starts in the middle of another, and the
+	// notifications are sent serially.
 	processLock sync.Mutex
 
 	// The following caches are used to efficiently keep track of the
@@ -272,6 +320,10 @@ type BlockChain struct {
 	// historical blocks.
 	pruneMode  bool
 	pruneDepth uint32
+
+	// prunedHeight is the stored prune height, 0 when the chain was never
+	// pruned.  It is protected by the chain lock.
+	prunedHeight int32
 
 	// isPruned is set to true if the chain was ever run in prune mode or fast
 	// sync mode.
@@ -338,7 +390,13 @@ func (b *BlockChain) BlockValidity(hash *chainhash.Hash) (known, valid, invalid 
 // UtxoCacheFlushInProgress returns whether or not we are currently flushing the
 // utxo cache to disk.
 func (b *BlockChain) UtxoCacheFlushInProgress() bool {
-	return b.utxoCache.flushInProgress
+	return b.utxoCache.flushInProgress.Load()
+}
+
+// Upgrade2027ActivationTime returns the median time past at which the
+// 1-minute block upgrade activates: the network's time or its override.
+func (b *BlockChain) Upgrade2027ActivationTime() uint64 {
+	return b.upgrade2027ActivationTime
 }
 
 // PruneMode returns whether or not the blockchain is running in prune mode.
@@ -391,11 +449,12 @@ func (b *BlockChain) AddHeader(header *wire.BlockHeader) error {
 	defer b.chainLock.Unlock()
 
 	tip := b.bestChain.tip()
-	node := newBlockNode(header, tip)
+	node := newBlockNode(header, tip, b.upgrade2027ActivationTime)
 	b.index.AddNode(node)
 	b.index.SetStatusFlags(node, statusValid)
 	b.bestChain.SetTip(node)
-	state := newBestState(node, 0, 0, 0, node.CalcPastMedianTime())
+	state := newBestState(node, b.tickSchedule(node), 0, 0, 0,
+		node.CalcPastMedianTime())
 	b.stateLock.Lock()
 	b.stateSnapshot = state
 	b.stateLock.Unlock()
@@ -565,21 +624,21 @@ func (b *BlockChain) addOrphanBlock(block *bchutil.Block, flags BehaviorFlags) e
 }
 
 // SequenceLock represents the converted relative lock-time in seconds, and
-// absolute block-height for a transaction input's relative lock-times.
+// absolute block ticks for a transaction input's relative lock-times.
 // According to SequenceLock, after the referenced input has been confirmed
 // within a block, a transaction spending that input can be included into a
-// block either after 'seconds' (according to past median time), or once the
-// 'BlockHeight' has been reached.
+// block either after 'seconds' (according to past median time), or once a
+// block with more than 'BlockTicks' ticks has been reached.
 type SequenceLock struct {
-	Seconds     int64
-	BlockHeight int32
+	Seconds    int64
+	BlockTicks int64
 }
 
 // CalcSequenceLock computes a relative lock-time SequenceLock for the passed
 // transaction using the passed UtxoViewpoint to obtain the past median time
 // for blocks in which the referenced inputs of the transactions were included
 // within. The generated SequenceLock lock can be used in conjunction with a
-// block height, and adjusted median block time to determine if all the inputs
+// block's ticks, and adjusted median block time to determine if all the inputs
 // referenced within a transaction have reached sufficient maturity allowing
 // the candidate transaction to be included in a block.
 //
@@ -619,7 +678,7 @@ func (b *BlockChain) calcSequenceLock(node *blockNode, tx *bchutil.Tx, utxoView 
 	// at any given height or time. This value is returned as the relative
 	// lock time in the case that BIP 68 is disabled, or has not yet been
 	// activated.
-	sequenceLock := &SequenceLock{Seconds: -1, BlockHeight: -1}
+	sequenceLock := &SequenceLock{Seconds: -1, BlockTicks: -1}
 
 	// The sequence locks semantics are always active for transactions
 	// within the mempool.
@@ -651,9 +710,10 @@ func (b *BlockChain) calcSequenceLock(node *blockNode, tx *bchutil.Tx, utxoView 
 		return sequenceLock, nil
 	}
 
-	// Grab the next height from the PoV of the passed blockNode to use for
-	// inputs present in the mempool.
-	nextHeight := node.height + 1
+	// Inputs present in the mempool are taken to be in the block after the
+	// passed blockNode, whose schedule also maps the heights of the
+	// confirmed inputs to ticks.
+	sched := b.tickSchedule(node)
 
 	for txInIndex, txIn := range mTx.TxIn {
 		utxo := utxoView.LookupEntry(txIn.PreviousOutPoint)
@@ -669,8 +729,8 @@ func (b *BlockChain) calcSequenceLock(node *blockNode, tx *bchutil.Tx, utxoView 
 		// assume the transaction makes it into the next block when
 		// evaluating its sequence blocks.
 		inputHeight := utxo.BlockHeight()
-		if inputHeight == 0x7fffffff {
-			inputHeight = nextHeight
+		if inputHeight == mempoolHeight {
+			inputHeight = sched.NextHeight()
 		}
 
 		// Given a sequence number, we apply the relative time lock
@@ -717,18 +777,25 @@ func (b *BlockChain) calcSequenceLock(node *blockNode, tx *bchutil.Tx, utxoView 
 			}
 		default:
 			// The relative lock-time for this input is expressed
-			// in blocks so we calculate the relative offset from
-			// the input's height as its converted absolute
-			// lock-time. We subtract one from the relative lock in
-			// order to maintain the original lockTime semantics.
-			blockHeight := inputHeight + int32(relativeLock-1)
-			if blockHeight > sequenceLock.BlockHeight {
-				sequenceLock.BlockHeight = blockHeight
+			// in units of 600 ticks, counted from the ticks of the
+			// input's block.
+			blockTicks := sequenceLockTicks(
+				sched.HeightToTicks(inputHeight), relativeLock)
+			if blockTicks > sequenceLock.BlockTicks {
+				sequenceLock.BlockTicks = blockTicks
 			}
 		}
 	}
 
 	return sequenceLock, nil
+}
+
+// sequenceLockTicks returns the ticks of the last block in which an input
+// created in a block with the passed ticks is still locked by the passed
+// height-based relative lock.  One is subtracted to maintain the original
+// lockTime semantics.
+func sequenceLockTicks(coinTicks, relativeLock int64) int64 {
+	return coinTicks + relativeLock*lockTimeUnitTicks - 1
 }
 
 // LockTimeToSequence converts the passed relative locktime to a sequence
@@ -874,10 +941,10 @@ func (b *BlockChain) connectBlock(node *blockNode, block *bchutil.Block,
 	b.stateLock.RUnlock()
 	numTxns := uint64(len(block.MsgBlock().Transactions))
 	blockSize := uint64(block.MsgBlock().SerializeSize())
-	state := newBestState(node, blockSize, numTxns,
-		curTotalTxns+numTxns, node.CalcPastMedianTime())
+	state := newBestState(node, b.tickSchedule(node), blockSize,
+		numTxns, curTotalTxns+numTxns, node.CalcPastMedianTime())
 
-	ablaState := b.ablaNextState(b.ablaState, node.height, blockSize)
+	ablaState := b.ablaNodeNextState(b.ablaState, node, blockSize)
 
 	// Atomically insert info into the database.
 	err = b.db.Update(func(dbTx database.Tx) error {
@@ -975,7 +1042,8 @@ func (b *BlockChain) connectBlock(node *blockNode, block *bchutil.Block,
 	flushMode := FlushIfNeeded
 	if b.pruneMode {
 		node := b.bestChain.FindFork(b.index.LookupNode(&b.utxoCache.lastFlushHash))
-		if node.height <= block.Height()-int32(b.pruneDepth) {
+		keep := b.bestChain.NodeByTickDepth(b.pruneTicks())
+		if keep != nil && node.height <= keep.height {
 			flushMode = FlushRequired
 		}
 	}
@@ -1010,6 +1078,12 @@ func (b *BlockChain) disconnectBlock(node *blockNode, block *bchutil.Block, view
 		return err
 	}
 
+	// A block a release without the upgrade to 1-minute blocks connected,
+	// or one on top of it, must be checked before it is connected again.
+	if b.unvalidatedNode != nil && node.height >= b.unvalidatedNode.height {
+		b.index.UnsetStatusFlags(node, statusValid)
+	}
+
 	// Write any block status changes to DB before updating best state.
 	err = b.index.flushToDB()
 	if err != nil {
@@ -1025,8 +1099,8 @@ func (b *BlockChain) disconnectBlock(node *blockNode, block *bchutil.Block, view
 	numTxns := uint64(len(prevBlock.MsgBlock().Transactions))
 	blockSize := uint64(prevBlock.MsgBlock().SerializeSize())
 	newTotalTxns := curTotalTxns - uint64(len(block.MsgBlock().Transactions))
-	state := newBestState(prevNode, blockSize, numTxns,
-		newTotalTxns, prevNode.CalcPastMedianTime())
+	state := newBestState(prevNode, b.tickSchedule(prevNode), blockSize,
+		numTxns, newTotalTxns, prevNode.CalcPastMedianTime())
 
 	var ablaState ABLAState
 	err = b.db.Update(func(dbTx database.Tx) error {
@@ -1055,6 +1129,12 @@ func (b *BlockChain) disconnectBlock(node *blockNode, block *bchutil.Block, view
 		err = dbRemoveBlockIndex(dbTx, block.Hash(), node.height)
 		if err != nil {
 			return err
+		}
+		if node == b.unvalidatedNode {
+			err := dbTx.Metadata().Delete(unvalidatedBlockKeyName)
+			if err != nil {
+				return err
+			}
 		}
 
 		// The spend journal entry for the block is removed once the
@@ -1096,6 +1176,9 @@ func (b *BlockChain) disconnectBlock(node *blockNode, block *bchutil.Block, view
 	b.notifyMaxBlockSizeLookAhead()
 	if b.finalizedNode == node {
 		b.finalizedNode = node.parent
+	}
+	if b.unvalidatedNode == node {
+		b.unvalidatedNode = nil
 	}
 
 	// Update the state for the best block.  Notice how this replaces the
@@ -1303,7 +1386,16 @@ func (b *BlockChain) reorganizeChain(detachNodes, attachNodes *list.List) error 
 		// In the case the block is determined to be invalid due to a
 		// rule violation, mark it as invalid and mark all of its
 		// descendants as having an invalid ancestor.
-		err = b.checkConnectBlock(n, block, view, nil)
+		//
+		// Past the activation of 1-minute blocks, a release without the
+		// upgrade may have accepted the block, so what was checked then
+		// is checked again.
+		if isUpgrade2027Active(n.parent) {
+			err = b.recheckBlockContext(block, n.parent)
+		}
+		if err == nil {
+			err = b.checkConnectBlock(n, block, view, nil)
+		}
 		if err != nil {
 			if _, ok := err.(RuleError); ok {
 				b.index.SetStatusFlags(n, statusValidateFailed)
@@ -1311,6 +1403,7 @@ func (b *BlockChain) reorganizeChain(detachNodes, attachNodes *list.List) error 
 					dn := de.Value.(*blockNode)
 					b.index.SetStatusFlags(dn, statusInvalidAncestor)
 				}
+				b.refreshBestParked()
 			}
 			return err
 		}
@@ -1325,6 +1418,15 @@ func (b *BlockChain) reorganizeChain(detachNodes, attachNodes *list.List) error 
 	// view to be valid from the viewpoint of each block being connected or
 	// disconnected.
 	view = NewUtxoViewpoint()
+
+	// Tell once the main chain no longer changes, also after an error, when
+	// the rules for its next block did.
+	rulesChanged := detachNodes.Len() > 0
+	defer func() {
+		if rulesChanged {
+			b.notifyNextBlockRulesChanged()
+		}
+	}()
 
 	// Disconnect blocks from the main chain.
 	for i, e := 0, detachNodes.Front(); e != nil; i, e = i+1, e.Next() {
@@ -1379,6 +1481,7 @@ func (b *BlockChain) reorganizeChain(detachNodes, attachNodes *list.List) error 
 		if err != nil {
 			return err
 		}
+		rulesChanged = rulesChanged || b.changesNextBlockRules(n)
 
 		// Notify other peers that this block was accepted. Since it was
 		// originally seen as an orphan the accept message was never sent
@@ -1435,6 +1538,17 @@ func (b *BlockChain) connectBestChain(node *blockNode, block *bchutil.Block, fla
 	// most common case.
 	parentHash := &block.MsgBlock().Header.PrevBlock
 	if parentHash.IsEqual(&b.bestChain.Tip().hash) {
+		// A parked block extends the tip only once it is unparked,
+		// which needs no more work than its own while unparking is
+		// automatic.
+		if b.index.NodeStatus(node).Parked() {
+			attachNodes := list.New()
+			attachNodes.PushBack(node)
+			if !b.parkedChainUsable(node, b.bestChain.Tip(), attachNodes) {
+				return false, nil
+			}
+		}
+
 		// Skip checks if node has already been fully validated.
 		fastAdd = fastAdd || b.index.NodeStatus(node).KnownValid()
 
@@ -1500,6 +1614,10 @@ func (b *BlockChain) connectBestChain(node *blockNode, block *bchutil.Block, fla
 			flushIndexState()
 		}
 
+		if b.changesNextBlockRules(node) {
+			b.notifyNextBlockRulesChanged()
+		}
+
 		return true, nil
 	}
 	if fastAdd {
@@ -1543,6 +1661,15 @@ func (b *BlockChain) connectBestChain(node *blockNode, block *bchutil.Block, fla
 		return false, nil
 	}
 
+	// A chain with a parked block stays off the main chain unless it has
+	// enough work to be unparked.  This is not an error, as the block is
+	// valid as far as is known.
+	fork := attachNodes.Front().Value.(*blockNode).parent
+	if !b.parkedChainUsable(node, fork, attachNodes) {
+		flushIndexState()
+		return false, nil
+	}
+
 	// A pruned node can't switch to a chain holding a block whose data it
 	// deleted, so it stays on its own chain, as Bitcoin Cash Node removes
 	// such a chain from the candidates for the best chain.  This is checked
@@ -1563,6 +1690,13 @@ func (b *BlockChain) connectBestChain(node *blockNode, block *bchutil.Block, fla
 	// Reorganize the chain.
 	log.Infof("REORGANIZE: Block %v is causing a reorganize.", node.hash)
 	err := b.reorganizeChain(detachNodes, attachNodes)
+
+	// The valid part of the chain can have more work than the main chain
+	// when the chain was parked until now.
+	var ruleErr RuleError
+	if errors.As(err, &ruleErr) {
+		b.chooseChainAgain = true
+	}
 
 	// Either getReorganizeNodes or reorganizeChain could have made unsaved
 	// changes to the block index, so flush regardless of whether there was an
@@ -1984,12 +2118,18 @@ func (b *BlockChain) locateInventory(locator BlockLocator, hashStop *chainhash.H
 		}
 	}
 
-	// If we're in prune mode and the blocks that are being requested
-	// are below our prune depth then just return nil as we can't
-	// serve these blocks if requested.
-	if b.pruneMode && !headersOnly {
-		tip := b.bestChain.Tip()
-		if startNode.height < tip.height-int32(b.pruneDepth) {
+	// If the blocks that are being requested are below our prune depth, or
+	// were deleted when the node ran in prune mode before, then just return
+	// nil as we can't serve these blocks if requested.
+	if !headersOnly {
+		pruneHeight := b.prunedHeight
+		if b.pruneMode {
+			keep := b.bestChain.NodeByTickDepth(b.pruneTicks())
+			if keep != nil {
+				pruneHeight = max(pruneHeight, keep.height)
+			}
+		}
+		if startNode.height < pruneHeight {
 			return nil, 0
 		}
 	}
@@ -2086,7 +2226,10 @@ func (b *BlockChain) locateHeaders(locator BlockLocator, hashStop *chainhash.Has
 	return headers
 }
 
-// InvalidateBlock takes a block hash and invalidates it.
+// InvalidateBlock takes a block hash and invalidates it.  When the block is
+// in the main chain, the main chain is disconnected down to its parent, and
+// the chain with the most work the node has is then connected, as in Bitcoin
+// Cash Node.
 //
 // This function is safe for concurrent access.
 func (b *BlockChain) InvalidateBlock(hash *chainhash.Hash) error {
@@ -2118,7 +2261,6 @@ func (b *BlockChain) invalidateBlock(hash *chainhash.Hash) error {
 	}
 
 	b.chainLock.Lock()
-	defer b.chainLock.Unlock()
 
 	// The block is marked before the reorganization, which releases the
 	// chain lock while it sends notifications, so that headers arriving
@@ -2135,12 +2277,15 @@ func (b *BlockChain) invalidateBlock(hash *chainhash.Hash) error {
 		err := b.reorganizeChain(detachNodes, attachNodes)
 		if err != nil {
 			b.index.UnsetStatusFlags(node, statusValidateFailed)
-			b.index.SetStatusFlags(node, oldStatus&statusValid)
+			if b.bestChain.Contains(node) {
+				b.index.SetStatusFlags(node, oldStatus&statusValid)
+			}
 
 			// The reorganization can have written the mark.
 			if writeErr := b.index.flushToDB(); writeErr != nil {
 				log.Warnf("Error flushing block index changes to disk: %v", writeErr)
 			}
+			b.chainLock.Unlock()
 			return err
 		}
 	}
@@ -2150,12 +2295,17 @@ func (b *BlockChain) invalidateBlock(hash *chainhash.Hash) error {
 		b.index.SetStatusFlags(n, statusInvalidAncestor)
 		b.index.UnsetStatusFlags(n, statusValid)
 	}
+	b.refreshBestParked()
+	b.chainLock.Unlock()
+
+	// Another chain can have more work than the main chain now.
+	err := b.reorganizeToBestKnown()
 
 	if writeErr := b.index.flushToDB(); writeErr != nil {
 		log.Warnf("Error flushing block index changes to disk: %v", writeErr)
 	}
 
-	return nil
+	return err
 }
 
 // ReconsiderBlock takes a block hash and allows it to be revalidated.
@@ -2230,7 +2380,7 @@ func (b *BlockChain) reconsiderBlock(hash *chainhash.Hash) error {
 
 	// Processing the block connects at most that block, and the blocks
 	// built on it can make a better chain.
-	err = b.reorganizeToBest(b.index.descendants(firstNode))
+	err = b.reorganizeToBestKnown()
 
 	if writeErr := b.index.flushToDB(); writeErr != nil {
 		log.Warnf("Error flushing block index changes to disk: %v", writeErr)
@@ -2239,9 +2389,45 @@ func (b *BlockChain) reconsiderBlock(hash *chainhash.Hash) error {
 	return err
 }
 
+// reorganizeToBestKnown makes the chain with the most work the node has
+// stored the main chain, if it has more work than the main chain, as Bitcoin
+// Cash Node chooses its chain again among all blocks once a block is
+// invalidated or parked.  A chain found invalid is passed over for the next.
+//
+// This function MUST be called with processLock held.
+func (b *BlockChain) reorganizeToBestKnown() error {
+	var previousErr error
+	tips := b.index.tipsAbove(b.bestChain.Tip())
+	for len(tips) > 0 {
+		err := b.reorganizeToBest(tips)
+		var ruleErr RuleError
+		if !errors.As(err, &ruleErr) {
+			return err
+		}
+		log.Infof("Not switching to a chain with an invalid block: %v",
+			err)
+
+		// The invalid block is marked, so its chain is left out now.  The
+		// tip of its chain can stay when the block is below a parked one,
+		// but then the next error is another.
+		previous := tips
+		tips = b.index.tipsAbove(b.bestChain.Tip())
+		if previousErr != nil && err.Error() == previousErr.Error() &&
+			slices.Equal(tips, previous) {
+
+			return err
+		}
+		previousErr = err
+	}
+	return nil
+}
+
 // reorganizeToBest makes the candidate with the most work the tip of the main
 // chain, if it has more work than the tip, its data, and no invalid ancestor.
-// At equal work the first one wins.
+// At equal work the first one wins.  A candidate that forks the chain below
+// the finalized block, has a parked block it can't unpark, or lacks the data
+// of a block is passed over for the next one, the part of its chain below that
+// block included.
 //
 // This function MUST be called with processLock held.
 func (b *BlockChain) reorganizeToBest(candidates []*blockNode) error {
@@ -2249,28 +2435,73 @@ func (b *BlockChain) reorganizeToBest(candidates []*blockNode) error {
 	defer b.chainLock.Unlock()
 
 	tip := b.bestChain.Tip()
-	best := tip
+	var better []*blockNode
 	for _, n := range candidates {
 		status := b.index.NodeStatus(n)
 		if status.HaveData() && !status.KnownInvalid() &&
-			n.workSum.Cmp(best.workSum) > 0 {
+			n.workSum.Cmp(tip.workSum) > 0 {
 
-			best = n
+			better = append(better, n)
 		}
 	}
-	if best == tip {
-		return nil
+	slices.SortStableFunc(better, func(x, y *blockNode) int {
+		return y.workSum.Cmp(x.workSum)
+	})
+
+	// addBelow adds the parent of a block that keeps its chain off the main
+	// chain to the candidates, as the chain up to there can still be used.
+	addBelow := func(n *blockNode) {
+		p := n.parent
+		if p.workSum.Cmp(tip.workSum) <= 0 || slices.Contains(better, p) {
+			return
+		}
+		i := slices.IndexFunc(better, func(x *blockNode) bool {
+			c := x.workSum.Cmp(p.workSum)
+			return c < 0 || c == 0 && x.received > p.received
+		})
+		if i < 0 {
+			i = len(better)
+		}
+		better = slices.Insert(better, i, p)
 	}
 
-	detachNodes, attachNodes := b.getReorganizeNodes(best)
-	if attachNodes.Len() == 0 {
-		return nil
+	// The parent has less work than its child, so it is always added after
+	// the candidate at hand.
+	for i := 0; i < len(better); i++ {
+		n := better[i]
+
+		// Such a chain can only come back once finalization moves
+		// back, and is not marked invalid, as it was valid when stored.
+		if b.forksBeforeFinalized(n) {
+			log.Debugf("Not switching to block %v, which forks the "+
+				"chain below the finalized block", n.hash)
+			continue
+		}
+		detachNodes, attachNodes := b.getReorganizeNodes(n)
+		if attachNodes.Len() == 0 {
+			// The blocks above the invalid one are marked now.
+			for b.index.NodeStatus(n.parent).KnownInvalid() {
+				n = n.parent
+			}
+			addBelow(n)
+			continue
+		}
+		fork := attachNodes.Front().Value.(*blockNode).parent
+		if !b.parkedChainUsable(n, fork, attachNodes) {
+			addBelow(b.firstParked(attachNodes))
+			continue
+		}
+		pruned, err := b.prunedNode(attachNodes)
+		if err != nil {
+			return err
+		}
+		if pruned != nil {
+			addBelow(pruned)
+			continue
+		}
+		return b.reorganizeChain(detachNodes, attachNodes)
 	}
-	pruned, err := b.prunedNode(attachNodes)
-	if err != nil || pruned != nil {
-		return err
-	}
-	return b.reorganizeChain(detachNodes, attachNodes)
+	return nil
 }
 
 // Prune deletes the block data and spend journals for all blocks deeper than
@@ -2352,19 +2583,27 @@ func (b *BlockChain) RollbackUtxoSet(height int32) (*UtxoViewpoint, error) {
 	return view, nil
 }
 
+// pruneTicks returns the tick depth of the deepest block a pruned node keeps.
+// The prune depth counts 10-minute blocks, so a node keeps ten times as many
+// 1-minute blocks.
+func (b *BlockChain) pruneTicks() int64 {
+	return int64(b.pruneDepth) * legacyBlockInterval
+}
+
 // prune deletes the block data and spend journals for all blocks deeper than
 // the set prune depth.
 //
 // This function MUST be called with the chain state lock held (for writes).
 func (b *BlockChain) prune() error {
-	return b.db.Update(func(tx database.Tx) error {
-		tip := b.bestChain.Tip()
-		if tip.height <= int32(b.pruneDepth) {
+	prunedHeight := b.prunedHeight
+	err := b.db.Update(func(tx database.Tx) error {
+		keep := b.bestChain.NodeByTickDepth(b.pruneTicks())
+		if keep == nil || keep.parent == nil {
 			return nil
 		}
 		pruneHeight := dbFetchPruneHeight(tx)
 
-		node := b.bestChain.NodeByHeight(tip.height - int32(b.pruneDepth) - 1)
+		node := keep.parent
 
 		// Delete blocks before the height
 		if err := tx.DeleteBlocks(uint32(node.height)); err != nil {
@@ -2383,9 +2622,19 @@ func (b *BlockChain) prune() error {
 			}
 		}
 
-		// Put the prune height to the database
-		return dbPutPruneHeight(tx, uint32(tip.height)-b.pruneDepth)
+		// The prune height never goes down, as the blocks below it are
+		// gone.  The window can start below it when the chain gets
+		// 1-minute blocks, which it holds more of, by upgrading the node
+		// or by a reorganization.
+		pruneHeight = max(pruneHeight, uint32(keep.height))
+		prunedHeight = int32(pruneHeight)
+		return dbPutPruneHeight(tx, pruneHeight)
 	})
+	if err != nil {
+		return err
+	}
+	b.prunedHeight = prunedHeight
+	return nil
 }
 
 // ReIndexChainState will delete the UTXO database bucket and rebuild the UTXO
@@ -2572,7 +2821,8 @@ func (b *BlockChain) reIndexChainState(resume bool, interrupt <-chan struct{}) e
 		if err = b.utxoCache.Commit(view); err != nil {
 			return err
 		}
-		state = newBestState(node, 0, 0, 0, time.Time{})
+		state = newBestState(node, b.tickSchedule(node), 0, 0, 0,
+			time.Time{})
 		if interruptRequested(interrupt) {
 			if err := b.utxoCache.Flush(FlushRequired, state); err != nil {
 				return err
@@ -2587,7 +2837,8 @@ func (b *BlockChain) reIndexChainState(resume bool, interrupt <-chan struct{}) e
 	}
 	tip := b.bestChain.Tip()
 	if state == nil {
-		state = newBestState(tip, 0, 0, 0, time.Time{})
+		state = newBestState(tip, b.tickSchedule(tip), 0, 0, 0,
+			time.Time{})
 	}
 	if err := b.utxoCache.Flush(FlushRequired, state); err != nil {
 		return err
@@ -2732,8 +2983,9 @@ type Config struct {
 	Prune bool
 
 	// PruneDepth is the minimum amount of blocks to keep to protect
-	// against a reorg. Everything after the depth will be deleted
-	// whenever we connect a new block.
+	// against a reorg, counted in 10-minute blocks: a 1-minute block counts
+	// as a tenth.  Everything after the depth will be deleted whenever we
+	// connect a new block.
 	PruneDepth uint32
 
 	// ReIndexChainState will delete the UTXO db bucket and rebuild the
@@ -2752,16 +3004,42 @@ type Config struct {
 	// the UTXO set in fast sync mode.
 	Proxy string
 
-	// MaxReorgDepth is the depth below the tip at which main chain blocks
-	// are finalized, so that blocks forking the chain before them are
-	// rejected.  Zero selects DefaultMaxReorgDepth and a negative value
+	// MaxReorgTicks is the depth in block ticks (seconds) below the tip at
+	// which main chain blocks are finalized, so that blocks forking the
+	// chain before them are rejected.  Zero falls back to MaxReorgDepth
+	// (or DefaultMaxReorgTicks when both are zero) and a negative value
 	// disables finalization.
+	MaxReorgTicks int64
+
+	// MaxReorgDepth is the legacy alias for MaxReorgTicks in 600-tick
+	// units, used when MaxReorgTicks is zero.  Zero selects
+	// DefaultMaxReorgTicks and a negative value disables finalization.
 	MaxReorgDepth int32
 
 	// FinalizationDelay is how long the node must have been running, and
 	// a block known, before the block is finalized.  Zero selects
 	// DefaultFinalizationDelay.
 	FinalizationDelay time.Duration
+
+	// NoParkDeepReorg turns off parking a block that would reorganize the
+	// chain more than one block deep, so that such a block is connected
+	// by most work alone.  Blocks parked before stay parked.
+	NoParkDeepReorg bool
+
+	// NoAutomaticUnparking turns off unparking a parked chain once it has
+	// enough more work than the main chain, so that it stays parked.
+	NoAutomaticUnparking bool
+
+	// Upgrade2027ActivationTime, when not nil, replaces the network's
+	// Upgrade2027ActivationTime.  The caller checks that it is not before
+	// the network's ASERT anchor.
+	Upgrade2027ActivationTime *uint64
+
+	// UseStoredUpgrade2027Time, when Upgrade2027ActivationTime is nil,
+	// takes the activation time the database was last used with instead
+	// of the network's.  It is for tools that work on the data directory
+	// of a node.
+	UseStoredUpgrade2027Time bool
 
 	// NotifyMaxBlockSizeLookAhead, when not nil, is called with the largest
 	// size ABLA can let a block have within the next 2048 blocks, assuming
@@ -2866,15 +3144,39 @@ func New(config *Config) (*BlockChain, error) {
 		fastSyncDataDir:     config.FastSyncDataDir,
 		fastSyncDone:        make(chan struct{}),
 		shutdownRequest:     make(chan struct{}),
-		maxReorgDepth:       config.MaxReorgDepth,
+		maxReorgTicks:       config.MaxReorgTicks,
 		finalizationDelay:   config.FinalizationDelay,
 		startTime:           time.Now().Unix(),
+		parkDeepReorg:       !config.NoParkDeepReorg,
+		automaticUnparking:  !config.NoAutomaticUnparking,
 	}
-	if b.maxReorgDepth == 0 {
-		b.maxReorgDepth = DefaultMaxReorgDepth
+	if b.maxReorgTicks == 0 {
+		switch {
+		case config.MaxReorgDepth < 0:
+			b.maxReorgTicks = -1
+		case config.MaxReorgDepth > 0:
+			b.maxReorgTicks = int64(config.MaxReorgDepth) * legacyBlockInterval
+		default:
+			b.maxReorgTicks = DefaultMaxReorgTicks
+		}
 	}
 	if b.finalizationDelay == 0 {
 		b.finalizationDelay = DefaultFinalizationDelay
+	}
+	b.upgrade2027ActivationTime = params.Upgrade2027ActivationTime
+	if config.Upgrade2027ActivationTime != nil {
+		b.upgrade2027ActivationTime = *config.Upgrade2027ActivationTime
+	} else if config.UseStoredUpgrade2027Time {
+		err := b.db.View(func(dbTx database.Tx) error {
+			stored, ok, err := dbFetchUpgrade2027Time(dbTx)
+			if ok {
+				b.upgrade2027ActivationTime = stored
+			}
+			return err
+		})
+		if err != nil {
+			return nil, err
+		}
 	}
 
 	// A fast sync whose download of the utxo set was not verified can only
@@ -2898,6 +3200,9 @@ func New(config *Config) (*BlockChain, error) {
 	b.notifyMaxBlockSizeLookAhead()
 
 	bestNode := b.bestChain.Tip()
+	for _, n := range b.index.tipsAbove(bestNode) {
+		b.noteParked(n)
+	}
 	lastCheckpoint := b.LatestCheckpoint()
 	config.FastSync = config.FastSync && lastCheckpoint != nil && bestNode.height <= lastCheckpoint.Height
 	if fastSyncUnfinished && !config.FastSync {
@@ -2998,7 +3303,12 @@ func New(config *Config) (*BlockChain, error) {
 		return nil, err
 	}
 
-	// Run an initial prune if prune mode is set
+	// Load the prune height, and run an initial prune if prune mode is set.
+	prunedHeight, pruneErr := b.PruneHeight()
+	if pruneErr != nil {
+		return nil, pruneErr
+	}
+	b.prunedHeight = prunedHeight
 	if b.pruneMode {
 		if err := b.Prune(); err != nil {
 			return nil, err
@@ -3032,16 +3342,45 @@ func New(config *Config) (*BlockChain, error) {
 				log.Errorf("fast sync UTXO set failed: %v", err)
 			}
 		}()
+	} else if len(b.index.tipsAbove(b.bestChain.Tip())) > 0 {
+		// Re-evaluate stored side chains (for example a parked chain
+		// that now qualifies for automatic unparking under the current
+		// flags), as Bitcoin Cash Node's startup ActivateBestChain does.
+		if err := b.reorganizeToBestKnown(); err != nil {
+			return nil, err
+		}
+		if writeErr := b.index.flushToDB(); writeErr != nil {
+			log.Warnf("Error flushing block index changes to disk: %v", writeErr)
+		}
+		b.chainLock.Lock()
+		b.bestParked = nil
+		for _, n := range b.index.tipsAbove(b.bestChain.Tip()) {
+			b.noteParked(n)
+		}
+		b.chainLock.Unlock()
 	}
 
-	if b.maxReorgDepth < 0 {
+	if b.maxReorgTicks < 0 {
 		log.Info("Block finalization is disabled")
 	} else {
-		log.Infof("Blocks %d deep are finalized once known for %v, and "+
-			"blocks forking the chain below them are rejected",
-			b.maxReorgDepth, b.finalizationDelay)
+		log.Infof("Blocks %d ticks deep are finalized once known for %v, "+
+			"and blocks forking the chain below them are rejected",
+			b.maxReorgTicks, b.finalizationDelay)
+	}
+	switch {
+	case b.parkDeepReorg && b.automaticUnparking:
+		log.Info("Blocks that would reorganize the chain more than one " +
+			"block deep are parked until their chain has enough work")
+	case b.parkDeepReorg:
+		log.Info("Blocks that would reorganize the chain more than one " +
+			"block deep are parked, and automatic unparking is disabled")
+	case b.automaticUnparking:
+		log.Info("Block parking is disabled")
+	default:
+		log.Info("Block parking and automatic unparking are disabled")
 	}
 
+	bestNode = b.bestChain.Tip()
 	log.Infof("Chain state (height %d, hash %v, totaltx %d, work %v)",
 		bestNode.height, bestNode.hash, b.stateSnapshot.TotalTxns,
 		bestNode.workSum)
