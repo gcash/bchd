@@ -126,13 +126,15 @@ that forks the chain below it. The depth counts 10-minute blocks, so after the
 upgrade to 1-minute blocks (May 2027 on mainnet) a block is finalized 100
 blocks deep.
 
-Nothing is finalized until the node has been running for the finalization
-delay, two hours by default, and blocks loaded from disk at startup count as
-first seen at startup. Nothing is finalized while the chain has less than the
-minimum chain work either. The finalized block is kept in memory only, so a
-restart clears it until the finalization delay has passed again. Both values
-can be changed, and a negative `--maxreorgticks` turns finalization off
-(`--maxreorgdepth` is kept as a legacy alias in 600-tick units):
+Nothing is finalized until the node has been running for the finalization delay,
+two hours by default, and blocks loaded from disk at startup count as first seen
+at startup. The delay of a block counts from when its header arrived if the node
+kept the header until the block came, and otherwise from when the block arrived.
+Nothing is finalized while the chain has less than the minimum chain work
+either. The finalized block is kept in memory only, so a restart clears it until
+the finalization delay has passed again. Both values can be changed, and a
+negative `--maxreorgticks` turns finalization off (`--maxreorgdepth` is kept as
+a legacy alias in 600-tick units):
 
 ```
 [Application Options]
@@ -225,7 +227,8 @@ A few details differ from Bitcoin Cash Node. A chain that forks below the
 finalized block is passed over but not marked invalid, so the node can follow
 it once finalization moves back. A `finalizeblock` that fails restores the
 state before it, `invalidateblock` marks the blocks built on the block at once,
-and of chains with equal work the one whose tip's header arrived first is taken.
+and of chains with equal work the one whose tip arrived first is taken, by its
+header if the node kept that.
 
 <a name="Upgrade2027" />
 
@@ -238,15 +241,23 @@ keeps its data directory. While its main chain has blocks past the activation
 block that such a release connected, every start warns and names the first of
 them. If the node doesn't switch to the upgraded chain by itself:
 
-1. Call `invalidateblock` with the block the warning names, and
-   `reconsiderblock` with the first 1-minute block if it was marked invalid.
+1. Call `invalidateblock` with the block the warning names.
 2. Call `clearbanned` if the node has banned peers of the upgraded chain.
    Without arguments it lifts the bans of `setban` too; `clearbanned false`
    keeps those.
 
-Do this soon after the start. On an old chain more than 100 blocks past the
-activation block, a block that connects once the node has run for the
-finalization delay, two hours by default, finalizes old blocks past the
+The node may have stored other old chains. It checks their blocks past the
+activation block again before it switches to one, so they need no
+`invalidateblock`. `getchaintips` can show such a chain as `valid-headers`, and
+as `invalid` once the node tried it.
+
+A pruned node can't go back to the activation block when its old chain has more
+blocks past it than the node kept (`--prunedepth`). `invalidateblock` then
+fails, and the node needs a new data directory.
+
+Don't mine until the node is on the upgraded chain. On an old chain more than
+100 blocks past the activation block, a block mined once the node has run for
+the finalization delay, two hours by default, finalizes old blocks past the
 activation, and the node then rejects the upgraded chain (see
 [Finalization](#Finalization)). `invalidateblock` still moves it off that chain.
 

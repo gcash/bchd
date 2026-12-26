@@ -115,9 +115,9 @@ This release implements 1-minute blocks for the May 2027 upgrade (CHIP-2025-03 v
 ### Upgrade notes
 
 - **Chipnet nodes upgraded after 1-minute block activation.** A chipnet node on an older release rejects the 1-minute blocks after the November 2026 activation, and may have followed a chain of 10-minute blocks from there. bchd takes the data directory as it is, and warns on every start while the main chain has blocks past the activation block that an older release connected, naming the first of them. If the node doesn't switch to the upgraded chain by itself:
-  - Run `invalidateblock` with the block the warning names, and `reconsiderblock` with the first 1-minute block if it was marked invalid. Or start from a fresh data directory.
+  - Run `invalidateblock` with the block the warning names, or start from a fresh data directory. A pruned node whose old chain has more blocks past the activation block than it kept can't go back to that block: `invalidateblock` fails, and it needs the fresh data directory.
   - Run `clearbanned` if the node has banned peers of the upgraded chain meanwhile. Without arguments it lifts the bans of `setban` too; `clearbanned false` keeps those.
-  - Do it soon after the start. When the old chain is more than 100 blocks past the activation block, a block that connects to it once the node has run for the finalization delay, 2 hours by default, finalizes its blocks, and the node then rejects the upgraded chain and bans the peers that send its headers. `invalidateblock` still moves the node off that chain.
+  - Don't mine until the node is on the upgraded chain. When the old chain is more than 100 blocks past the activation block, a block mined on it once the node has run for the finalization delay, 2 hours by default, finalizes old blocks past the activation, and the node then rejects the upgraded chain and bans the peers that send its headers. `invalidateblock` still moves the node off that chain.
 
   The same goes for a node of any network upgraded after the May 2027 activation.
 - **Downgrading.** An older release opens the data directory, but rebuilds every ABLA state, and can't follow the chain past the activation, whose 1-minute blocks it rejects. After an upgrade again, bchd rebuilds the states of the blocks past the activation, and warns as above if the older release connected blocks there.
