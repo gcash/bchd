@@ -9,6 +9,7 @@ import (
 	"maps"
 	"math/big"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -726,4 +727,86 @@ func TestBestHeader(t *testing.T) {
 	best("kept headers on a side block", hashOf(&prev), 6, 1)
 	chain.index.SetStatusFlags(side, statusValidateFailed)
 	best("kept headers on an invalid block", hashOf(h5), 5, 1)
+}
+
+// TestParkedHeaderDropLogged ensures the log tells of each header of a parked
+// block that is dropped, whatever drops it, but not of other headers.
+func TestParkedHeaderDropLogged(t *testing.T) {
+	chain, nodes := headerTestChain(t, 4)
+	chain.headers.maxPeerNodes = 2
+	bits := chain.chainParams.PowLimitBits
+	header := func(prev *blockNode, n byte) *wire.BlockHeader {
+		return testHeader(prev.hash, after(prev, 11*time.Minute), bits, n)
+	}
+	logs := captureInfoLog(t)
+	expect := func(what string, dropped ...*wire.BlockHeader) {
+		t.Helper()
+		if got := strings.Count(logs.String(), "Dropped"); got != len(dropped) {
+			t.Fatalf("%s: %d headers in the log, want %d: %s", what,
+				got, len(dropped), logs)
+		}
+		for _, h := range dropped {
+			if !strings.Contains(logs.String(), hashOf(h).String()) {
+				t.Fatalf("%s: header %v is not in the log: %s", what,
+					hashOf(h), logs)
+			}
+		}
+		logs.Reset()
+	}
+	park := func(h *wire.BlockHeader) {
+		t.Helper()
+		if err := chain.ParkBlock(ptr(hashOf(h))); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// To make room for others.
+	parked, other := header(nodes[0], 1), header(nodes[0], 2)
+	processHeaders(t, chain, 1, parked, other)
+	park(parked)
+	expect("parked")
+	processHeaders(t, chain, 1, header(nodes[0], 3))
+	expect("no room", parked)
+	processHeaders(t, chain, 1, header(nodes[0], 4))
+	expect("no room, not parked")
+
+	// With a header it builds on that forks below the finalized block.
+	below := header(nodes[1], 0)
+	onBelow := testHeader(hashOf(below), headerAfter(below, 10*time.Minute),
+		bits, 0)
+	processHeaders(t, chain, 2, below, onBelow)
+	park(onBelow)
+	chain.finalizedNode = nodes[2]
+	chain.BlocksToFetch(&nodes[4].hash)
+	expect("finalized", onBelow)
+
+	// On a chain with an invalid block.
+	side := newFakeNode(nodes[3], 4, bits, after(nodes[3], 11*time.Minute))
+	side.status = statusDataStored
+	chain.index.AddNode(side)
+	onSide := header(side, 0)
+	processHeaders(t, chain, 3, onSide)
+	park(onSide)
+	chain.index.SetStatusFlags(side, statusValidateFailed)
+	chain.BlocksToFetch(ptr(hashOf(onSide)))
+	expect("invalid chain", onSide)
+}
+
+// TestParkedHeaderTakeNotLogged ensures the log doesn't tell of a dropped
+// header when the parked block arrives and takes its node over.
+func TestParkedHeaderTakeNotLogged(t *testing.T) {
+	p := newParkingTest(t, upgrade2027Never, 5, nil)
+	blocks := p.next(p.main[5], 5, 1)
+	p.keepHeaders(blocks)
+	if err := p.chain.ParkBlock(blocks[0].Hash()); err != nil {
+		t.Fatal(err)
+	}
+	logs := captureInfoLog(t)
+	p.process(blocks...)
+	if isKept(p.chain, &blocks[0].MsgBlock().Header) {
+		t.Fatal("the header is still kept")
+	}
+	if strings.Contains(logs.String(), "Dropped") {
+		t.Fatalf("the log tells of a dropped header: %s", logs)
+	}
 }

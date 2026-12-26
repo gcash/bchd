@@ -264,6 +264,17 @@ func (t *headerTree) unlink(e *headerEntry) {
 func (t *headerTree) remove(e *headerEntry) {
 	t.unlink(e)
 	t.releaseParent(e)
+	logDroppedHeader(e.node)
+}
+
+// logDroppedHeader tells that a header was dropped when its block was parked,
+// as it isn't any more when it arrives later.  Only parkblock parks the block
+// of a kept header.
+func logDroppedHeader(node *blockNode) {
+	if node.status.Parked() {
+		log.Infof("Dropped the header of parked block %v (height %d), "+
+			"which is no longer parked", node.hash, node.height)
+	}
 }
 
 // releaseParent makes the parent of the removed header a leaf if the header
@@ -287,6 +298,7 @@ func (t *headerTree) removeSubtree(e *headerEntry) {
 	}
 	for _, e := range subtree {
 		t.unlink(e)
+		logDroppedHeader(e.node)
 	}
 	t.releaseParent(e)
 }
