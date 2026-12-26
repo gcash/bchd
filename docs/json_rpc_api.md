@@ -248,8 +248,10 @@ as in Bitcoin Cash Node:
 - getindexinfo: `best_block_ticks`.
 - getblocktemplate: `ticks` (the ticks of the block to be solved), `target_time` (its target time), `maxtime` (latest accepted timestamp), and `"time"` omitted from `mutable` when `mintime == maxtime`.
 - getrawtransaction and gettxout: `confirmations_ticks`.
-- scantxoutset: `ticks` of the tip the scan was done against, and `ticks` and
-  `confirmations_ticks` of each unspent output.
+- scantxoutset: `ticks` of the tip the scan was done against, beside its
+  `height` and `bestblock`, and `ticks` and `confirmations_ticks` of each
+  unspent output, beside its `coinbase`, `height`, `blockhash` and
+  `confirmations`.
 
 <a name="MethodDetails" />
 
