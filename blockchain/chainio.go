@@ -1421,6 +1421,11 @@ func (b *BlockChain) dbFetchNode(dbTx database.Tx, key []byte) *blockNode {
 // the upgrade connected, by the old rules.  The first of them is stored, so
 // the warning is repeated on every start until the main chain leaves it.
 //
+// Such a release can also have left blocks off the main chain marked as valid,
+// so their valid status is cleared once it used the database, and they are
+// checked again before they are connected.  This only costs time for those that
+// were checked with the upgrade.
+//
 // This function MUST be called with the block index loaded, before the ABLA
 // state is and before the chain is used.
 func (b *BlockChain) checkUnvalidatedBlocks() error {
@@ -1431,6 +1436,10 @@ func (b *BlockChain) checkUnvalidatedBlocks() error {
 		first = b.dbFetchNode(dbTx, unvalidatedBlockKeyName)
 		if first != nil && !b.bestChain.Contains(first) {
 			first = nil
+			err := meta.Delete(unvalidatedBlockKeyName)
+			if err != nil {
+				return err
+			}
 		}
 
 		// The blocks up to the last tip stored with the upgrade were
@@ -1438,11 +1447,12 @@ func (b *BlockChain) checkUnvalidatedBlocks() error {
 		// configuration with the activation time shows that the
 		// database was last used with the upgrade.
 		validated := b.bestChain.Genesis()
+		oldRelease := len(meta.Get(ablaConfigKeyName)) !=
+			len(b.serializeABLAConfig())
 		if node := b.dbFetchNode(dbTx, upgrade2027TipKeyName); node != nil {
 			validated = lastCommonAncestor(tip, node)
-		} else if len(meta.Get(ablaConfigKeyName)) ==
-			len(b.serializeABLAConfig()) {
-
+			oldRelease = oldRelease || node != tip
+		} else if !oldRelease {
 			validated = tip
 		}
 
@@ -1457,15 +1467,42 @@ func (b *BlockChain) checkUnvalidatedBlocks() error {
 				return err
 			}
 		}
+		if oldRelease || first != nil {
+			err := b.dbClearSideBlocksValid(dbTx)
+			if err != nil {
+				return err
+			}
+		}
 		return meta.Put(upgrade2027TipKeyName, tip.hash[:])
 	})
 	if err != nil || first == nil {
 		return err
 	}
+	b.unvalidatedNode = first
 	log.Warnf("The blocks from %v (height %d) on were connected by a "+
 		"release without the upgrade to 1-minute blocks.  If the node "+
 		"doesn't switch to the upgraded chain, run invalidateblock %v",
 		first.hash, first.height, first.hash)
+	return nil
+}
+
+// dbClearSideBlocksValid clears the valid status of the blocks off the main
+// chain that the upgrade to 1-minute blocks applies to.
+//
+// This function MUST be called with the block index loaded and before the
+// chain is used.
+func (b *BlockChain) dbClearSideBlocksValid(dbTx database.Tx) error {
+	for _, node := range b.index.index {
+		if !isUpgrade2027Active(node.parent) || !node.status.KnownValid() ||
+			b.bestChain.Contains(node) {
+
+			continue
+		}
+		b.index.UnsetStatusFlags(node, statusValid)
+		if err := dbStoreBlockNode(dbTx, node); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 

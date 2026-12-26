@@ -785,6 +785,43 @@ func (b *BlockChain) CheckBlockForRelay(block *bchutil.Block) error {
 	return b.checkBlockContext(block, prevNode, flags)
 }
 
+// checkHeaderBitsAndTime checks the difficulty bits of the header and that its
+// time is after the median time past.
+//
+// This function MUST be called with the chain state lock held (for writes).
+func (b *BlockChain) checkHeaderBitsAndTime(header *wire.BlockHeader, prevNode *blockNode) error {
+	// Ensure the difficulty specified in the block header matches
+	// the calculated difficulty based on the previous block and
+	// difficulty retarget rules.
+	alg := b.SelectDifficultyAdjustmentAlgorithm(prevNode)
+	expectedDifficulty, err := b.calcNextRequiredDifficulty(prevNode,
+		header.Timestamp, alg)
+	if err == errAsertAnchorTicks {
+		str := fmt.Sprintf("no difficulty for the block after "+
+			"height %d: %v", prevNode.height, err)
+		return ruleError(ErrUnexpectedDifficulty, str)
+	}
+	if err != nil {
+		return err
+	}
+	blockDifficulty := header.Bits
+	if blockDifficulty != expectedDifficulty {
+		str := "block difficulty of %d is not the expected value of %d"
+		str = fmt.Sprintf(str, blockDifficulty, expectedDifficulty)
+		return ruleError(ErrUnexpectedDifficulty, str)
+	}
+
+	// Ensure the timestamp for the block header is after the
+	// median time of the last several blocks (medianTimeBlocks).
+	medianTime := prevNode.CalcPastMedianTime()
+	if !header.Timestamp.After(medianTime) {
+		str := "block timestamp of %v is not after expected %v"
+		str = fmt.Sprintf(str, header.Timestamp, medianTime)
+		return ruleError(ErrTimeTooOld, str)
+	}
+	return nil
+}
+
 // checkBlockHeaderContext performs several validation checks on the block header
 // which depend on its position within the block chain.
 //
@@ -799,36 +836,10 @@ func (b *BlockChain) checkBlockHeaderContext(header *wire.BlockHeader, prevNode 
 	// block.
 	blockHeight := prevNode.height + 1
 
-	fastAdd := flags.HasFlag(BFFastAdd)
-	if !fastAdd {
-		// Ensure the difficulty specified in the block header matches
-		// the calculated difficulty based on the previous block and
-		// difficulty retarget rules.
-		alg := b.SelectDifficultyAdjustmentAlgorithm(prevNode)
-		expectedDifficulty, err := b.calcNextRequiredDifficulty(prevNode,
-			header.Timestamp, alg)
-		if err == errAsertAnchorTicks {
-			str := fmt.Sprintf("no difficulty for the block after "+
-				"height %d: %v", prevNode.height, err)
-			return ruleError(ErrUnexpectedDifficulty, str)
-		}
+	if !flags.HasFlag(BFFastAdd) {
+		err := b.checkHeaderBitsAndTime(header, prevNode)
 		if err != nil {
 			return err
-		}
-		blockDifficulty := header.Bits
-		if blockDifficulty != expectedDifficulty {
-			str := "block difficulty of %d is not the expected value of %d"
-			str = fmt.Sprintf(str, blockDifficulty, expectedDifficulty)
-			return ruleError(ErrUnexpectedDifficulty, str)
-		}
-
-		// Ensure the timestamp for the block header is after the
-		// median time of the last several blocks (medianTimeBlocks).
-		medianTime := prevNode.CalcPastMedianTime()
-		if !header.Timestamp.After(medianTime) {
-			str := "block timestamp of %v is not after expected %v"
-			str = fmt.Sprintf(str, header.Timestamp, medianTime)
-			return ruleError(ErrTimeTooOld, str)
 		}
 	}
 
@@ -909,6 +920,31 @@ func (b *BlockChain) checkBlockContext(block *bchutil.Block, prevNode *blockNode
 	if err != nil {
 		return err
 	}
+	return b.checkBlockBodyContext(block, prevNode, flags)
+}
+
+// recheckBlockContext repeats the checks of checkBlockContext that the upgrade
+// to 1-minute blocks changed, for a stored block that a release without the
+// upgrade may have accepted.  It leaves out those that depend on when the
+// block arrived: the finalized block, the checkpoints and the latest accepted
+// time.
+//
+// This function MUST be called with the chain state lock held (for writes).
+func (b *BlockChain) recheckBlockContext(block *bchutil.Block, prevNode *blockNode) error {
+	err := b.checkHeaderBitsAndTime(&block.MsgBlock().Header, prevNode)
+	if err != nil {
+		return err
+	}
+	return b.checkBlockBodyContext(block, prevNode, BFNone)
+}
+
+// checkBlockBodyContext performs the checks of checkBlockContext on the block
+// other than those on its header.  See its documentation for how the flags
+// modify its behavior.
+//
+// This function MUST be called with the chain state lock held (for writes).
+func (b *BlockChain) checkBlockBodyContext(block *bchutil.Block, prevNode *blockNode, flags BehaviorFlags) error {
+	header := &block.MsgBlock().Header
 
 	// A block must not have more transactions than the max block payload or
 	// else it is certainly over the size limit.

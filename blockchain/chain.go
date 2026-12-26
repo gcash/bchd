@@ -240,6 +240,11 @@ type BlockChain struct {
 	// block upgrade found by upgrade2027ActivationNode.
 	upgrade2027Node atomic.Pointer[blockNode]
 
+	// unvalidatedNode is the first main chain block past the activation
+	// block that a release without the 1-minute block upgrade connected, or
+	// nil.  It is protected by the chain lock.
+	unvalidatedNode *blockNode
+
 	// The state is used as a fairly efficient way to cache information
 	// about the current best chain state that is returned to callers when
 	// requested.  It operates on the principle of MVCC such that any time a
@@ -1073,6 +1078,12 @@ func (b *BlockChain) disconnectBlock(node *blockNode, block *bchutil.Block, view
 		return err
 	}
 
+	// A block a release without the upgrade to 1-minute blocks connected,
+	// or one on top of it, must be checked before it is connected again.
+	if b.unvalidatedNode != nil && node.height >= b.unvalidatedNode.height {
+		b.index.UnsetStatusFlags(node, statusValid)
+	}
+
 	// Write any block status changes to DB before updating best state.
 	err = b.index.flushToDB()
 	if err != nil {
@@ -1119,6 +1130,12 @@ func (b *BlockChain) disconnectBlock(node *blockNode, block *bchutil.Block, view
 		if err != nil {
 			return err
 		}
+		if node == b.unvalidatedNode {
+			err := dbTx.Metadata().Delete(unvalidatedBlockKeyName)
+			if err != nil {
+				return err
+			}
+		}
 
 		// The spend journal entry for the block is removed once the
 		// utxo state has been flushed past its removal.
@@ -1159,6 +1176,9 @@ func (b *BlockChain) disconnectBlock(node *blockNode, block *bchutil.Block, view
 	b.notifyMaxBlockSizeLookAhead()
 	if b.finalizedNode == node {
 		b.finalizedNode = node.parent
+	}
+	if b.unvalidatedNode == node {
+		b.unvalidatedNode = nil
 	}
 
 	// Update the state for the best block.  Notice how this replaces the
@@ -1366,7 +1386,16 @@ func (b *BlockChain) reorganizeChain(detachNodes, attachNodes *list.List) error 
 		// In the case the block is determined to be invalid due to a
 		// rule violation, mark it as invalid and mark all of its
 		// descendants as having an invalid ancestor.
-		err = b.checkConnectBlock(n, block, view, nil)
+		//
+		// Past the activation of 1-minute blocks, a release without the
+		// upgrade may have accepted the block, so what was checked then
+		// is checked again.
+		if isUpgrade2027Active(n.parent) {
+			err = b.recheckBlockContext(block, n.parent)
+		}
+		if err == nil {
+			err = b.checkConnectBlock(n, block, view, nil)
+		}
 		if err != nil {
 			if _, ok := err.(RuleError); ok {
 				b.index.SetStatusFlags(n, statusValidateFailed)
@@ -2248,7 +2277,9 @@ func (b *BlockChain) invalidateBlock(hash *chainhash.Hash) error {
 		err := b.reorganizeChain(detachNodes, attachNodes)
 		if err != nil {
 			b.index.UnsetStatusFlags(node, statusValidateFailed)
-			b.index.SetStatusFlags(node, oldStatus&statusValid)
+			if b.bestChain.Contains(node) {
+				b.index.SetStatusFlags(node, oldStatus&statusValid)
+			}
 
 			// The reorganization can have written the mark.
 			if writeErr := b.index.flushToDB(); writeErr != nil {

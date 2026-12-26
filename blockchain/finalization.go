@@ -323,7 +323,9 @@ func (b *BlockChain) finalizeBlock(node *blockNode) (bool, error) {
 		for e := detachNodes.Front(); e != nil; e, i = e.Next(), i+1 {
 			n := e.Value.(*blockNode)
 			b.index.UnsetStatusFlags(n, invalid&^oldStatus[i])
-			b.index.SetStatusFlags(n, oldStatus[i]&statusValid)
+			if b.bestChain.Contains(n) {
+				b.index.SetStatusFlags(n, oldStatus[i]&statusValid)
+			}
 		}
 
 		b.refreshBestParked()
