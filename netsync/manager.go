@@ -402,6 +402,7 @@ func (sm *SyncManager) startSync() {
 	best := sm.chain.BestSnapshot()
 	parkedHeight := sm.chain.BestParkedHeight()
 	bestPeers := []*peerpkg.Peer{}
+	maybePeers := []*peerpkg.Peer{}
 	okPeers := []*peerpkg.Peer{}
 	behindPeers := []*peerpkg.Peer{}
 	for peer, state := range sm.peerStates {
@@ -414,13 +415,19 @@ func (sm *SyncManager) startSync() {
 			continue
 		}
 
-		// Add any peers on the same block to okPeers. These should
-		// only be used as a last resort.  So are peers no higher than
-		// a parked chain the node has, which they may be on.
-		if peer.LastBlock() == best.Height ||
-			peer.LastBlock() > best.Height &&
-				peer.LastBlock() <= parkedHeight {
+		// A peer that isn't known to be on a parked chain the node
+		// has, but is no higher, is picked if none is above that chain.
+		inParked := peer.LastBlock() > best.Height &&
+			peer.LastBlock() <= parkedHeight
+		if inParked && !sm.countsAsParked(peer) {
+			maybePeers = append(maybePeers, peer)
+			continue
+		}
 
+		// Add any peers on the same block to okPeers. These should
+		// only be used as a last resort.  So are peers that count as
+		// being on a parked chain.
+		if peer.LastBlock() == best.Height || inParked {
 			okPeers = append(okPeers, peer)
 			continue
 		}
@@ -445,6 +452,8 @@ func (sm *SyncManager) startSync() {
 	// every honest peer behind it, so then fall back to a peer behind us.
 	if len(bestPeers) > 0 {
 		bestPeer = bestPeers[rand.Intn(len(bestPeers))]
+	} else if len(maybePeers) > 0 {
+		bestPeer = maybePeers[rand.Intn(len(maybePeers))]
 	} else if len(okPeers) > 0 {
 		bestPeer = okPeers[rand.Intn(len(okPeers))]
 	} else if len(behindPeers) > 0 && !sm.chain.HasMinimumChainWork() {
@@ -634,11 +643,14 @@ func (sm *SyncManager) handleCheckSyncPeer() {
 		return
 	}
 
-	// A peer that may only be on a parked chain the node has counts as
-	// being at the tip, as it has no block the node lacks.
+	// A sync peer on a parked chain the node has counts as being at the
+	// tip, as it has no block the node lacks.
 	best := sm.chain.BestSnapshot()
 	parkedHeight := sm.chain.BestParkedHeight()
-	topBlock := heightToSync(sm.topBlock(), best.Height, parkedHeight)
+	topBlock := sm.topBlock()
+	if sm.countsAsParked(sm.syncPeer.Load()) {
+		topBlock = heightToSync(topBlock, best.Height, parkedHeight)
+	}
 
 	// Check if a majority of our sync peer candidates are at a greater height than our current sync peer.
 	// If they are, it is time to select a new peer, as ours is obviously behind.
@@ -646,7 +658,8 @@ func (sm *SyncManager) handleCheckSyncPeer() {
 	// peer that got a block from this node or another doesn't announce it
 	// back, so it can have the tip without this node knowing.
 	current := sm.current()
-	median := sm.medianSyncPeerCandidateBlockHeight(best.Height, parkedHeight)
+	median := sm.medianSyncPeerCandidateBlockHeight(topBlock, best.Height,
+		parkedHeight)
 	if topBlock < median && (!current || median > best.Height) {
 		sm.updateSyncPeer()
 		return
@@ -690,11 +703,28 @@ func heightToSync(height, bestHeight, parkedHeight int32) int32 {
 	return height
 }
 
+// countsAsParked returns whether a peer above the tip, but no higher than a
+// parked chain the node has, counts as being on that chain.  It does when the
+// block it last announced is on a parked chain.  Without that it does only
+// while the chain is current: the sync peer would otherwise make the node not
+// current until it announces a block, and the blocks of the headers it
+// announces are only fetched while current.  While the chain isn't current, the
+// sync peer is asked for its blocks, so one on the parked chain announces it.
+func (sm *SyncManager) countsAsParked(peer *peerpkg.Peer) bool {
+	if sm.chain.IsCurrent() {
+		return true
+	}
+	announced := peer.LastAnnouncedBlock()
+	return announced != nil && sm.chain.IsOnParkedChain(announced)
+}
+
 // medianSyncPeerCandidateBlockHeight returns the median block height of sync peer candidates,
-// at or above our sync peer's height, as heightToSync counts them.
-func (sm *SyncManager) medianSyncPeerCandidateBlockHeight(bestHeight, parkedHeight int32) int32 {
+// at or above our sync peer's height, as heightToSync counts them.  The other
+// peers aren't asked for their blocks while the chain isn't current, so what
+// they announced doesn't matter: a sync peer on the parked chain must not be
+// replaced because of others that are too.
+func (sm *SyncManager) medianSyncPeerCandidateBlockHeight(syncPeerHeight, bestHeight, parkedHeight int32) int32 {
 	heights := []int32{}
-	syncPeerHeight := heightToSync(sm.topBlock(), bestHeight, parkedHeight)
 
 	for peer, state := range sm.peerStates {
 		if !state.syncCandidate {
@@ -707,6 +737,9 @@ func (sm *SyncManager) medianSyncPeerCandidateBlockHeight(bestHeight, parkedHeig
 
 		topBlock := heightToSync(max(peer.LastBlock(),
 			peer.StartingHeight()), bestHeight, parkedHeight)
+		if peer == sm.syncPeer.Load() {
+			topBlock = syncPeerHeight
+		}
 
 		if topBlock < syncPeerHeight {
 			continue
@@ -947,7 +980,8 @@ func (sm *SyncManager) current() bool {
 
 	// No matter what chain thinks, if we are below the block we are syncing
 	// to we are not current, unless the node has a parked chain that high,
-	// which the sync peer may be on.  The node doesn't follow that chain.
+	// which the sync peer may be on, as countsAsParked tells while the
+	// chain is current.  The node doesn't follow that chain.
 	lastBlock := syncPeer.LastBlock()
 	if sm.chain.BestSnapshot().Height < lastBlock &&
 		sm.chain.BestParkedHeight() < lastBlock {
@@ -1779,7 +1813,11 @@ func (sm *SyncManager) handleInvMsg(imsg *invMsg) {
 	// announced block for this peer. We'll use this information later to
 	// update the heights of peers based on blocks we've accepted that they
 	// previously announced.
-	if lastBlock != -1 && (peer != sm.syncPeer.Load() || sm.current()) {
+	// The sync peer's is also kept when it is on a parked chain, for
+	// countsAsParked.
+	if lastBlock != -1 && (peer != sm.syncPeer.Load() || sm.current() ||
+		sm.chain.IsOnParkedChain(&invVects[lastBlock].Hash)) {
+
 		peer.UpdateLastAnnouncedBlock(&invVects[lastBlock].Hash)
 	}
 

@@ -6,11 +6,15 @@ package netsync
 
 import (
 	"math/big"
+	"slices"
 	"testing"
+	"time"
 
 	"github.com/gcash/bchd/blockchain"
 	"github.com/gcash/bchd/chaincfg/chainhash"
+	peerpkg "github.com/gcash/bchd/peer"
 	"github.com/gcash/bchd/wire"
+	"github.com/gcash/bchutil"
 )
 
 // relayRecorder is a PeerNotifier that records the blocks it relays.
@@ -139,6 +143,92 @@ func TestSyncPeerOnParkedChainKept(t *testing.T) {
 			}
 		})
 	}
+}
+
+// parkedStaleHarness returns a request test harness whose tip, block 5, is more
+// than a day old, so the chain isn't current, and the blocks of its main chain
+// and those of its parked chain, which ends with block 6.
+func parkedStaleHarness(t *testing.T) (h *requestTestHarness, main,
+	side []*bchutil.Block) {
+
+	t.Helper()
+	h = newRequestTestHarness(t)
+	main = h.chainOn(h.tip, 2, 4, 0)
+	side = h.chainOn(main[0].MsgBlock(), 3, 4, 1)
+	for _, block := range append(slices.Clone(main), side...) {
+		_, _, err := h.sm.chain.ProcessBlock(block, blockchain.BFNone)
+		if err != nil {
+			t.Fatal(err)
+		}
+	}
+	h.chainTime.shift.Store(int64(25 * time.Hour))
+	if h.sm.chain.IsCurrent() || h.sm.chain.BestParkedHeight() != 6 {
+		t.Fatal("the chain is current or has no parked chain")
+	}
+	return h, main, side
+}
+
+// TestSyncPeerOnParkedChainNotCurrent ensures that while the chain isn't
+// current, a sync peer no higher than a parked chain is only kept without
+// sending blocks when it announced a block of a parked chain, and that it is
+// not replaced then because others may be on that chain too.
+func TestSyncPeerOnParkedChainNotCurrent(t *testing.T) {
+	h, main, side := parkedStaleHarness(t)
+	unknown := chainhash.Hash{1}
+	tests := []struct {
+		name     string
+		announce *chainhash.Hash
+		others   int32
+		keep     bool
+	}{
+		{"nothing announced", nil, 5, false},
+		{"unknown block", &unknown, 5, false},
+		{"main chain block", main[3].Hash(), 5, false},
+		{"parked block", side[3].Hash(), 5, true},
+		{"parked block, others as high", side[3].Hash(), 6, true},
+		{"parked block, others above", side[3].Hash(), 7, false},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			clear(h.sm.peerStates)
+			peer := syncCandidate(t, h.sm, h.params, 6)
+			for range 2 * minSyncPeerMedianHeights {
+				syncCandidate(t, h.sm, h.params, test.others)
+			}
+			setStalledSyncPeer(h.sm, peer)
+			if test.announce != nil {
+				h.inv(peer, wire.InvTypeBlock, *test.announce)
+			}
+			h.sm.handleCheckSyncPeer()
+			kept := h.sm.syncPeer.Load() == peer && !isDisconnected(peer)
+			if kept != test.keep {
+				t.Fatalf("sync peer kept: %v, want %v", kept, test.keep)
+			}
+		})
+	}
+}
+
+// TestStartSyncParkedChainNotCurrent ensures that while the chain isn't
+// current, sync starts from a peer above the parked chain if there is one, and
+// from a peer that may have blocks the node lacks rather than from one that
+// announced a block of the parked chain or is at the tip.
+func TestStartSyncParkedChainNotCurrent(t *testing.T) {
+	h, _, side := parkedStaleHarness(t)
+	syncCandidate(t, h.sm, h.params, 5)
+	parked := syncCandidate(t, h.sm, h.params, 6)
+	h.inv(parked, wire.InvTypeBlock, *side[3].Hash())
+	expect := func(want *peerpkg.Peer) {
+		t.Helper()
+		for range 20 {
+			h.sm.syncPeer.Store(nil)
+			h.sm.startSync()
+			if h.sm.syncPeer.Load() != want {
+				t.Fatal("sync started from another peer")
+			}
+		}
+	}
+	expect(syncCandidate(t, h.sm, h.params, 6))
+	expect(syncCandidate(t, h.sm, h.params, 7))
 }
 
 // TestSyncPeerBehindTipKept ensures a sync peer the node knows no recent block

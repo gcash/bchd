@@ -47,6 +47,17 @@ func (db *viewCountingDB) Update(fn func(database.Tx) error) error {
 	return db.DB.Update(fn)
 }
 
+// shiftedTime is the chain's time source, ahead by the shift.
+type shiftedTime struct {
+	blockchain.MedianTimeSource
+	shift atomic.Int64
+}
+
+func (s *shiftedTime) AdjustedTime() time.Time {
+	return s.MedianTimeSource.AdjustedTime().Add(
+		time.Duration(s.shift.Load()))
+}
+
 // requestTestHarness is a sync manager whose regression test chain is
 // current, so it requests what any peer announces, with peers whose getdata,
 // getheaders and getblocks messages are recorded, as are the ban score
@@ -59,6 +70,8 @@ type requestTestHarness struct {
 	params *chaincfg.Params
 	tip    *wire.MsgBlock
 	clock  time.Time
+
+	chainTime *shiftedTime
 
 	mtx        sync.Mutex
 	got        map[*peerpkg.Peer][]*wire.InvVect
@@ -107,10 +120,11 @@ func newUpgradeRequestTestHarness(t *testing.T,
 	}
 	t.Cleanup(func() { created.Close() })
 	db := &viewCountingDB{DB: created}
+	chainTime := &shiftedTime{MedianTimeSource: blockchain.NewMedianTime()}
 	chain, err := blockchain.New(&blockchain.Config{
 		DB:                 db,
 		ChainParams:        &params,
-		TimeSource:         blockchain.NewMedianTime(),
+		TimeSource:         chainTime,
 		ExcessiveBlockSize: 32000000,
 		UtxoCacheMaxSize:   1 << 20,
 	})
@@ -152,6 +166,7 @@ func newUpgradeRequestTestHarness(t *testing.T,
 		clock:  time.Now(),
 		got:    make(map[*peerpkg.Peer][]*wire.InvVect),
 
+		chainTime:  chainTime,
 		gotHeaders: make(map[*peerpkg.Peer][]*wire.MsgGetHeaders),
 		gotBlocks:  make(map[*peerpkg.Peer][]*wire.MsgGetBlocks),
 	}
