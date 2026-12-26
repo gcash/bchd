@@ -215,3 +215,33 @@ func TestProgressTruncated(t *testing.T) {
 	h.sm.progressLogger.LogBlockHeight(block, 20000, h.sm.chain)
 	h.expectLines("height 19999/20000 (99.99%)")
 }
+
+// TestDuplicateBlockLogged ensures a block the chain already has, arriving
+// again as the tip does from each peer that relays blocks directly, is logged
+// only at the debug level, and one known to be invalid still at the info
+// level.
+func TestDuplicateBlockLogged(t *testing.T) {
+	h := newProgressTestHarness(t, 2)
+	old := log
+	log = bchlog.NewBackend(&h.logged).Logger("SYNC")
+	log.SetLevel(bchlog.LevelInfo)
+	t.Cleanup(func() { log = old })
+
+	h.send(1)
+	h.send(2)
+	h.logged.Reset()
+	h.send(2)
+	if strings.Contains(h.logged.String(), "Rejected block") {
+		t.Fatalf("a block the chain has was logged as rejected: %s",
+			h.logged.String())
+	}
+
+	if err := h.sm.chain.InvalidateBlock(h.blocks[2].Hash()); err != nil {
+		t.Fatal(err)
+	}
+	h.send(2)
+	if !strings.Contains(h.logged.String(), "Rejected block") {
+		t.Fatalf("an invalid block was not logged as rejected: %q",
+			h.logged.String())
+	}
+}

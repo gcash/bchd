@@ -111,6 +111,7 @@ This release implements 1-minute blocks for the May 2027 upgrade (CHIP-2025-03 v
 - The JavaScript client in `bchrpc/pb-js` is generated with `protoc-gen-js` 4.0.3 rather than protoc 3.6.1, and `bchrpc/pb-py` has the new call. Setters in the JavaScript client now return the message.
 - The Docker image builds with Go 1.27.3.
 - `bchctl` takes `--testnet4` and `--chipnet`, which connect to the RPC port bchd and bchwallet use on those networks, the same as testnet's.
+- A block the node already has, which each peer that relays blocks directly sends when a new tip arrives, is logged at the debug level instead of as a rejected block. One known to be invalid is still logged as rejected.
 - An index that needs no spent outputs no longer stops the node from starting when its tip is a block a reorganization left while the index was off, as after a run without it or on an older version: the block's spend journal is gone by then. One that needs them, the address and filter indexes, says which one to drop.
 - `--bcmrindex` is refused on a data directory that was pruned or fast synced before, not only with `--prune` or `--fastsync` set.
 - The transaction and SLP indexes store the version of their records, as the address and filter indexes do, so that a later bchd can migrate them, and so that bchd refuses an index that a later version built rather than misread it. An index built before is marked version 1, which its records are.

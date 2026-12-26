@@ -1179,9 +1179,20 @@ func (sm *SyncManager) handleBlockMsg(bmsg *blockMsg) {
 		// rejected as opposed to something actually going wrong, so log
 		// it as such.  Otherwise, something really did go wrong, so log
 		// it as an actual error.
+		_, _, invalid := sm.chain.BlockValidity(blockHash)
 		if _, ok := err.(blockchain.RuleError); ok {
-			log.Infof("Rejected block %v from %s: %v", blockHash,
-				peer, err)
+			// Peers that relay blocks directly each send the tip, so
+			// a block the chain had and doesn't know to be invalid
+			// arriving again is common and harmless.
+			if hadBlock && !invalid && errors.As(err, &rerr) &&
+				rerr.ErrorCode == blockchain.ErrDuplicateBlock {
+
+				log.Debugf("Already have block %v from %s",
+					blockHash, peer)
+			} else {
+				log.Infof("Rejected block %v from %s: %v",
+					blockHash, peer, err)
+			}
 		} else {
 			log.Errorf("Failed to process block %v: %v",
 				blockHash, err)
