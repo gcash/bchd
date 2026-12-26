@@ -197,6 +197,19 @@ func (b *BlockChain) IsOnParkedChain(hash *chainhash.Hash) bool {
 	return b.onParkedChain(node)
 }
 
+// ChangeInProgress returns whether the chain is being changed, by a block that
+// is processed or a call such as InvalidateBlock or UnparkBlock, or its UTXO
+// cache is being flushed, as ScanUtxos does.
+//
+// This function is safe for concurrent access.
+func (b *BlockChain) ChangeInProgress() bool {
+	if b.UtxoCacheFlushInProgress() || !b.processLock.TryLock() {
+		return true
+	}
+	b.processLock.Unlock()
+	return false
+}
+
 // unparkNodes unparks the parked nodes of the list and returns them.
 //
 // This function MUST be called with the chain state lock held (for writes).

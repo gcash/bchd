@@ -9,6 +9,7 @@ import (
 	"container/list"
 	"fmt"
 	"sync"
+	"sync/atomic"
 	"unsafe"
 
 	"github.com/gcash/bchd/txscript"
@@ -267,7 +268,7 @@ type utxoCache struct {
 	lastFlushHash    chainhash.Hash
 
 	// flushInProgress reports whether the cache is currently being flushed
-	flushInProgress bool
+	flushInProgress atomic.Bool
 
 	// staleJournals holds the blocks removed from the best chain since the
 	// last completed flush.  Their spend journal entries are kept until the
@@ -715,6 +716,9 @@ func (s *utxoCache) flush(bestState *BestState) error {
 	log.Infof("Flushing UTXO cache of ~%v MiB to disk. For large sizes, "+
 		"this can take up to several minutes...", totalMiB)
 
+	s.flushInProgress.Store(true)
+	defer s.flushInProgress.Store(false)
+
 	// First update the database to indicate that a utxo state flush is started.
 	// This allows us to recover when the node shuts down in the middle of this
 	// method.
@@ -767,8 +771,6 @@ func (s *utxoCache) flush(bestState *BestState) error {
 
 		return flushed, dbDeleteUtxoEntries(dbTx, entriesDelete)
 	}
-	s.flushInProgress = true
-	defer func() { s.flushInProgress = false }()
 	for len(s.cachedEntries) > 0 {
 		log.Tracef("Flushing %d more entries...", len(s.cachedEntries))
 		var flushed []wire.OutPoint

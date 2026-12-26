@@ -390,7 +390,7 @@ func (b *BlockChain) BlockValidity(hash *chainhash.Hash) (known, valid, invalid 
 // UtxoCacheFlushInProgress returns whether or not we are currently flushing the
 // utxo cache to disk.
 func (b *BlockChain) UtxoCacheFlushInProgress() bool {
-	return b.utxoCache.flushInProgress
+	return b.utxoCache.flushInProgress.Load()
 }
 
 // Upgrade2027ActivationTime returns the median time past at which the

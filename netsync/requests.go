@@ -7,6 +7,7 @@ package netsync
 import (
 	"math"
 	"slices"
+	"sync/atomic"
 	"time"
 
 	"github.com/gcash/bchd/blockchain"
@@ -34,6 +35,11 @@ const (
 
 	// requestCheckInterval is how often requests are checked for timeouts.
 	requestCheckInterval = 5 * time.Second
+
+	// slowHandling is how long the block handler takes for something other
+	// than a block before it checks whether it waits for an RPC that
+	// changes the chain or flushes its UTXO cache.
+	slowHandling = time.Second
 )
 
 // txRequest is a request for a transaction from a peer.
@@ -101,32 +107,85 @@ func (sm *SyncManager) now() time.Time {
 	return time.Now()
 }
 
-// startHandling tells that the block handler starts to handle something, which
-// stops downloadClock.
-func (sm *SyncManager) startHandling() {
-	sm.handlingSince = sm.now()
+// handling is what the block handler handles now.
+type handling struct {
+	since time.Time
+
+	// blocks tells that blocks are processed, or that the sync manager is
+	// paused, and chainChanged that an RPC changed the chain or flushed its
+	// UTXO cache meanwhile.
+	blocks       bool
+	chainChanged atomic.Bool
+
+	// slow looks for a change of the chain once this takes long.
+	slow *time.Timer
+}
+
+// stopsClock returns whether downloadClock stands still meanwhile.
+func (h *handling) stopsClock() bool {
+	return h.blocks || h.chainChanged.Load()
+}
+
+// startHandling tells that the block handler starts to handle something, and
+// whether that processes blocks, or nothing at all while paused, which stops
+// downloadClock.  So does an RPC that changes the chain or flushes its UTXO
+// cache, as the handler waits for the chain then: one under way already, or one
+// found when this takes longer than slowHandling.  A peer can't cause one.
+func (sm *SyncManager) startHandling(blocks bool) {
+	h := &handling{since: sm.now(), blocks: blocks}
+	if sm.chain.ChangeInProgress() {
+		h.chainChanged.Store(true)
+		if !sm.idleSince.IsZero() {
+			sm.stoppedTime += h.since.Sub(sm.idleSince)
+		}
+	} else if !blocks {
+		h.slow = time.AfterFunc(slowHandling, func() {
+			if sm.chain.ChangeInProgress() {
+				h.chainChanged.Store(true)
+			}
+		})
+	}
+	sm.handling = h
+}
+
+// countHandling has downloadClock count the time of the block being handled
+// after all, as it was not worth stopping it for.
+func (sm *SyncManager) countHandling() {
+	if sm.handling != nil {
+		sm.handling.blocks = false
+	}
 }
 
 // stopHandling tells that the block handler waits for something to handle
 // again, if it handled something.
 func (sm *SyncManager) stopHandling() {
-	if !sm.handlingSince.IsZero() {
-		sm.handlingTime += sm.now().Sub(sm.handlingSince)
-		sm.handlingSince = time.Time{}
+	h := sm.handling
+	if h == nil {
+		return
 	}
+	if h.slow != nil {
+		h.slow.Stop()
+	}
+	now := sm.now()
+	if h.stopsClock() {
+		sm.stoppedTime += now.Sub(h.since)
+	}
+	sm.handling = nil
+	sm.idleSince = now
 }
 
 // downloadClock returns the time block downloads are timed with, which stands
-// still while the block handler is busy.  The blocks that arrive meanwhile
-// wait for it, also those still unread behind another message of their peer,
-// so a long flush of the UTXO cache or reorganization would otherwise use up
-// the timeout of peers that delivered in time.
+// still while the block handler processes blocks.  The blocks that arrive
+// meanwhile wait for it, also those still unread behind another message of
+// their peer, so a long flush of the UTXO cache or reorganization would
+// otherwise use up the timeout of peers that delivered in time.  The time other
+// messages take counts, so that peers can't stretch the timeouts with them.
 func (sm *SyncManager) downloadClock() time.Time {
-	now := sm.handlingSince
-	if now.IsZero() {
-		now = sm.now()
+	now := sm.now()
+	if h := sm.handling; h != nil && h.stopsClock() {
+		now = h.since
 	}
-	return now.Add(-sm.handlingTime)
+	return now.Add(-sm.stoppedTime)
 }
 
 // announceTx handles the peer's announcement of a transaction that is not in
@@ -359,7 +418,7 @@ func (sm *SyncManager) inFlightInterval(peer *peerpkg.Peer,
 // handleRequestTimeouts requests the transactions whose requests expired from
 // the next peers that announced them, and disconnects the peers that have
 // gone too long without delivering a block they were asked for, as BCHN does,
-// not counting the time the block handler was busy.
+// not counting the time the block handler processed blocks.
 // Their blocks are requested from other peers that announced them once the
 // peers are done.
 func (sm *SyncManager) handleRequestTimeouts() {

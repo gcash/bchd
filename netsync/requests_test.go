@@ -23,15 +23,28 @@ import (
 	"github.com/gcash/bchutil"
 )
 
-// viewCountingDB counts the read transactions run on it.
+// viewCountingDB counts the read transactions run on it, and calls onView, if
+// set, before each, and onUpdate, if set, before each write transaction.
 type viewCountingDB struct {
 	database.DB
-	views atomic.Int64
+	views    atomic.Int64
+	onView   func()
+	onUpdate func()
 }
 
 func (db *viewCountingDB) View(fn func(database.Tx) error) error {
 	db.views.Add(1)
+	if db.onView != nil {
+		db.onView()
+	}
 	return db.DB.View(fn)
+}
+
+func (db *viewCountingDB) Update(fn func(database.Tx) error) error {
+	if db.onUpdate != nil {
+		db.onUpdate()
+	}
+	return db.DB.Update(fn)
 }
 
 // requestTestHarness is a sync manager whose regression test chain is
@@ -99,6 +112,7 @@ func newUpgradeRequestTestHarness(t *testing.T,
 		ChainParams:        &params,
 		TimeSource:         blockchain.NewMedianTime(),
 		ExcessiveBlockSize: 32000000,
+		UtxoCacheMaxSize:   1 << 20,
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -901,6 +915,340 @@ func TestBlockDownloadTimeoutLongProcessing(t *testing.T) {
 	if !isDisconnected(b) {
 		t.Fatal("peer still connected after its timeout")
 	}
+}
+
+// clockTest has a peer asked for a 1-minute block, 30 seconds ago, by a sync
+// manager whose block handler runs.
+type clockTest struct {
+	*requestTestHarness
+	asked, other *peerpkg.Peer
+	blocks       []*bchutil.Block
+}
+
+func newClockTest(t *testing.T) *clockTest {
+	t.Helper()
+	h := newUpgradeRequestTestHarness(t, uint64(time.Now().Unix()+90))
+	h.extendTip(1)
+	blocks := h.chainOn(h.tip, 3, 5, 0)
+	_, _, err := h.sm.chain.ProcessBlockHeaders(headersOf(blocks), 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := &clockTest{h, h.peer(1), h.peer(2), blocks}
+	h.sm.requestBlock(c.asked, h.sm.peerStates[c.asked], blocks[4].Hash(),
+		true)
+	h.advance(30 * time.Second)
+	h.sm.Start()
+	return c
+}
+
+// expectStopped stops the sync manager and fails the test unless the download
+// clock stood still for what it handled, or ran for the 20 seconds that took.
+func (c *clockTest) expectStopped(stopped bool) {
+	c.t.Helper()
+	if err := c.sm.Stop(); err != nil {
+		c.t.Fatal(err)
+	}
+	left := 30 * time.Second
+	if !stopped {
+		left -= 20 * time.Second
+	}
+	c.advance(left - time.Second)
+	if isDisconnected(c.asked) {
+		c.t.Fatal("peer disconnected before its timeout")
+	}
+	c.advance(2 * time.Second)
+	if !isDisconnected(c.asked) {
+		c.t.Fatal("peer still connected after its timeout")
+	}
+}
+
+// sendInv has the other peer announce a transaction, which takes the time that
+// calling onView does.
+func (c *clockTest) sendInv(onView func()) {
+	var once sync.Once
+	c.db.onView = func() { once.Do(onView) }
+	msg := wire.NewMsgInv()
+	_ = msg.AddInvVect(wire.NewInvVect(wire.InvTypeTx, &chainhash.Hash{1}))
+	c.sm.QueueInv(msg, c.other)
+	c.sm.SyncPeerID()
+}
+
+// waitingPool returns a memory pool that calls wait the first time it looks up
+// what a transaction spends.
+func (c *clockTest) waitingPool(wait func()) *mempool.TxPool {
+	var once sync.Once
+	return mempool.New(&mempool.Config{
+		ChainParams:  c.params,
+		BestSnapshot: c.sm.chain.BestSnapshot,
+		FetchUtxoView: func(tx *bchutil.Tx) (*blockchain.UtxoViewpoint, error) {
+			once.Do(wait)
+			return c.sm.chain.FetchUtxoView(tx)
+		},
+		Policy: mempool.Policy{MaxTxVersion: 2, AcceptNonStd: true},
+	})
+}
+
+// TestDownloadClockRelay ensures the time the block handler takes for
+// transactions, their announcements and blocks the chain doesn't take from a
+// peer that wasn't asked for them counts for the download timeouts, so that
+// peers can't stretch these.
+func TestDownloadClockRelay(t *testing.T) {
+	tests := []struct {
+		name string
+		send func(c *clockTest, wait func())
+	}{
+		{"inv", func(c *clockTest, wait func()) { c.sendInv(wait) }},
+		{"tx", func(c *clockTest, wait func()) {
+			c.sm.txMemPool = c.waitingPool(wait)
+			tx := anyoneCanSpendTx(wire.OutPoint{Hash: chainhash.Hash{1}},
+				1000)
+			done := make(chan struct{}, 1)
+			c.sm.QueueTx(tx, c.other, done)
+			<-done
+		}},
+		{"unrequested block", func(c *clockTest, wait func()) {
+			var once sync.Once
+			c.db.onView = func() { once.Do(wait) }
+			c.other.SetAllowDirectBlockRelay(true)
+
+			// The block's transactions are not those of its header.
+			block := *c.blocks[0].MsgBlock()
+			block.Header.MerkleRoot = chainhash.Hash{1}
+			solveBlock(&block)
+			done := make(chan struct{}, 1)
+			c.sm.QueueBlock(bchutil.NewBlock(&block), c.other, done)
+			<-done
+		}},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := newClockTest(t)
+			waited := false
+			test.send(c, func() {
+				waited = true
+				c.clock = c.clock.Add(20 * time.Second)
+			})
+			if !waited {
+				t.Fatal("the message was not handled")
+			}
+			c.expectStopped(false)
+		})
+	}
+}
+
+// TestDownloadClockRepeatedBlocks ensures the download clock only stands still
+// for a block that the chain takes, and not when a peer sends it again, or for
+// one that the chain doesn't take although the peer was asked for it.
+func TestDownloadClockRepeatedBlocks(t *testing.T) {
+	h := newRequestTestHarness(t)
+	valid := h.tipBlock(0)
+
+	// The other block has a second coinbase.
+	rejected := *h.tipBlock(1).MsgBlock()
+	coinbase := rejected.Transactions[0].Copy()
+	coinbase.LockTime++
+	rejected.Transactions = []*wire.MsgTx{rejected.Transactions[0], coinbase}
+	merkles := blockchain.BuildMerkleTreeStore(
+		bchutil.NewBlock(&rejected).Transactions())
+	rejected.Header.MerkleRoot = *merkles[len(merkles)-1]
+	solveBlock(&rejected)
+
+	p := h.peer(1)
+	p.SetAllowDirectBlockRelay(true)
+	state := h.sm.peerStates[p]
+	tests := []struct {
+		name               string
+		block              *bchutil.Block
+		requested, stopped bool
+	}{
+		{"rejected", bchutil.NewBlock(&rejected), true, false},
+		{"rejected again", bchutil.NewBlock(&rejected), true, false},
+		{"taken", valid, true, true},
+		{"known", valid, false, false},
+		{"known and requested", valid, true, false},
+	}
+	for _, test := range tests {
+		if test.requested {
+			h.sm.requestBlock(p, state, test.block.Hash(), false)
+		}
+		h.sm.startHandling(true)
+		h.sm.handleBlockMsg(&blockMsg{block: test.block, peer: p,
+			compact: true})
+		if got := h.sm.handling.stopsClock(); got != test.stopped {
+			t.Errorf("%s: clock stopped %v, want %v", test.name, got,
+				test.stopped)
+		}
+		h.sm.stopHandling()
+	}
+	if best := h.sm.chain.BestSnapshot(); best.Hash != *valid.Hash() {
+		t.Fatal("the valid block was not connected")
+	}
+}
+
+// TestDownloadClockStopped ensures the time a submitted block takes, or the
+// sync manager is paused, doesn't count for the download timeouts.
+func TestDownloadClockStopped(t *testing.T) {
+	t.Run("submitted block", func(t *testing.T) {
+		c := newClockTest(t)
+		c.sm.chain.Subscribe(func(n *blockchain.Notification) {
+			if n.Type == blockchain.NTBlockConnected {
+				c.clock = c.clock.Add(5 * time.Minute)
+			}
+		})
+		_, err := c.sm.ProcessBlock(c.blocks[0], blockchain.BFNone)
+		if err != nil {
+			t.Fatal(err)
+		}
+		c.expectStopped(true)
+	})
+	t.Run("paused", func(t *testing.T) {
+		c := newClockTest(t)
+		unpause := c.sm.Pause()
+		c.clock = c.clock.Add(5 * time.Minute)
+		close(unpause)
+		c.sm.SyncPeerID()
+		c.expectStopped(true)
+	})
+}
+
+// TestDownloadClockChainChange ensures the time the block handler waits for an
+// RPC that changes the chain, inside a message that is not a block, doesn't
+// count for the download timeouts, whether the change was under way when the
+// message came or started after it, and neither does the time between messages
+// meanwhile.
+func TestDownloadClockChainChange(t *testing.T) {
+	// invalidate has the tip invalidated, and returns once that is under
+	// way.  The change lasts until release is closed, and done is closed
+	// after it.
+	invalidate := func(c *clockTest) (release, done chan struct{}) {
+		release, done = make(chan struct{}), make(chan struct{})
+		started := make(chan struct{})
+		c.sm.chain.Subscribe(func(n *blockchain.Notification) {
+			if n.Type == blockchain.NTBlockDisconnected {
+				close(started)
+				<-release
+			}
+		})
+		hash := c.tip.BlockHash()
+		go func() {
+			defer close(done)
+			if err := c.sm.chain.InvalidateBlock(&hash); err != nil {
+				c.t.Error(err)
+			}
+		}()
+		<-started
+		return release, done
+	}
+	t.Run("before the message", func(t *testing.T) {
+		c := newClockTest(t)
+		release, done := invalidate(c)
+		handled := false
+		c.sendInv(func() {
+			handled = true
+			c.clock = c.clock.Add(5 * time.Minute)
+		})
+		close(release)
+		<-done
+		if !handled {
+			t.Fatal("the message was not handled")
+		}
+		c.expectStopped(true)
+	})
+	t.Run("during the message", func(t *testing.T) {
+		c := newClockTest(t)
+		var release, done chan struct{}
+		tx := anyoneCanSpendTx(wire.OutPoint{Hash: chainhash.Hash{1}}, 1000)
+		c.sm.txMemPool = c.waitingPool(func() {
+			release, done = invalidate(c)
+			time.Sleep(slowHandling + 500*time.Millisecond)
+			c.clock = c.clock.Add(5 * time.Minute)
+		})
+		handled := make(chan struct{}, 1)
+		c.sm.QueueTx(tx, c.other, handled)
+		<-handled
+		close(release)
+		<-done
+		c.expectStopped(true)
+	})
+	t.Run("between messages", func(t *testing.T) {
+		// The test handles the messages itself.
+		c := newClockTest(t)
+		if err := c.sm.Stop(); err != nil {
+			t.Fatal(err)
+		}
+		c.sm.startHandling(false)
+		c.sm.stopHandling()
+		release, done := invalidate(c)
+		c.clock = c.clock.Add(5 * time.Minute)
+		c.sm.startHandling(false)
+		c.sm.stopHandling()
+		close(release)
+		<-done
+		c.expectStopped(true)
+	})
+}
+
+// TestDownloadClockScan ensures the time the block handler waits for the UTXO
+// cache flush of a scan, inside a message that is not a block, doesn't count
+// for the download timeouts, whether the flush was under way when the message
+// came or started after it.
+func TestDownloadClockScan(t *testing.T) {
+	// scan scans the UTXO set, and returns once the flush before it is under
+	// way.  The flush lasts until release is closed, and done is closed
+	// after the scan.
+	scan := func(c *clockTest) (release, done chan struct{}) {
+		release, done = make(chan struct{}), make(chan struct{})
+		started := make(chan struct{})
+		var once sync.Once
+		c.db.onUpdate = func() {
+			once.Do(func() {
+				close(started)
+				<-release
+			})
+		}
+		go func() {
+			defer close(done)
+			_, err := c.sm.chain.ScanUtxos(&blockchain.UtxoScanFilter{},
+				nil, nil)
+			if err != nil {
+				c.t.Error(err)
+			}
+		}()
+		<-started
+		return release, done
+	}
+	tx := anyoneCanSpendTx(wire.OutPoint{Hash: chainhash.Hash{1}}, 1000)
+	t.Run("before the message", func(t *testing.T) {
+		c := newClockTest(t)
+		var release, done chan struct{}
+		c.sm.txMemPool = c.waitingPool(func() {
+			c.clock = c.clock.Add(5 * time.Minute)
+			close(release)
+		})
+		release, done = scan(c)
+		handled := make(chan struct{}, 1)
+		c.sm.QueueTx(tx, c.other, handled)
+		<-handled
+		<-done
+		c.expectStopped(true)
+	})
+	t.Run("during the message", func(t *testing.T) {
+		c := newClockTest(t)
+		var done chan struct{}
+		c.sm.txMemPool = c.waitingPool(func() {
+			var release chan struct{}
+			release, done = scan(c)
+			time.Sleep(slowHandling + 500*time.Millisecond)
+			c.clock = c.clock.Add(5 * time.Minute)
+			close(release)
+		})
+		handled := make(chan struct{}, 1)
+		c.sm.QueueTx(tx, c.other, handled)
+		<-handled
+		<-done
+		c.expectStopped(true)
+	})
 }
 
 // TestValidBlockRequestsCounted ensures a block request keeps whether the

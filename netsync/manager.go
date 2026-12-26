@@ -301,11 +301,12 @@ type SyncManager struct {
 	// timeNow is the clock requests are timed with.
 	timeNow func() time.Time
 
-	// handlingSince is when the block handler started on what it handles
-	// now, zero while it waits, and handlingTime is how long it took for
-	// everything before.  The block downloads are not timed meanwhile.
-	handlingSince time.Time
-	handlingTime  time.Duration
+	// handling is what the block handler handles now, nil while it waits,
+	// which it does since idleSince.  stoppedTime is how long the clock
+	// block downloads are timed with stood still before.
+	handling    *handling
+	idleSince   time.Time
+	stoppedTime time.Duration
 
 	// The following fields are used for headers-first mode.
 	headersFirstMode bool
@@ -1029,7 +1030,14 @@ func (sm *SyncManager) handleBlockMsg(bmsg *blockMsg) {
 
 	// Process the block to include validation, best chain selection, orphan
 	// handling, etc.
+	hadBlock, _, _ := sm.chain.BlockValidity(blockHash)
 	_, isOrphan, err := sm.chain.ProcessBlock(bmsg.block, behaviorFlags)
+
+	// A peer can send a block again and again that the chain has already or
+	// doesn't take, which must not stretch download timeouts.
+	if known, _, _ := sm.chain.BlockValidity(blockHash); hadBlock || !known {
+		sm.countHandling()
+	}
 	var rerr blockchain.RuleError
 	if errors.As(err, &rerr) && rerr.ErrorCode == blockchain.ErrUnrequestedBlock {
 		log.Debugf("Ignoring block %v from %s: %v", blockHash, peer,
@@ -2013,13 +2021,18 @@ out:
 		sm.stopHandling()
 		select {
 		case <-ticker.C:
-			sm.startHandling()
+			sm.startHandling(false)
 			sm.handleCheckSyncPeer()
 		case <-requestTicker.C:
-			sm.startHandling()
+			sm.startHandling(false)
 			sm.handleRequestTimeouts()
 		case m := <-sm.msgChan:
-			sm.startHandling()
+			switch m.(type) {
+			case *blockMsg, processBlockMsg, pauseMsg:
+				sm.startHandling(true)
+			default:
+				sm.startHandling(false)
+			}
 			switch msg := m.(type) {
 			case *newPeerMsg:
 				sm.handleNewPeerMsg(msg.peer)
