@@ -57,7 +57,8 @@ func activationReorgChain(t *testing.T, params *chaincfg.Params) *BlockChain {
 // schedule has 0.1.  b21 has 1, b22 has 1.78 and b23 has 0.16, as the parents of
 // the last two are ahead of schedule.  So b22 moves the chain to branch B, with
 // 2.78 since the fork against the 1.1 of a22, and a41 moves it back, with 3.0
-// against the 2.94 of b23.
+// against the 2.94 of b23.  Two more branches fork off after a29, whose block 30
+// spends an output of block 21 a block too early.
 func TestReorgAcrossActivationHeights(t *testing.T) {
 	const (
 		anchorBits = 0x1f07ffff
@@ -272,12 +273,39 @@ func TestReorgAcrossActivationHeights(t *testing.T) {
 
 	// Extend branch A until it has more work.  The spends of outputs of
 	// block 21 are valid from block 31 on, 10 blocks of 60 ticks later.
-	for h := int64(23); h <= 41; h++ {
+	extendA := func(branch []*bchutil.Block, txs ...*wire.MsgTx) *bchutil.Block {
+		t.Helper()
+		h := int64(len(branch))
+		return build(branch[h-1], timeA+60*(h-21), bitsA60, 5*coin, txs...)
+	}
+	for h := 23; h <= 41; h++ {
+		if h == 30 {
+			// In block 30 the outputs are 9 blocks of 60 ticks old.
+			// It is only connected once its branch has more work, and
+			// then the chain stays on branch B.
+			for _, early := range []struct {
+				tx   *wire.MsgTx
+				code ErrorCode
+			}{
+				{spendCoinbase(a[21], 3), ErrImmatureSpend},
+				{lockTx, ErrUnfinalizedTx},
+			} {
+				bad := append(slices.Clone(a), extendA(a, early.tx))
+				for len(bad) < 41 {
+					accept(chain, last(bad), false)
+					bad = append(bad, extendA(bad))
+				}
+				accept(chain, last(bad), false)
+				reject(extendA(bad), early.code)
+				note(bad[30:]...)
+				checkTip(b, 22*600+60, 22)
+			}
+		}
 		var txs []*wire.MsgTx
 		if h == 31 {
 			txs = append(txs, lockTx, spendCoinbase(a[21], 3))
 		}
-		block := build(a[h-1], timeA+60*(h-21), bitsA60, 5*coin, txs...)
+		block := extendA(a, txs...)
 		a = append(a, block)
 		note(block)
 		accept(chain, block, h == 41)
