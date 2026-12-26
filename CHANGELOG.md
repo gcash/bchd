@@ -4,7 +4,7 @@ All notable user-visible changes to [bchd](https://github.com/gcash/bchd), a ful
 
 bchd forked from [btcd](https://github.com/btcsuite/btcd) 0.12.x. The original btcd changelog (0.3.0-alpha through 0.12.0) is preserved unchanged at the bottom of this file under **Legacy btcd changelog (pre-fork)**.
 
-## Unreleased
+## 0.23.0 (unreleased)
 
 This release implements 1-minute blocks for the May 2027 upgrade (CHIP-2025-03 v1.3.1), adds automatic deep-reorg block parking (`parkblock`, `unparkblock`, `--noparkdeepreorg`, `--noautomaticunparking`), keeps the websocket notifications from missing a transaction that spends an output created later in the same block, sends a block's transactions parents first, lets mobile wallets ask for the mempool each time they start or wake, which costs the node a filter build only when the mempool changed, keeps `invalidateblock`, `reconsiderblock` and `finalizeblock` from deadlocking the node, and adds `getbcmridentity`, which answers for a BCMR identity, a token's or any other with a publication on chain, from an index of their authchains.
 
