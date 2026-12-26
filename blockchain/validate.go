@@ -1460,8 +1460,9 @@ func (b *BlockChain) checkConnectBlock(node *blockNode, block *bchutil.Block, vi
 	enforceBIP0016 := node.timestamp >= txscript.Bip16Activation.Unix() ||
 		magneticAnomalyActive
 
-	// Blocks created after the BIP0016 activation time need to have the
-	// pay-to-script-hash checks enabled.
+	// The flags of the upgrades are those every block after the parent
+	// gets.  Blocks created after the BIP0016 activation time need to have
+	// the pay-to-script-hash checks enabled.
 	scriptFlags := b.nextBlockScriptFlags(node.parent)
 	if enforceBIP0016 {
 		scriptFlags |= txscript.ScriptBip16

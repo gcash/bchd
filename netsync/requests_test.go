@@ -1184,9 +1184,10 @@ func TestDownloadClockChainChange(t *testing.T) {
 	invalidate := func(c *clockTest) (release, done chan struct{}) {
 		release, done = make(chan struct{}), make(chan struct{})
 		started := make(chan struct{})
+		var once sync.Once
 		c.sm.chain.Subscribe(func(n *blockchain.Notification) {
 			if n.Type == blockchain.NTBlockDisconnected {
-				close(started)
+				once.Do(func() { close(started) })
 				<-release
 			}
 		})
