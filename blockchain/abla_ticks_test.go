@@ -223,7 +223,9 @@ func TestABLATicksConfigs(t *testing.T) {
 // TestABLANetworkConfigs ensures the ABLA parameters of each network are those
 // of its configuration in the CHIP-2025-03 vectors, with the rates that the
 // vectors give for all of them.  BCHD has no scalenet, and no vectors have
-// simnet.
+// simnet.  The vectors don't have N0, the height of the May 2024 upgrade, after
+// which the limit starts to adjust.  The size is fixed on the test networks 3
+// and 4, so mainnet's changes nothing there.
 func TestABLANetworkConfigs(t *testing.T) {
 	v := loadChipABLAVectors(t)
 	networks := map[string]*chaincfg.Params{
@@ -232,6 +234,13 @@ func TestABLANetworkConfigs(t *testing.T) {
 		"testnet4": &chaincfg.TestNet4Params,
 		"chipnet":  &chaincfg.ChipNetParams,
 		"regtest":  &chaincfg.RegressionNetParams,
+	}
+	n0 := map[string]uint64{
+		"mainnet":  845890,
+		"testnet3": 845890,
+		"testnet4": 845890,
+		"chipnet":  174519,
+		"regtest":  0,
 	}
 	var checked int
 	for _, c := range v.Configs {
@@ -242,7 +251,7 @@ func TestABLANetworkConfigs(t *testing.T) {
 		want := chaincfg.ABLAConstants{
 			Epsilon0:        uint64(c.Epsilon0),
 			Beta0:           uint64(c.Beta0),
-			N0:              params.ABLAConfig.N0,
+			N0:              n0[c.Name],
 			GammaReciprocal: uint64(v.Constants["gammaReciprocal"]),
 			ZetaXB7:         uint64(v.Constants["zeta_xB7"]),
 			ThetaReciprocal: uint64(v.Constants["thetaReciprocal"]),
