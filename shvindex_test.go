@@ -12,6 +12,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"sync"
 	"sync/atomic"
@@ -1078,5 +1079,28 @@ func TestSHVIndexRetriesBounded(t *testing.T) {
 		}
 	case <-time.After(10 * time.Second):
 		t.Fatal("request kept retrying")
+	}
+}
+
+// TestSHVIndexGrowHeadroom ensures the index makes room past the tip when it
+// builds, so the next block appends without copying the MMR, which it did for
+// the first block after every build.
+func TestSHVIndexGrowHeadroom(t *testing.T) {
+	quietSHVLog(t)
+	// 2051 blocks have 2048 internal nodes, which fill whole pages, and
+	// the next block merges twice.
+	chain := newReorgSHVChain(2051)
+	x, err := newSHVIndex(chain)
+	if err != nil {
+		t.Fatal(err)
+	}
+	leaf := chainhash.Hash{1}
+	var before, after runtime.MemStats
+	runtime.ReadMemStats(&before)
+	x.mmr.Append(&leaf, &x.tip)
+	runtime.ReadMemStats(&after)
+	if allocs := after.Mallocs - before.Mallocs; allocs != 0 {
+		t.Fatalf("appending after a build made %d allocations, want 0",
+			allocs)
 	}
 }

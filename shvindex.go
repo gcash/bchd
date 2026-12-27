@@ -32,6 +32,11 @@ const (
 	// block hash.
 	shvNotifyWaitAttempts = 50
 
+	// shvGrowHeadroom is how many blocks past the tip the SHV index makes
+	// room for when it builds, about 512 KB, so that the blocks connected
+	// after a build append without copying the MMR, about 30 MB on mainnet.
+	shvGrowHeadroom = 1 << 14
+
 	// shvMaxAttempts bounds the attempts a request makes to answer while
 	// the chain changes, about a second in all, after which it fails.
 	shvMaxAttempts = 100
@@ -132,7 +137,8 @@ func (x *shvIndex) syncLocked() error {
 	if x.mmr.LeafCount() == 0 || !x.chain.MainChainHasBlock(&x.tip) {
 		_ = x.mmr.Truncate(0)
 	}
-	x.mmr.Grow(uint64(max(x.chain.BestSnapshot().Height, 0)) + 1)
+	x.mmr.Grow(uint64(max(x.chain.BestSnapshot().Height, 0)) + 1 +
+		shvGrowHeadroom)
 
 	// The hashes are read in batches until the chain runs out.
 	for {
