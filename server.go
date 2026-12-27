@@ -1927,16 +1927,36 @@ func (sp *serverPeer) OnGetCFRange(_ *peer.Peer, msg *wire.MsgGetCFRange) {
 		return
 	}
 
+	// A range too large for one message is not answered. The peer asks
+	// again with a longer prefix, which splits it.
+	maxPayload := (&wire.MsgCFRange{}).MaxPayloadLength(sp.ProtocolVersion())
+	reply := newCFRangeReply(msg, r, uint64(maxPayload))
+	if reply == nil {
+		peerLog.Debugf("Ignoring getcfrange from %s: %d leaves with the "+
+			"prefix do not fit a message", sp, len(r.Run))
+		return
+	}
+
+	// Wait for the reply to be sent before handling anything else from
+	// the peer, so that each peer has at most one reply queued.
+	done := make(chan struct{}, 1)
+	sp.QueueMessage(reply, done)
+	<-done
+}
+
+// newCFRangeReply returns the cfrange message that answers msg with the range
+// r, or nil when it would be larger than maxPayload.  Its size is known from
+// the number of leaves, so a range too large is refused before its leaves are
+// copied, which for a whole tree of a large block would be tens of MB.
+func newCFRangeReply(msg *wire.MsgGetCFRange, r *builder.ScriptRange,
+	maxPayload uint64) *wire.MsgCFRange {
+
 	reply := &wire.MsgCFRange{
 		FilterType: msg.FilterType,
 		BlockHash:  msg.BlockHash,
 		LeafCount:  r.Count,
 		FirstIndex: r.First,
-		Leaves:     make([]wire.CFLeaf, 0, len(r.Run)),
 		Hashes:     r.Hashes,
-	}
-	for i := range r.Run {
-		reply.Leaves = append(reply.Leaves, wire.CFLeaf(r.Run[i].Bytes()))
 	}
 	if r.Before != nil {
 		before := wire.CFLeaf(r.Before.Bytes())
@@ -1946,19 +1966,17 @@ func (sp *serverPeer) OnGetCFRange(_ *peer.Peer, msg *wire.MsgGetCFRange) {
 		after := wire.CFLeaf(r.After.Bytes())
 		reply.After = &after
 	}
-
-	// A range too large for one message is not answered. The peer asks
-	// again with a longer prefix, which splits it.
-	if uint64(reply.SerializeSize()) > uint64(reply.MaxPayloadLength(sp.ProtocolVersion())) {
-		peerLog.Debugf("Ignoring getcfrange from %s: %d leaves with the "+
-			"prefix do not fit a message", sp, len(r.Run))
-		return
+	size := uint64(reply.SerializeSize()) - uint64(wire.VarIntSerializeSize(0)) +
+		uint64(wire.VarIntSerializeSize(uint64(len(r.Run)))) +
+		uint64(len(r.Run))*wire.CFLeafSize
+	if size > maxPayload {
+		return nil
 	}
-	// Wait for the reply to be sent before handling anything else from
-	// the peer, so that each peer has at most one reply queued.
-	done := make(chan struct{}, 1)
-	sp.QueueMessage(reply, done)
-	<-done
+	reply.Leaves = make([]wire.CFLeaf, 0, len(r.Run))
+	for i := range r.Run {
+		reply.Leaves = append(reply.Leaves, wire.CFLeaf(r.Run[i].Bytes()))
+	}
+	return reply
 }
 
 // OnGetCFProof is invoked when a peer receives a getcfproof bitcoin message.

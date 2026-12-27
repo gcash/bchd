@@ -646,3 +646,47 @@ func TestCFProofSpentOutputBanScore(t *testing.T) {
 		}
 	}
 }
+
+// TestNewCFRangeReplySize checks that newCFRangeReply refuses a range whose
+// reply would be larger than the limit, which it sizes before copying the
+// leaves, and answers one that fits exactly with the range's leaves.
+func TestNewCFRangeReplySize(t *testing.T) {
+	leaves := make([]builder.ScriptLeaf, 300)
+	for i := range leaves {
+		leaves[i].Key[0] = byte(i >> 8)
+		leaves[i].Key[1] = byte(i)
+		leaves[i].TxIndex = uint32(i)
+	}
+	tree := builder.NewScriptTree(leaves)
+	msg := &wire.MsgGetCFRange{FilterType: wire.GCSFilterScripts}
+	for _, test := range []struct {
+		prefix byte
+		bits   uint16
+	}{{0, 0}, {0x01, 8}, {0x80, 1}} {
+		msg.Prefix = [32]byte{test.prefix}
+		msg.PrefixBits = test.bits
+		r, err := tree.Range(&msg.Prefix, msg.PrefixBits)
+		if err != nil {
+			t.Fatal(err)
+		}
+		full := newCFRangeReply(msg, r, 1<<40)
+		if full == nil || len(full.Leaves) != len(r.Run) {
+			t.Fatalf("prefix %x/%d: no full reply", test.prefix, test.bits)
+		}
+		for i := range r.Run {
+			if full.Leaves[i] != wire.CFLeaf(r.Run[i].Bytes()) {
+				t.Fatalf("prefix %x/%d: leaf %d differs", test.prefix,
+					test.bits, i)
+			}
+		}
+		size := uint64(full.SerializeSize())
+		if got := newCFRangeReply(msg, r, size); got == nil {
+			t.Fatalf("prefix %x/%d: a reply of exactly %d bytes was refused",
+				test.prefix, test.bits, size)
+		}
+		if got := newCFRangeReply(msg, r, size-1); got != nil {
+			t.Fatalf("prefix %x/%d: a reply of %d bytes was given under a "+
+				"limit of %d", test.prefix, test.bits, size, size-1)
+		}
+	}
+}
