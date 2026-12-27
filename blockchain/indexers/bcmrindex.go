@@ -176,13 +176,21 @@ type BcmrIndex struct {
 	// from.
 	chain bcmrChain
 
-	// mtx protects heads.
+	// mtx protects heads, headsTip and headsKnown.
 	mtx sync.Mutex
 
 	// heads holds what the bucket bcmrHeads holds, so that connecting a
 	// block finds the inputs that spend an identity output without reading
 	// the database for each input.
 	heads map[chainhash.Hash]uint64
+
+	// headsTip is the index tip that heads is of, when headsKnown is set.
+	// Connecting or disconnecting a block changes heads before the
+	// database transaction commits, and the transaction can fail after
+	// that, so heads is read again from the bucket when the tip the
+	// database holds isn't headsTip.
+	headsTip   chainhash.Hash
+	headsKnown bool
 
 	// cache keeps the segments and suffixes that queries read, so that
 	// queries for identities whose authchains run through many segments
@@ -278,26 +286,57 @@ func (idx *BcmrIndex) Init() error {
 	idx.mtx.Lock()
 	defer idx.mtx.Unlock()
 
-	heads := make(map[chainhash.Hash]uint64)
-	err = idx.db.View(func(dbTx database.Tx) error {
-		w, err := newBcmrWriter(dbTx)
+	return idx.db.View(func(dbTx database.Tx) error {
+		idx.headsKnown = false
+		return idx.loadHeadsLocked(dbTx)
+	})
+}
+
+// loadHeadsLocked reads the heads from the bucket in dbTx, of the index tip
+// that dbTx holds, unless heads is already of that tip.
+//
+// This function MUST be called with the index lock held.
+func (idx *BcmrIndex) loadHeadsLocked(dbTx database.Tx) error {
+	// An index the manager hasn't stored a tip for yet, as only tests have,
+	// is at the zero hash.
+	var tip chainhash.Hash
+	if tips := dbTx.Metadata().Bucket(indexTipsBucketName); tips != nil &&
+		tips.Get(bcmrIndexKey) != nil {
+
+		stored, _, err := dbFetchIndexerTip(dbTx, bcmrIndexKey)
 		if err != nil {
 			return err
 		}
-		return w.buckets[bcmrHeads].ForEach(func(k, v []byte) error {
-			if len(k) != chainhash.HashSize || len(v) != 8 {
-				return errDeserialize("BCMR head has the wrong size")
-			}
-			var head chainhash.Hash
-			copy(head[:], k)
-			heads[head] = binary.BigEndian.Uint64(v)
-			return nil
-		})
+		tip = *stored
+	}
+	if idx.headsKnown && tip == idx.headsTip {
+		return nil
+	}
+	if idx.headsKnown {
+		log.Infof("Reading the authheads of the %s again, as the change "+
+			"to it at %v wasn't stored", bcmrIndexName, idx.headsTip)
+	}
+
+	w, err := newBcmrWriter(dbTx)
+	if err != nil {
+		return err
+	}
+	heads := make(map[chainhash.Hash]uint64)
+	err = w.buckets[bcmrHeads].ForEach(func(k, v []byte) error {
+		if len(k) != chainhash.HashSize || len(v) != 8 {
+			return errDeserialize("BCMR head has the wrong size")
+		}
+		var head chainhash.Hash
+		copy(head[:], k)
+		heads[head] = binary.BigEndian.Uint64(v)
+		return nil
 	})
 	if err != nil {
 		return err
 	}
 	idx.heads = heads
+	idx.headsTip = tip
+	idx.headsKnown = true
 	return nil
 }
 
@@ -336,6 +375,7 @@ func (idx *BcmrIndex) Migrate(db database.DB, interrupt <-chan struct{}) error {
 	}
 	idx.mtx.Lock()
 	idx.heads = make(map[chainhash.Hash]uint64)
+	idx.headsKnown = false
 	idx.mtx.Unlock()
 	return nil
 }
@@ -370,6 +410,20 @@ func (idx *BcmrIndex) ConnectBlock(dbTx database.Tx, block *bchutil.Block,
 
 	idx.mtx.Lock()
 	defer idx.mtx.Unlock()
+
+	if err := idx.loadHeadsLocked(dbTx); err != nil {
+		return err
+	}
+	err := idx.connectBlockLocked(dbTx, block, stxos)
+	idx.headsTip = *block.Hash()
+	return err
+}
+
+// connectBlockLocked connects a block as ConnectBlock does.
+//
+// This function MUST be called with the index lock held.
+func (idx *BcmrIndex) connectBlockLocked(dbTx database.Tx, block *bchutil.Block,
+	stxos []blockchain.SpentTxOut) error {
 
 	if err := pruneBcmrUndo(dbTx, block.Height()); err != nil {
 		return err
@@ -463,6 +517,18 @@ func (idx *BcmrIndex) DisconnectBlock(dbTx database.Tx, block *bchutil.Block,
 	idx.mtx.Lock()
 	defer idx.mtx.Unlock()
 
+	if err := idx.loadHeadsLocked(dbTx); err != nil {
+		return err
+	}
+	err := idx.disconnectBlockLocked(dbTx, block)
+	idx.headsTip = block.MsgBlock().Header.PrevBlock
+	return err
+}
+
+// disconnectBlockLocked disconnects a block as DisconnectBlock does.
+//
+// This function MUST be called with the index lock held.
+func (idx *BcmrIndex) disconnectBlockLocked(dbTx database.Tx, block *bchutil.Block) error {
 	w, err := newBcmrWriter(dbTx)
 	if err != nil {
 		return err
