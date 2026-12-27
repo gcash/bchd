@@ -855,6 +855,45 @@ func TestDeadSyncPeerReplaced(t *testing.T) {
 	}
 }
 
+// TestSyncPeerReplacedKeepsRequests ensures replacing a quiet sync peer while
+// the chain is current keeps the blocks requested of the peers, which are all
+// still connected.  A sync peer that got each block from this node doesn't
+// announce it back, so it was replaced every few minutes, and each time every
+// request was forgotten.
+func TestSyncPeerReplacedKeepsRequests(t *testing.T) {
+	h := newRequestTestHarness(t)
+	a, b := h.peer(1), h.peer(2)
+	h.setQuietSyncPeer(a, b)
+	h.extendTip(1)
+	b.UpdateLastBlockHeight(h.sm.chain.BestSnapshot().Height)
+
+	hash := chainhash.Hash{0xbb}
+	h.sm.requestedBlocks[hash] = b
+	h.sm.validBlockRequests[hash] = struct{}{}
+	h.sm.blockAnnouncers[hash] = []*peerpkg.Peer{a, b}
+	h.sm.peerStates[b].blocksInFlight[hash] = struct{}{}
+	h.sm.peerStates[b].validBlocksInFlight = 1
+
+	h.clock = h.clock.Add(maxLastBlockTime + time.Second)
+	h.sm.handleCheckSyncPeer()
+	if h.sm.syncPeer.Load() != b {
+		t.Fatal("the quiet sync peer was not replaced")
+	}
+	if !h.requested(hash) {
+		t.Fatal("the requested block was forgotten")
+	}
+	if _, ok := h.sm.validBlockRequests[hash]; !ok {
+		t.Fatal("the valid block request was forgotten")
+	}
+	if len(h.sm.blockAnnouncers[hash]) != 2 {
+		t.Fatal("the block's announcers were forgotten")
+	}
+	state := h.sm.peerStates[b]
+	if _, ok := state.blocksInFlight[hash]; !ok || state.validBlocksInFlight != 1 {
+		t.Fatal("the block in flight was forgotten")
+	}
+}
+
 // TestAnnouncingSyncPeerBehindKept ensures a sync peer behind the tip that
 // keeps announcing blocks is kept while the chain is current, though another
 // peer is at the tip: a peer that got each block from this node doesn't

@@ -474,13 +474,18 @@ func (sm *SyncManager) startSync() {
 		// Clear the requestedBlocks if the sync peer changes, otherwise
 		// we may ignore blocks we need that the last sync peer failed
 		// to send.  The peers may still send the blocks they were asked
-		// for.
-		sm.requestedBlocks = make(map[chainhash.Hash]*peerpkg.Peer)
-		sm.validBlockRequests = make(map[chainhash.Hash]struct{})
-		sm.blockAnnouncers = make(map[chainhash.Hash][]*peerpkg.Peer)
-		for _, state := range sm.peerStates {
-			state.blocksInFlight = make(map[chainhash.Hash]struct{})
-			state.validBlocksInFlight = 0
+		// for.  A quiet sync peer replaced while current is still
+		// connected, as are the peers blocks were asked of, so their
+		// requests are kept.
+		replacing := sm.replacedSyncPeer != nil
+		if !replacing {
+			sm.requestedBlocks = make(map[chainhash.Hash]*peerpkg.Peer)
+			sm.validBlockRequests = make(map[chainhash.Hash]struct{})
+			sm.blockAnnouncers = make(map[chainhash.Hash][]*peerpkg.Peer)
+			for _, state := range sm.peerStates {
+				state.blocksInFlight = make(map[chainhash.Hash]struct{})
+				state.validBlocksInFlight = 0
+			}
 		}
 
 		locator, err := sm.chain.LatestBlockLocator()
@@ -490,8 +495,13 @@ func (sm *SyncManager) startSync() {
 			return
 		}
 
-		log.Infof("Syncing to block height %d from peer %v",
-			bestPeer.LastBlock(), bestPeer.Addr())
+		if replacing {
+			log.Debugf("Syncing to block height %d from peer %v",
+				bestPeer.LastBlock(), bestPeer.Addr())
+		} else {
+			log.Infof("Syncing to block height %d from peer %v",
+				bestPeer.LastBlock(), bestPeer.Addr())
+		}
 
 		// When the current height is less than a known checkpoint we
 		// can use block headers to learn about which blocks comprise
@@ -729,10 +739,11 @@ func (sm *SyncManager) otherSyncCandidateAt(height int32) bool {
 }
 
 // replaceSyncPeer selects a sync peer other than the current one, which stays
-// connected as an ordinary peer.
+// connected as an ordinary peer.  The blocks requested of any peer stay
+// requested, since the peers they were asked of are still connected.
 func (sm *SyncManager) replaceSyncPeer() {
 	old := sm.syncPeer.Load()
-	log.Infof("Replacing sync peer %v, which has announced no block for %v",
+	log.Debugf("Replacing sync peer %v, which has announced no block for %v",
 		old, maxLastBlockTime)
 	old.SetSyncPeer(false)
 	sm.replacedSyncPeer = old
