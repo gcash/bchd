@@ -373,8 +373,8 @@ var helpDescsEnUS = map[string]string{
 
 	// GetBlockVerboseResult help.
 	"getblockverboseresult-hash":                "The hash of the block (same as provided)",
-	"getblockverboseresult-confirmations":       "The number of confirmations",
-	"getblockverboseresult-confirmations_ticks": "The confirmations in ticks (seconds): the sum of the target intervals of the block and of the blocks after it up to the tip",
+	"getblockverboseresult-confirmations":       "The number of confirmations, or -1 if the block is not in the main chain",
+	"getblockverboseresult-confirmations_ticks": "The confirmations in ticks (seconds): the sum of the target intervals of the block and of the blocks after it up to the tip, or -1 if the block is not in the main chain",
 	"getblockverboseresult-ticks":               "The ticks (seconds) of the block: the sum of the target intervals of the blocks up to and including it",
 	"getblockverboseresult-target_time":         "The target time in seconds for this block",
 	"getblockverboseresult-next_target_time":    "The target time in seconds for the next block",
@@ -393,14 +393,14 @@ var helpDescsEnUS = map[string]string{
 	"getblockverboseresult-chainwork":           "The expected number of hashes needed to produce the chain up to and including the block, as 64 hexadecimal digits",
 	"getblockverboseresult-nTx":                 "The number of transactions in the block",
 	"getblockverboseresult-previousblockhash":   "The hash of the previous block",
-	"getblockverboseresult-nextblockhash":       "The hash of the next block (only if there is one)",
+	"getblockverboseresult-nextblockhash":       "The hash of the next block in the main chain (only if there is one)",
 	"getblockverboseresult-strippedsize":        "Always 0, as Bitcoin Cash blocks have no witness data",
 	"getblockverboseresult-shvroot":             "The root of the Simplified Header Verification commitment at the block's height, as getshv gives it (only if SHV is enabled)",
 
 	// GetBlockVerboseTxResult help.
 	"getblockverbosetxresult-hash":                "The hash of the block (same as provided)",
-	"getblockverbosetxresult-confirmations":       "The number of confirmations",
-	"getblockverbosetxresult-confirmations_ticks": "The confirmations in ticks (seconds): the sum of the target intervals of the block and of the blocks after it up to the tip",
+	"getblockverbosetxresult-confirmations":       "The number of confirmations, or -1 if the block is not in the main chain",
+	"getblockverbosetxresult-confirmations_ticks": "The confirmations in ticks (seconds): the sum of the target intervals of the block and of the blocks after it up to the tip, or -1 if the block is not in the main chain",
 	"getblockverbosetxresult-ticks":               "The ticks (seconds) of the block: the sum of the target intervals of the blocks up to and including it",
 	"getblockverbosetxresult-target_time":         "The target time in seconds for this block",
 	"getblockverbosetxresult-next_target_time":    "The target time in seconds for the next block",
@@ -419,7 +419,7 @@ var helpDescsEnUS = map[string]string{
 	"getblockverbosetxresult-chainwork":           "The expected number of hashes needed to produce the chain up to and including the block, as 64 hexadecimal digits",
 	"getblockverbosetxresult-nTx":                 "The number of transactions in the block",
 	"getblockverbosetxresult-previousblockhash":   "The hash of the previous block",
-	"getblockverbosetxresult-nextblockhash":       "The hash of the next block (only if there is one)",
+	"getblockverbosetxresult-nextblockhash":       "The hash of the next block in the main chain (only if there is one)",
 	"getblockverbosetxresult-shvroot":             "The root of the Simplified Header Verification commitment at the block's height, as getshv gives it (only if SHV is enabled)",
 
 	// GetBlockCountCmd help.
@@ -441,8 +441,8 @@ var helpDescsEnUS = map[string]string{
 
 	// GetBlockHeaderVerboseResult help.
 	"getblockheaderverboseresult-hash":                "The hash of the block (same as provided)",
-	"getblockheaderverboseresult-confirmations":       "The number of confirmations",
-	"getblockheaderverboseresult-confirmations_ticks": "The confirmations in ticks (seconds): the sum of the target intervals of the block and of the blocks after it up to the tip",
+	"getblockheaderverboseresult-confirmations":       "The number of confirmations, or -1 if the block is not in the main chain",
+	"getblockheaderverboseresult-confirmations_ticks": "The confirmations in ticks (seconds): the sum of the target intervals of the block and of the blocks after it up to the tip, or -1 if the block is not in the main chain",
 	"getblockheaderverboseresult-ticks":               "The ticks (seconds) of the block: the sum of the target intervals of the blocks up to and including it",
 	"getblockheaderverboseresult-target_time":         "The target time in seconds for this block",
 	"getblockheaderverboseresult-next_target_time":    "The target time in seconds for the next block",
@@ -458,7 +458,7 @@ var helpDescsEnUS = map[string]string{
 	"getblockheaderverboseresult-chainwork":           "The expected number of hashes needed to produce the chain up to and including the block, as 64 hexadecimal digits",
 	"getblockheaderverboseresult-nTx":                 "The number of transactions in the block, or 0 when the node doesn't have the block's data, as for a pruned block",
 	"getblockheaderverboseresult-previousblockhash":   "The hash of the previous block",
-	"getblockheaderverboseresult-nextblockhash":       "The hash of the next block (only if there is one)",
+	"getblockheaderverboseresult-nextblockhash":       "The hash of the next block in the main chain (only if there is one)",
 	"getblockheaderverboseresult-shvroot":             "The root of the Simplified Header Verification commitment at the block's height, as getshv gives it (only if SHV is enabled)",
 
 	// GetBlockStatsCmd help.

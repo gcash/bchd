@@ -2102,20 +2102,6 @@ func chainWorkHex(work *big.Int) string {
 	return fmt.Sprintf("%064x", work)
 }
 
-// blockIndexFields returns the median time past of the block with the passed
-// hash and the work of its chain, as BCHN reads them from its block index.
-func blockIndexFields(chain *blockchain.BlockChain, hash *chainhash.Hash) (int64, string, error) {
-	medianTime, err := chain.MedianTimeByHash(hash)
-	if err != nil {
-		return 0, "", err
-	}
-	work, err := chain.ChainWorkByHash(hash)
-	if err != nil {
-		return 0, "", err
-	}
-	return medianTime.Unix(), chainWorkHex(work), nil
-}
-
 // fetchBlockTxCount returns the number of transactions of the stored block
 // with the passed hash, which follows the header in the stored block, so that
 // the rest of the block isn't read.
@@ -2140,10 +2126,18 @@ func fetchBlockTxCount(db database.DB, hash *chainhash.Hash) (uint64, error) {
 func handleGetBlock(s *rpcServer, cmd interface{}, closeNotifier <-chan struct{}) (interface{}, error) {
 	c := cmd.(*btcjson.GetBlockCmd)
 
-	// Load the raw block bytes from the database.
+	// Load the raw block bytes from the database.  A block off the main
+	// chain is given too, as in BCHN.
 	hash, err := chainhash.NewHashFromStr(c.Hash)
 	if err != nil {
 		return nil, rpcDecodeHexError(c.Hash)
+	}
+	info, err := s.cfg.Chain.BlockInfoByHash(hash)
+	if err != nil {
+		return nil, &btcjson.RPCError{
+			Code:    btcjson.ErrRPCBlockNotFound,
+			Message: "Block not found",
+		}
 	}
 	var blkBytes []byte
 	err = s.cfg.DB.View(func(dbTx database.Tx) error {
@@ -2152,10 +2146,7 @@ func handleGetBlock(s *rpcServer, cmd interface{}, closeNotifier <-chan struct{}
 		return err
 	})
 	if err != nil {
-		return nil, &btcjson.RPCError{
-			Code:    btcjson.ErrRPCBlockNotFound,
-			Message: "Block not found",
-		}
+		return nil, blockDataError(s.cfg.Chain, info)
 	}
 
 	// When the verbose flag isn't set, return the serialized block as a hex-encoded string.
@@ -2172,35 +2163,7 @@ func handleGetBlock(s *rpcServer, cmd interface{}, closeNotifier <-chan struct{}
 		return nil, internalRPCError(err.Error(), context)
 	}
 
-	// Get the block height from chain.
-	blockHeight, err := s.cfg.Chain.BlockHeightByHash(hash)
-	if err != nil {
-		context := "Failed to obtain block height"
-		return nil, internalRPCError(err.Error(), context)
-	}
-	blk.SetHeight(blockHeight)
-	ticks, err := s.cfg.Chain.BlockTicksByHash(hash)
-	if err != nil {
-		return nil, blockTicksError(err)
-	}
-	best := s.cfg.Chain.BestSnapshot()
-
-	// Get next block hash unless there are none.
-	var nextHashString string
-	if blockHeight < best.Height {
-		nextHash, err := s.cfg.Chain.BlockHashByHeight(blockHeight + 1)
-		if err != nil {
-			context := "No next block"
-			return nil, internalRPCError(err.Error(), context)
-		}
-		nextHashString = nextHash.String()
-	}
-
-	medianTime, chainWork, err := blockIndexFields(s.cfg.Chain, hash)
-	if err != nil {
-		context := "Failed to obtain block index fields"
-		return nil, internalRPCError(err.Error(), context)
-	}
+	blk.SetHeight(info.Height)
 
 	params := s.cfg.ChainParams
 	blockHeader := &blk.MsgBlock().Header
@@ -2212,20 +2175,20 @@ func handleGetBlock(s *rpcServer, cmd interface{}, closeNotifier <-chan struct{}
 		PreviousHash:       blockHeader.PrevBlock.String(),
 		Nonce:              blockHeader.Nonce,
 		Time:               blockHeader.Timestamp.Unix(),
-		MedianTime:         medianTime,
-		Confirmations:      int64(1 + best.Height - blockHeight),
-		ConfirmationsTicks: best.Ticks - ticks.Ticks + ticks.Interval,
-		Height:             int64(blockHeight),
-		Ticks:              ticks.Ticks,
+		MedianTime:         info.MedianTime.Unix(),
+		Confirmations:      int64(info.Confirmations),
+		ConfirmationsTicks: info.ConfirmationsTicks,
+		Height:             int64(info.Height),
+		Ticks:              info.Ticks.Ticks,
 		Size:               int32(len(blkBytes)),
 		Bits:               strconv.FormatInt(int64(blockHeader.Bits), 16),
 		Difficulty:         getDifficultyRatio(blockHeader.Bits, params),
-		ChainWork:          chainWork,
+		ChainWork:          chainWorkHex(info.ChainWork),
 		NTx:                uint64(len(blk.Transactions())),
-		TargetTime:         ticks.Interval,
-		NextTargetTime:     ticks.NextInterval,
-		NextHash:           nextHashString,
-		SHVRoot:            shvRootString(s.cfg.SHVIndex, hash, blockHeight),
+		TargetTime:         info.Ticks.Interval,
+		NextTargetTime:     info.Ticks.NextInterval,
+		NextHash:           nextHashString(info),
+		SHVRoot:            blockInfoSHVRoot(s.cfg.SHVIndex, hash, info),
 	}
 
 	if *c.Verbosity == 1 {
@@ -2237,8 +2200,15 @@ func handleGetBlock(s *rpcServer, cmd interface{}, closeNotifier <-chan struct{}
 
 		blockReply.Tx = txNames
 	} else {
+		// The transactions of a block off the main chain have no
+		// confirmations.
+		chainHeight := info.Height + info.Confirmations - 1
+		confirmationsTicks := blockReply.ConfirmationsTicks
+		if !info.InMainChain {
+			chainHeight, confirmationsTicks = info.Height-1, 0
+		}
 		rawTxns, err := createBlockTxRawResults(params, blk,
-			hash.String(), best.Height, blockReply.ConfirmationsTicks)
+			hash.String(), chainHeight, confirmationsTicks)
 		if err != nil {
 			return nil, err
 		}
@@ -2287,6 +2257,27 @@ func handleGetBlock(s *rpcServer, cmd interface{}, closeNotifier <-chan struct{}
 	}
 
 	return blockReply, nil
+}
+
+// blockDataError returns the error for a block whose data the node can't read,
+// as BCHN gives it: one below the prune height, which a prune or a fast sync
+// left, is not available, and one it has only the header of, or doesn't have
+// otherwise, is not found on disk.
+func blockDataError(chain *blockchain.BlockChain, info *blockchain.BlockInfo) error {
+	if chain.IsPruned() {
+		if pruneHeight, err := chain.PruneHeight(); err == nil &&
+			info.Height < pruneHeight {
+
+			return &btcjson.RPCError{
+				Code:    btcjson.ErrRPCMisc,
+				Message: "Block not available (pruned data)",
+			}
+		}
+	}
+	return &btcjson.RPCError{
+		Code:    btcjson.ErrRPCMisc,
+		Message: "Block not found on disk",
+	}
 }
 
 // createBlockTxRawResults returns the raw transaction JSON objects for all of
@@ -2661,13 +2652,16 @@ func handleGetBlockHeader(s *rpcServer, cmd interface{}, closeNotifier <-chan st
 	if err != nil {
 		return nil, rpcDecodeHexError(c.Hash)
 	}
-	blockHeader, err := s.cfg.Chain.HeaderByHash(hash)
+	// A block off the main chain, and a header the node keeps until its
+	// block arrives, are given too, as in BCHN.
+	info, err := s.cfg.Chain.BlockInfoByHash(hash)
 	if err != nil {
 		return nil, &btcjson.RPCError{
 			Code:    btcjson.ErrRPCBlockNotFound,
 			Message: "Block not found",
 		}
 	}
+	blockHeader := info.Header
 
 	// When the verbose flag isn't set, simply return the serialized block
 	// header as a hex-encoded string.
@@ -2683,35 +2677,6 @@ func handleGetBlockHeader(s *rpcServer, cmd interface{}, closeNotifier <-chan st
 
 	// The verbose flag is set, so generate the JSON object and return it.
 
-	// Get the block height from chain.
-	blockHeight, err := s.cfg.Chain.BlockHeightByHash(hash)
-	if err != nil {
-		context := "Failed to obtain block height"
-		return nil, internalRPCError(err.Error(), context)
-	}
-	ticks, err := s.cfg.Chain.BlockTicksByHash(hash)
-	if err != nil {
-		return nil, blockTicksError(err)
-	}
-	best := s.cfg.Chain.BestSnapshot()
-
-	// Get next block hash unless there are none.
-	var nextHashString string
-	if blockHeight < best.Height {
-		nextHash, err := s.cfg.Chain.BlockHashByHeight(blockHeight + 1)
-		if err != nil {
-			context := "No next block"
-			return nil, internalRPCError(err.Error(), context)
-		}
-		nextHashString = nextHash.String()
-	}
-
-	medianTime, chainWork, err := blockIndexFields(s.cfg.Chain, hash)
-	if err != nil {
-		context := "Failed to obtain block index fields"
-		return nil, internalRPCError(err.Error(), context)
-	}
-
 	// The number of transactions is read from the stored block.  It is 0
 	// when the block's data is not stored, as BCHN gives for a block it has
 	// only the header of, and so for a pruned block too, whose number BCHN
@@ -2724,27 +2689,46 @@ func handleGetBlockHeader(s *rpcServer, cmd interface{}, closeNotifier <-chan st
 	params := s.cfg.ChainParams
 	blockHeaderReply := btcjson.GetBlockHeaderVerboseResult{
 		Hash:               c.Hash,
-		Confirmations:      int64(1 + best.Height - blockHeight),
-		ConfirmationsTicks: best.Ticks - ticks.Ticks + ticks.Interval,
-		Height:             blockHeight,
-		Ticks:              ticks.Ticks,
+		Confirmations:      int64(info.Confirmations),
+		ConfirmationsTicks: info.ConfirmationsTicks,
+		Height:             info.Height,
+		Ticks:              info.Ticks.Ticks,
 		Version:            blockHeader.Version,
 		VersionHex:         fmt.Sprintf("%08x", blockHeader.Version),
 		MerkleRoot:         blockHeader.MerkleRoot.String(),
-		NextHash:           nextHashString,
+		NextHash:           nextHashString(info),
 		PreviousHash:       blockHeader.PrevBlock.String(),
 		Nonce:              uint64(blockHeader.Nonce),
 		Time:               blockHeader.Timestamp.Unix(),
-		MedianTime:         medianTime,
+		MedianTime:         info.MedianTime.Unix(),
 		Bits:               strconv.FormatInt(int64(blockHeader.Bits), 16),
 		Difficulty:         getDifficultyRatio(blockHeader.Bits, params),
-		ChainWork:          chainWork,
+		ChainWork:          chainWorkHex(info.ChainWork),
 		NTx:                numTx,
-		TargetTime:         ticks.Interval,
-		NextTargetTime:     ticks.NextInterval,
-		SHVRoot:            shvRootString(s.cfg.SHVIndex, hash, blockHeight),
+		TargetTime:         info.Ticks.Interval,
+		NextTargetTime:     info.Ticks.NextInterval,
+		SHVRoot:            blockInfoSHVRoot(s.cfg.SHVIndex, hash, info),
 	}
 	return blockHeaderReply, nil
+}
+
+// nextHashString returns the hash of the block after the one info describes
+// in the main chain, or an empty string, which leaves nextblockhash out, when
+// it is the tip or off the main chain.
+func nextHashString(info *blockchain.BlockInfo) string {
+	if info.NextHash == nil {
+		return ""
+	}
+	return info.NextHash.String()
+}
+
+// blockInfoSHVRoot returns shvroot for the block info describes, which only a
+// block of the main chain has.
+func blockInfoSHVRoot(index *shvIndex, hash *chainhash.Hash, info *blockchain.BlockInfo) string {
+	if !info.InMainChain {
+		return ""
+	}
+	return shvRootString(index, hash, info.Height)
 }
 
 // shvRootString returns the root of the SHV commitment at the height of the

@@ -15,6 +15,7 @@ import (
 	"github.com/gcash/bchd/blockchain"
 	"github.com/gcash/bchd/btcjson"
 	"github.com/gcash/bchd/chaincfg"
+	"github.com/gcash/bchd/chaincfg/chainhash"
 	"github.com/gcash/bchd/database"
 	"github.com/gcash/bchd/txscript"
 	"github.com/gcash/bchd/wire"
@@ -316,4 +317,146 @@ func TestGetBlockChainInfoPruned(t *testing.T) {
 	if info, raw = getBlockChainInfo(t, s); info.PruneHeight != 7 {
 		t.Fatalf("pruneheight after a prune: %s", raw)
 	}
+}
+
+// solveSibling returns a block with the parent and transactions of the passed
+// one and a later time, solved, so it is a sibling of it with as much work.
+func solveSibling(t *testing.T, block *bchutil.Block) *bchutil.Block {
+	t.Helper()
+	raw, err := block.Bytes()
+	if err != nil {
+		t.Fatal(err)
+	}
+	sibling, err := bchutil.NewBlockFromBytes(raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	msg := sibling.MsgBlock()
+	msg.Header.Timestamp = msg.Header.Timestamp.Add(time.Second)
+	target := blockchain.CompactToBig(msg.Header.Bits)
+	for {
+		hash := msg.Header.BlockHash()
+		if blockchain.HashToBig(&hash).Cmp(target) <= 0 {
+			break
+		}
+		msg.Header.Nonce++
+	}
+	return bchutil.NewBlock(msg)
+}
+
+// TestGetBlockOffMainChain ensures getblockheader gives a block off the main
+// chain and a header kept until its block arrives, and getblock a block off
+// the main chain, with confirmations and confirmations_ticks of -1 and no
+// nextblockhash, as BCHN gives them, and that getblock of a kept header fails
+// as BCHN's does for a block it has only the header of.
+func TestGetBlockOffMainChain(t *testing.T) {
+	test := newBlockFieldsTest(t)
+	chain := test.s.cfg.Chain
+
+	// A sibling of the tip, with as much work, stays off the main chain.
+	side := solveSibling(t, test.blocks[102])
+	isMainChain, _, err := chain.ProcessBlock(side, blockchain.BFNone)
+	if err != nil || isMainChain {
+		t.Fatalf("sibling of the tip: main chain %v, %v", isMainChain, err)
+	}
+
+	// The header of the block after the tip is kept until it arrives.
+	next := test.next(t).MsgBlock().Header
+	if _, _, err := chain.ProcessBlockHeaders([]*wire.BlockHeader{&next}, 1); err != nil {
+		t.Fatal(err)
+	}
+
+	type fields struct {
+		Confirmations      int64  `json:"confirmations"`
+		ConfirmationsTicks int64  `json:"confirmations_ticks"`
+		Height             int64  `json:"height"`
+		NextHash           string `json:"nextblockhash"`
+		NTx                uint64 `json:"nTx"`
+	}
+	decode := func(result interface{}) (fields, string) {
+		t.Helper()
+		raw, err := json.Marshal(result)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var f fields
+		if err := json.Unmarshal(raw, &f); err != nil {
+			t.Fatal(err)
+		}
+		return f, string(raw)
+	}
+	header := func(hash string) (fields, string) {
+		t.Helper()
+		result, err := handleGetBlockHeader(test.s,
+			btcjson.NewGetBlockHeaderCmd(hash, btcjson.Bool(true)), nil)
+		if err != nil {
+			t.Fatalf("getblockheader %s: %v", hash, err)
+		}
+		return decode(result)
+	}
+
+	// A block of the main chain behind the tip has its next block.
+	if f, raw := header(test.blocks[101].Hash().String()); f.Confirmations != 2 ||
+		f.ConfirmationsTicks != 1200 ||
+		f.NextHash != test.blocks[102].Hash().String() {
+
+		t.Fatalf("block 101: %s", raw)
+	}
+	for _, c := range []struct {
+		what   string
+		hash   string
+		height int64
+		nTx    uint64
+	}{
+		{"sibling of the tip", side.Hash().String(), 102, 2},
+		{"kept header", next.BlockHash().String(), 103, 0},
+	} {
+		f, raw := header(c.hash)
+		if f.Confirmations != -1 || f.ConfirmationsTicks != -1 ||
+			f.Height != c.height || f.NTx != c.nTx || f.NextHash != "" ||
+			strings.Contains(raw, `"shvroot"`) {
+
+			t.Errorf("getblockheader of the %s: %s", c.what, raw)
+		}
+	}
+
+	for verbosity := btcjson.VerbosityLevel(1); verbosity <= 3; verbosity++ {
+		result, err := handleGetBlock(test.s, btcjson.NewGetBlockCmd(
+			side.Hash().String(), btcjson.Verbositylevel(verbosity)), nil)
+		if err != nil {
+			t.Fatalf("getblock of the sibling at verbosity %d: %v",
+				verbosity, err)
+		}
+		f, raw := decode(result)
+		if f.Confirmations != -1 || f.ConfirmationsTicks != -1 ||
+			f.Height != 102 || f.NextHash != "" {
+
+			t.Errorf("getblock of the sibling at verbosity %d: %s",
+				verbosity, raw)
+		}
+		if verbosity == 2 {
+			for _, tx := range result.(btcjson.GetBlockVerboseResult).RawTx {
+				if tx.Confirmations != 0 || tx.ConfirmationsTicks != 0 {
+					t.Errorf("transaction %s of the sibling has "+
+						"confirmations %d, %d ticks", tx.Txid,
+						tx.Confirmations, tx.ConfirmationsTicks)
+				}
+			}
+		}
+	}
+
+	_, err = handleGetBlock(test.s, btcjson.NewGetBlockCmd(
+		next.BlockHash().String(), btcjson.Verbositylevel(1)), nil)
+	wantRPCCode(t, err, btcjson.ErrRPCMisc)
+	if err.Error() != "-1: Block not found on disk" {
+		t.Errorf("getblock of the kept header: %v", err)
+	}
+
+	unknown := chainhash.Hash{1}
+	_, err = handleGetBlock(test.s, btcjson.NewGetBlockCmd(
+		unknown.String(), btcjson.Verbositylevel(1)), nil)
+	wantRPCCode(t, err, btcjson.ErrRPCBlockNotFound)
+	_, err = handleGetBlockHeader(test.s,
+		btcjson.NewGetBlockHeaderCmd(unknown.String(), btcjson.Bool(true)), nil)
+	wantRPCCode(t, err, btcjson.ErrRPCBlockNotFound)
 }

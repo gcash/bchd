@@ -1948,6 +1948,85 @@ func (b *BlockChain) ChainWorkByHash(hash *chainhash.Hash) (*big.Int, error) {
 	return new(big.Int).Set(node.workSum), nil
 }
 
+// BlockInfo is what the node knows of a block or kept header beside its
+// header, against the main chain's tip, as getblock and getblockheader give
+// it.
+type BlockInfo struct {
+	// Header is the block's header.
+	Header wire.BlockHeader
+
+	// Height is the block's height, in whichever chain it is.
+	Height int32
+
+	// Ticks are the block's ticks and target times.
+	Ticks BlockTicks
+
+	// MedianTime is the median time of the block and those before it.
+	MedianTime time.Time
+
+	// ChainWork is the total work of the chain up to and including the
+	// block.
+	ChainWork *big.Int
+
+	// InMainChain is whether the block is in the main chain.
+	InMainChain bool
+
+	// Confirmations is the number of blocks of the main chain from the
+	// block to the tip, both included, or -1 off the main chain, as in
+	// BCHN.
+	Confirmations int32
+
+	// ConfirmationsTicks is the confirmations in ticks: those from the
+	// block to the tip and the block's target time, or -1 off the main
+	// chain, as in BCHN.
+	ConfirmationsTicks int64
+
+	// NextHash is the hash of the next block of the main chain, or nil
+	// when the block is the tip or off the main chain.
+	NextHash *chainhash.Hash
+}
+
+// BlockInfoByHash returns what the node knows of the block or kept header with
+// the passed hash, read under one lock, or an error if it knows neither.
+//
+// This function is safe for concurrent access.
+func (b *BlockChain) BlockInfoByHash(hash *chainhash.Hash) (*BlockInfo, error) {
+	b.chainLock.RLock()
+	defer b.chainLock.RUnlock()
+
+	node := b.index.LookupNode(hash)
+	if node == nil {
+		node = b.headers.lookup(hash)
+	}
+	if node == nil {
+		return nil, fmt.Errorf("block %s is not known", hash)
+	}
+
+	info := &BlockInfo{
+		Header: node.Header(),
+		Height: node.height,
+		Ticks: BlockTicks{
+			Ticks:        node.ticks,
+			Interval:     blockInterval(node),
+			NextInterval: int64(node.nextInterval),
+		},
+		MedianTime:         node.CalcPastMedianTime(),
+		ChainWork:          new(big.Int).Set(node.workSum),
+		Confirmations:      -1,
+		ConfirmationsTicks: -1,
+	}
+	if b.bestChain.Contains(node) {
+		tip := b.bestChain.Tip()
+		info.InMainChain = true
+		info.Confirmations = tip.height - node.height + 1
+		info.ConfirmationsTicks = tip.ticks - node.ticks + info.Ticks.Interval
+		if next := b.bestChain.Next(node); next != nil {
+			info.NextHash = &next.hash
+		}
+	}
+	return info, nil
+}
+
 // HeightRange returns a range of block hashes for the given start and end
 // heights.  It is inclusive of the start height and exclusive of the end
 // height.  The end height will be limited to the current main chain height.
