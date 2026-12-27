@@ -162,6 +162,63 @@ func TestParsePublication(t *testing.T) {
 	}
 }
 
+// TestParsePublicationURILimits checks that a publication keeps at most
+// MaxURIs URIs and MaxURIBytes of them, the first that fit, and that the pushes
+// after those are still checked.
+func TestParsePublicationURILimits(t *testing.T) {
+	prefix := "6a0442434d52" + push(testHash)
+	long := strings.Repeat("a", 1000)
+	longPush := "4de803" + hex.EncodeToString([]byte(long))
+	short := push(hex.EncodeToString([]byte("example.com")))
+
+	tests := []struct {
+		name      string
+		script    string
+		uris      []string
+		malformed bool
+	}{{
+		name:   "MaxURIs empty URIs",
+		script: prefix + strings.Repeat("00", MaxURIs),
+		uris:   make([]string, MaxURIs),
+	}, {
+		name:   "a URI past MaxURIs",
+		script: prefix + strings.Repeat("00", MaxURIs) + short,
+		uris:   make([]string, MaxURIs),
+	}, {
+		name:   "a million empty URIs",
+		script: prefix + strings.Repeat("00", 1000000),
+		uris:   make([]string, MaxURIs),
+	}, {
+		name:   "URIs past MaxURIBytes",
+		script: prefix + longPush + longPush + longPush + short,
+		uris:   []string{long, long},
+	}, {
+		name:      "a malformed push past the limits",
+		script:    prefix + strings.Repeat("00", MaxURIs) + "51",
+		malformed: true,
+	}, {
+		name:      "a URI that isn't UTF-8 past the limits",
+		script:    prefix + longPush + longPush + longPush + "02c328",
+		malformed: true,
+	}}
+
+	for _, test := range tests {
+		pub := ParsePublication(txWithOutputs(t, p2pkh, test.script))
+		if pub == nil {
+			t.Fatalf("%s: no publication", test.name)
+		}
+		if pub.Malformed != test.malformed {
+			t.Errorf("%s: malformed %v, want %v", test.name,
+				pub.Malformed, test.malformed)
+			continue
+		}
+		if !test.malformed && !reflect.DeepEqual(pub.URIs, test.uris) {
+			t.Errorf("%s: got %d URIs, want %d", test.name,
+				len(pub.URIs), len(test.uris))
+		}
+	}
+}
+
 // TestWellFormed checks WellFormed on no publication, a malformed one and a
 // well-formed one.
 func TestWellFormed(t *testing.T) {

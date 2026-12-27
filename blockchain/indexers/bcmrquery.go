@@ -28,8 +28,7 @@ const (
 	// holds at least one link.  A transaction is at most 1 MB, so an
 	// answer's transactions stay under 2 MB, under the 4 MB most gRPC clients
 	// accept by default, and under 4 MB as hex in JSON.  The URIs of
-	// publications come on top of that, which standard transactions keep
-	// small.
+	// publications come on top of that, at most bcmr.MaxURIBytes each.
 	BcmrMaxAuthchainBytes = 1000000
 
 	// bcmrMaxMempoolLinks bounds the links a query follows through the

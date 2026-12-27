@@ -36,11 +36,30 @@ type Publication struct {
 	Hash [32]byte
 
 	// URIs are the URIs the output pushes after the hash, in order and as
-	// they are.  CHIP-BCMR has a URI without a scheme mean HTTPS, and one
-	// without a path the well-known path, but applying those rules is up to
-	// the client that downloads the registry.
+	// they are, up to MaxURIs of them and MaxURIBytes in all.  CHIP-BCMR
+	// has a URI without a scheme mean HTTPS, and one without a path the
+	// well-known path, but applying those rules is up to the client that
+	// downloads the registry.
 	URIs []string
 }
+
+const (
+	// MaxURIs is the most URIs of a publication that are kept.  CHIP-BCMR
+	// sets no limit, but a standard data-carrier output holds at most 184
+	// bytes after the hash, and a publication usually has one to three.
+	// The URIs only say where the registry can be downloaded, which its
+	// hash then verifies, so dropping later ones loses no data a client
+	// could trust, while a mined non-standard output of a megabyte of
+	// OP_0 pushes would otherwise be a million empty URIs.
+	MaxURIs = 64
+
+	// MaxURIBytes is the most bytes of URIs of a publication that are
+	// kept, counting the URIs that come first, so that a non-standard
+	// output can't make every answer that lists its publication hold up
+	// to a megabyte of URIs.  The first URI that doesn't fit, and those
+	// after it, are dropped.
+	MaxURIBytes = 2048
+)
 
 // WellFormed reports whether pub is a publication, and a well-formed one.
 func (pub *Publication) WellFormed() bool {
@@ -77,10 +96,13 @@ func ParsePublication(tx *wire.MsgTx) *Publication {
 // exactly 32 bytes, the hash, and then nothing but data pushes of valid UTF-8,
 // the URIs.  Any data push opcode will do, since the CHIP asks only that they
 // be pushed: OP_0, which pushes no bytes, so an empty URI, and those up to
-// OP_PUSHDATA4.  OP_1NEGATE and OP_1 to OP_16 push numbers, not data.
+// OP_PUSHDATA4.  OP_1NEGATE and OP_1 to OP_16 push numbers, not data.  Every
+// push is checked, but only the URIs within MaxURIs and MaxURIBytes are kept.
 func parsePushes(script []byte) (hash [32]byte, uris []string, ok bool) {
 	tokenizer := txscript.MakeScriptTokenizer(script)
 	haveHash := false
+	uriBytes := 0
+	full := false
 	for tokenizer.Next() {
 		if tokenizer.Opcode() > txscript.OP_PUSHDATA4 {
 			return hash, nil, false
@@ -97,6 +119,11 @@ func parsePushes(script []byte) (hash [32]byte, uris []string, ok bool) {
 		if !utf8.Valid(data) {
 			return hash, nil, false
 		}
+		if full || len(uris) == MaxURIs || uriBytes+len(data) > MaxURIBytes {
+			full = true
+			continue
+		}
+		uriBytes += len(data)
 		uris = append(uris, string(data))
 	}
 	if tokenizer.Err() != nil || !haveHash {
