@@ -42,7 +42,9 @@ height is a compact size either way.  Hashes are in internal byte order.
 One `shv` message answers one `getshv` message, with one entry per
 request, in the same order, generated against a single snapshot of the
 main chain.  The answer is not split across messages.  A `getshv` message
-with no requests gets an `shv` message with no entries.  Each entry
+with no requests gets an `shv` message with no entries, and so does one
+that bchd can't answer at the moment, as while its index fails to follow the
+chain.  Each entry
 starts with a common prefix (the echoed type byte, a status byte, and the
 echoed commitment height as a compact size), followed by the fields for its
 status:

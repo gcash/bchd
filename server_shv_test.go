@@ -521,3 +521,33 @@ func TestSHVServerAnswersWhenOutOfStep(t *testing.T) {
 	}
 	checkSHVResponse(t, hashes, &replies[0].Responses[0], wire.SHVProofToRoot, 3, 1)
 }
+
+// TestSHVServerAnswersWhenUnavailable ensures a getshv the index can't answer,
+// as while it fails to come in step with the chain, gets one shv message with
+// no entries rather than no reply, and that the peer is served once the index
+// is in step again.
+func TestSHVServerAnswersWhenUnavailable(t *testing.T) {
+	h := newSHVHarness(t, false, 3)
+	failing := &failingSHVChain{BlockChain: h.chain}
+	failing.fail.Store(true)
+	h.s.shvIndex.mtx.Lock()
+	h.s.shvIndex.chain = failing
+	h.s.shvIndex.inStep = false
+	h.s.shvIndex.mtx.Unlock()
+
+	replies := h.ask(t, 1, wire.NewSHVRequestByHeight(true, 3, 1))
+	if len(replies) != 1 || len(replies[0].Responses) != 0 {
+		t.Fatalf("got %d replies while the index fails, want one with "+
+			"no entries", len(replies))
+	}
+	if score := h.sp.banScore.Int(); score != 0 {
+		t.Fatalf("ban score %d for a request the index couldn't answer",
+			score)
+	}
+
+	failing.fail.Store(false)
+	replies = h.ask(t, 2, wire.NewSHVRequestByHeight(true, 3, 1))
+	if len(replies) != 1 || len(replies[0].Responses) != 1 {
+		t.Fatalf("got %d replies once the index is in step", len(replies))
+	}
+}

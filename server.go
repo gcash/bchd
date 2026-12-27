@@ -2384,10 +2384,14 @@ func (sp *serverPeer) OnGetSHV(_ *peer.Peer, msg *wire.MsgGetSHV) {
 		return
 	}
 
+	// A request the index can't answer, as while it fails to come in
+	// step with the chain, gets an shv message with no entries, so the
+	// peer isn't left waiting for a reply that never comes.
 	responses, ok := index.responses(msg.Requests)
 	if !ok {
-		peerLog.Debugf("Ignoring getshv from %s: SHV index is not in step", sp)
-		return
+		peerLog.Debugf("Answering getshv from %s with no entries: SHV "+
+			"index is not in step", sp)
+		responses = nil
 	}
 	// Wait for the reply to be sent before handling anything else from
 	// the peer, so that each peer has at most one reply queued.
