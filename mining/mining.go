@@ -6,6 +6,7 @@ package mining
 
 import (
 	"container/heap"
+	"errors"
 	"fmt"
 	"math"
 	"time"
@@ -406,7 +407,26 @@ func NewBlkTmplGenerator(policy *Policy, params *chaincfg.Params,
 // BlockMaxSize policy setting, scaled to the target interval of the block, or
 // the block size limit less 1000 bytes, exceed the maximum allowed signature
 // checks per block, or otherwise cause the block to be invalid are skipped.
+//
+// A template whose tip was replaced while it was built is built again once,
+// on the new tip, as BCHN, which holds its chain lock throughout, never builds
+// a template on a block that is no longer the tip.
 func (g *BlkTmplGenerator) NewBlockTemplate(payToAddress bchutil.Address) (*BlockTemplate, error) {
+	template, err := g.newBlockTemplate(payToAddress)
+	var ruleErr blockchain.RuleError
+	if errors.As(err, &ruleErr) &&
+		ruleErr.ErrorCode == blockchain.ErrPrevBlockNotBest {
+
+		log.Debugf("The tip changed while the block template was "+
+			"built: building it again (%v)", err)
+		template, err = g.newBlockTemplate(payToAddress)
+	}
+	return template, err
+}
+
+// newBlockTemplate builds a block template on the current tip.  See
+// NewBlockTemplate.
+func (g *BlkTmplGenerator) newBlockTemplate(payToAddress bchutil.Address) (*BlockTemplate, error) {
 	// Extend the most recently known best block.
 	best := g.chain.BestSnapshot()
 	nextBlockHeight := best.Height + 1

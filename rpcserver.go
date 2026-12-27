@@ -3026,6 +3026,10 @@ func (state *gbtWorkState) updateBlockTemplate(s *rpcServer, useCoinbaseValue bo
 		}
 		template = blkTemplate
 		msgBlock = template.Block
+
+		// The template is built on the tip when it was built, which
+		// can have changed since the tip was read above.
+		latestHash = &msgBlock.Header.PrevBlock
 		targetDifficulty = fmt.Sprintf("%064x",
 			blockchain.CompactToBig(msgBlock.Header.Bits))
 		prevTicks, err := s.cfg.Chain.BlockTicksByHash(

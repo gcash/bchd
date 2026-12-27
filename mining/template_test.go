@@ -621,3 +621,46 @@ func TestTemplateSizeAcrossUpgrade2027(t *testing.T) {
 		}
 	}
 }
+
+// tipMovingSource is a TxSource that connects a block the first time a
+// template asks it for transactions, so the tip changes while the template is
+// built.
+type tipMovingSource struct {
+	*fakeTxSource
+	moveTip func()
+	moved   bool
+}
+
+func (s *tipMovingSource) MiningDescs() []*TxDesc {
+	if !s.moved {
+		s.moved = true
+		s.moveTip()
+	}
+	return s.fakeTxSource.MiningDescs()
+}
+
+// TestTemplateBuiltAgainWhenTipMoves ensures a template whose tip is replaced
+// while it is built is built again on the new tip, rather than failing with
+// ErrPrevBlockNotBest, which getblocktemplate returned to the miner.
+func TestTemplateBuiltAgainWhenTipMoves(t *testing.T) {
+	h := newTemplateHarness(t, templateParams(), 32000000, bigPolicy)
+	h.mineN(5)
+
+	src := &tipMovingSource{fakeTxSource: h.src}
+	src.moveTip = func() { h.mine() }
+	h.gen.txSource = src
+
+	tmpl, err := h.gen.NewBlockTemplate(nil)
+	if err != nil {
+		t.Fatalf("NewBlockTemplate: %v", err)
+	}
+	if !src.moved {
+		t.Fatal("the tip did not move while the template was built")
+	}
+	tip := h.chain.BestSnapshot()
+	if tmpl.Block.Header.PrevBlock != tip.Hash || tmpl.Height != tip.Height+1 {
+		t.Fatalf("template builds on %v at height %d, want the tip %v "+
+			"at height %d", tmpl.Block.Header.PrevBlock, tmpl.Height,
+			tip.Hash, tip.Height+1)
+	}
+}
