@@ -325,3 +325,35 @@ func TestFastSyncedPruneHeight(t *testing.T) {
 		}
 	}
 }
+
+// TestActivationNodeCacheSkipsTemplate ensures the activation block of a
+// template, whose node is its own and not in the block index, isn't cached in
+// place of a block of the chain.
+func TestActivationNodeCacheSkipsTemplate(t *testing.T) {
+	// Blocks are a minute apart from 1700000000, so block 20 is the
+	// activation block.
+	p := newParkingTest(t, 1700000000+60*14, 19, nil)
+	tip := p.node(p.main[19])
+	next := procTestBlock(t, p.main[19].MsgBlock(), 19,
+		childSubsidy(p.chain, p.main[19]), p.params.PowLimitBits, nil)
+	header := next.MsgBlock().Header
+	template := newBlockNode(&header, tip, p.chain.upgrade2027ActivationTime)
+	if got := p.chain.upgrade2027ActivationNode(template); got != template {
+		t.Fatalf("activation node %v, want the template's", got)
+	}
+	if cached := p.chain.upgrade2027Node.Load(); cached == template {
+		t.Fatal("the template's node is cached")
+	}
+
+	// Once the block is connected, its own node is found and cached.
+	if _, _, err := p.chain.ProcessBlock(next, BFNone); err != nil {
+		t.Fatal(err)
+	}
+	node := p.node(next)
+	if got := p.chain.upgrade2027ActivationNode(node); got != node {
+		t.Fatalf("activation node %v, want block 20's", got)
+	}
+	if cached := p.chain.upgrade2027Node.Load(); cached != node {
+		t.Fatal("block 20's node isn't cached")
+	}
+}

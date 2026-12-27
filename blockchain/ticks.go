@@ -158,7 +158,8 @@ func (s TickSchedule) CoinTicks(height int32) int64 {
 // prevNode: the first block whose children are 60-tick blocks.  It returns
 // nil when the upgrade does not apply to the block after prevNode.
 //
-// The last result is cached, as most calls are for the same branch.
+// The last result that is in the block index is cached, as most calls are for
+// the same branch.
 //
 // This function is safe for concurrent access.
 func (b *BlockChain) upgrade2027ActivationNode(prevNode *blockNode) *blockNode {
@@ -184,7 +185,12 @@ func (b *BlockChain) upgrade2027ActivationNode(prevNode *blockNode) *blockNode {
 		}
 		n = n.parent
 	}
-	b.upgrade2027Node.Store(n)
+
+	// A block being checked, such as a template, has a node of its own that
+	// no other block builds on, so only a node of the block index is kept.
+	if b.index.LookupNode(&n.hash) == n {
+		b.upgrade2027Node.Store(n)
+	}
 	return n
 }
 

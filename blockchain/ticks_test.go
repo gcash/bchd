@@ -467,7 +467,10 @@ func TestTickSchedule(t *testing.T) {
 	all = append(all, tickTestChain(main[30], gaps(60, 1), activation)...)
 	all = append(all, tickTestChain(main[60], gaps(30, 600), activation)...)
 	all = append(all, tickTestChain(main[0], gaps(80, 600), activation)...)
-	b := &BlockChain{}
+	b := &BlockChain{index: newBlockIndex(nil, nil)}
+	for _, n := range all {
+		b.index.addNode(n)
+	}
 	rng := rand.New(rand.NewSource(2))
 	for range 2000 {
 		prev := all[rng.Intn(len(all))]
