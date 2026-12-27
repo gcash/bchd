@@ -2506,6 +2506,12 @@ func handleGetBlockChainInfo(s *rpcServer, cmd interface{}, closeNotifier <-chan
 			return nil, internalRPCError(err.Error(), context)
 		}
 		chainInfo.PruneHeight = pruneHeight
+
+		// bchd only prunes automatically, as it goes, by depth.  BCHN's
+		// prune_target_size, a size in bytes, is left out, as bchd has
+		// no such target.
+		automaticPruning := true
+		chainInfo.AutomaticPruning = &automaticPruning
 	}
 
 	// Next, populate the response with information describing the current

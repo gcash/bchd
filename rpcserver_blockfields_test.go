@@ -227,7 +227,7 @@ func TestGetBlockChainInfoHeaders(t *testing.T) {
 	info, raw := getBlockChainInfo(t, test.s)
 	if info.Blocks != 102 || info.Headers != 102 ||
 		info.ChainWork != workHex("ce") || info.VerificationProgress != 1 ||
-		info.Pruned {
+		info.Pruned || strings.Contains(raw, `"automatic_pruning"`) {
 
 		t.Fatalf("without kept headers or peers: %s", raw)
 	}
@@ -255,9 +255,9 @@ func TestGetBlockChainInfoHeaders(t *testing.T) {
 	}
 }
 
-// TestGetBlockChainInfoPruned ensures getblockchaininfo reports --prune, and a
-// verification progress of 0, at the genesis block without peers, rather than
-// leaving it out.
+// TestGetBlockChainInfoPruned ensures getblockchaininfo reports --prune, with
+// automatic_pruning as BCHN does, and a verification progress of 0, at the
+// genesis block without peers, rather than leaving it out.
 func TestGetBlockChainInfoPruned(t *testing.T) {
 	quietRPCLog(t)
 	blockchain.UseLogger(bchlog.Disabled)
@@ -296,6 +296,13 @@ func TestGetBlockChainInfoPruned(t *testing.T) {
 	}
 	if strings.Contains(raw, `"pruneheight"`) {
 		t.Fatalf("pruneheight given before any prune: %s", raw)
+	}
+
+	// bchd prunes as it goes, by depth, so it has no target size.
+	if !strings.Contains(raw, `"automatic_pruning":true`) ||
+		strings.Contains(raw, `"prune_target_size"`) {
+
+		t.Fatalf("automatic pruning of a pruned chain: %s", raw)
 	}
 
 	// The height the last prune stored, as the chain stores it.

@@ -210,6 +210,7 @@ type GetBlockChainInfoResult struct {
 	SyncHeight           uint64                              `json:"syncheight,omitempty"`
 	Pruned               bool                                `json:"pruned"`
 	PruneHeight          int32                               `json:"pruneheight,omitempty"`
+	AutomaticPruning     *bool                               `json:"automatic_pruning,omitempty"`
 	SoftForks            []*SoftForkDescription              `json:"softforks"`
 	Bip9SoftForks        map[string]*Bip9SoftForkDescription `json:"bip9_softforks"`
 	UpgradeStatus        *UpgradeStatus                      `json:"upgrade_status,omitempty"`

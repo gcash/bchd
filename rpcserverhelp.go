@@ -313,6 +313,7 @@ var helpDescsEnUS = map[string]string{
 	"getblockchaininforesult-initialblockdownload":  "Whether the node is still in its initial block download: true until the best chain is current for the first time (after the latest checkpoint, with the minimum chain work, and a tip less than 24 hours old), then false",
 	"getblockchaininforesult-syncheight":            "The block height obtained from the best peer",
 	"getblockchaininforesult-pruned":                "Whether the node runs with --prune, deleting blocks deeper than --prunedepth",
+	"getblockchaininforesult-automatic_pruning":     "With --prune, true, as in BCHN for a node that prunes as it goes: bchd always does, by depth, and so gives no prune_target_size",
 	"getblockchaininforesult-pruneheight":           "With --prune, the height of the lowest block whose data is still stored, left out while it is 0",
 	"getblockchaininforesult-chainwork":             "The total cumulative work in the best chain, as 64 hexadecimal digits",
 	"getblockchaininforesult-softforks":             "The status of the super-majority soft-forks",
