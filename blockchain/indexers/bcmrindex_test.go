@@ -332,7 +332,7 @@ func (c *bcmrTestChain) state(authbase *chainhash.Hash) *bcmrIdentityState {
 	var state *bcmrIdentityState
 	err := c.db.View(func(dbTx database.Tx) error {
 		var err error
-		state, err = fetchBcmrIdentityState(dbTx, authbase)
+		state, err = fetchBcmrIdentityState(dbTx, authbase, newBcmrReads(dbTx, nil))
 		return err
 	})
 	if err != nil {

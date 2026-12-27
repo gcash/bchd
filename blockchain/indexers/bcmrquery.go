@@ -170,13 +170,18 @@ func (idx *BcmrIndex) Identity(query *BcmrQuery, mempool BcmrMempool) (*BcmrIden
 	}
 
 	var info *BcmrIdentityInfo
+	var reads *bcmrReads
 	err := idx.db.View(func(dbTx database.Tx) error {
+		reads = newBcmrReads(dbTx, &idx.cache)
 		q := &bcmrQuerier{idx: idx, dbTx: dbTx, query: query, mempool: mempool,
-			genesis: genesis, utxoEntry: utxoEntry}
+			genesis: genesis, utxoEntry: utxoEntry, reads: reads}
 		var err error
 		info, err = q.answer()
 		return err
 	})
+	if err == nil {
+		reads.share()
+	}
 	return info, err
 }
 
@@ -211,6 +216,7 @@ func (idx *BcmrIndex) ListIdentities(after *chainhash.Hash, limit int) ([]*BcmrI
 	// whose authchains join share what's read of the segments from there.
 	var infos []*BcmrIdentityInfo
 	var more bool
+	var reads *bcmrReads
 	err := idx.db.View(func(dbTx database.Tx) error {
 		var authbases []chainhash.Hash
 		bucket := dbTx.Metadata().Bucket(bcmrIndexKey).Bucket(bcmrBucketNames[bcmrIdentities])
@@ -234,10 +240,10 @@ func (idx *BcmrIndex) ListIdentities(after *chainhash.Hash, limit int) ([]*BcmrI
 			authbases = authbases[:limit]
 		}
 
-		suffixes := make(bcmrSuffixes)
+		reads = newBcmrReads(dbTx, &idx.cache)
 		infos = make([]*BcmrIdentityInfo, 0, len(authbases))
 		for i := range authbases {
-			state, err := fetchBcmrIdentitySummary(dbTx, &authbases[i], suffixes)
+			state, err := fetchBcmrIdentitySummary(dbTx, &authbases[i], reads)
 			if err != nil {
 				return err
 			}
@@ -245,7 +251,7 @@ func (idx *BcmrIndex) ListIdentities(after *chainhash.Hash, limit int) ([]*BcmrI
 				continue
 			}
 			q := &bcmrQuerier{idx: idx, dbTx: dbTx, query: &BcmrQuery{Authbase: authbases[i]},
-				mempool: bcmrNoMempool{}, summary: state}
+				mempool: bcmrNoMempool{}, summary: state, reads: reads}
 			info, err := q.answer()
 			if err != nil {
 				return err
@@ -257,6 +263,7 @@ func (idx *BcmrIndex) ListIdentities(after *chainhash.Hash, limit int) ([]*BcmrI
 	if err != nil {
 		return nil, false, err
 	}
+	reads.share()
 	return infos, more, nil
 }
 
@@ -266,6 +273,10 @@ type bcmrQuerier struct {
 	dbTx    database.Tx
 	query   *BcmrQuery
 	mempool BcmrMempool
+
+	// reads are the segments and suffixes the query read, and those the
+	// index's cache holds of the query's snapshot.
+	reads *bcmrReads
 
 	// genesis is the transaction in the mempool that spends the authbase's
 	// identity output, and utxoEntry that output in the UTXO set.
@@ -326,10 +337,17 @@ func (q *bcmrQuerier) mempoolLinksFrom(hash chainhash.Hash) ([]*bchutil.Tx, erro
 // answer answers the query.
 func (q *bcmrQuerier) answer() (*BcmrIdentityInfo, error) {
 	info := &BcmrIdentityInfo{Authbase: q.query.Authbase}
+	// Only an answer with the authchain needs the identity's path: the
+	// others need only the suffixes of the segments, which authchains
+	// that join share, and the cache keeps.
 	state := q.summary
 	if state == nil {
 		var err error
-		state, err = fetchBcmrIdentityState(q.dbTx, &q.query.Authbase)
+		if q.query.Authchain {
+			state, err = fetchBcmrIdentityState(q.dbTx, &q.query.Authbase, q.reads)
+		} else {
+			state, err = fetchBcmrIdentitySummary(q.dbTx, &q.query.Authbase, q.reads)
+		}
 		if err != nil {
 			return nil, err
 		}

@@ -999,7 +999,7 @@ func TestBcmrSuffixes(t *testing.T) {
 				return err
 			}
 		}
-		suffixes := make(bcmrSuffixes)
+		suffixes := newBcmrReads(nil, nil)
 		got, err := suffixes.suffix(w, 1)
 		if err != nil {
 			return err
@@ -1009,8 +1009,8 @@ func TestBcmrSuffixes(t *testing.T) {
 			t.Errorf("suffix from 1: %+v, want %+v", *got, want)
 		}
 		want = bcmrSuffix{head: head, burned: true, segments: 2, length: 8}
-		if *suffixes[2] != want {
-			t.Errorf("suffix from 2: %+v, want %+v", *suffixes[2], want)
+		if *suffixes.suffixes[2] != want {
+			t.Errorf("suffix from 2: %+v, want %+v", *suffixes.suffixes[2], want)
 		}
 		got, err = suffixes.suffix(w, 4)
 		if err != nil {

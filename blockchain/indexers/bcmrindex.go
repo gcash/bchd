@@ -184,6 +184,11 @@ type BcmrIndex struct {
 	// the database for each input.
 	heads map[chainhash.Hash]uint64
 
+	// cache keeps the segments and suffixes that queries read, so that
+	// queries for identities whose authchains run through many segments
+	// don't each read all of them.
+	cache bcmrCache
+
 	// walkSignal wakes the walker, quit stops it, and wg waits for it.
 	walkSignal chan struct{}
 	quit       chan struct{}
@@ -480,6 +485,9 @@ func (idx *BcmrIndex) DisconnectBlock(dbTx database.Tx, block *bchutil.Block,
 	if len(keys) == 0 {
 		return nil
 	}
+	if err := w.raiseGeneration(); err != nil {
+		return err
+	}
 
 	for i := len(entries) - 1; i >= 0; i-- {
 		e := entries[i]
@@ -619,7 +627,9 @@ type bcmrIdentityState struct {
 // fetchBcmrIdentityState returns what the index knows of the identity with
 // the passed authbase, a token's category ID or any other link the index
 // tracks, or nil if it tracks no such link.
-func fetchBcmrIdentityState(dbTx database.Tx, authbase *chainhash.Hash) (*bcmrIdentityState, error) {
+func fetchBcmrIdentityState(dbTx database.Tx, authbase *chainhash.Hash,
+	reads *bcmrReads) (*bcmrIdentityState, error) {
+
 	w, err := newBcmrWriter(dbTx)
 	if err != nil {
 		return nil, err
@@ -630,7 +640,7 @@ func fetchBcmrIdentityState(dbTx database.Tx, authbase *chainhash.Hash) (*bcmrId
 	}
 
 	for {
-		s, err := readBcmrSegment(w, segmentID)
+		s, err := reads.segment(w, segmentID)
 		if err != nil {
 			return nil, err
 		}
@@ -704,14 +714,11 @@ type bcmrSuffix struct {
 	length   uint32
 }
 
-// bcmrSuffixes holds the suffixes of the segments read in one database
-// transaction, so that authchains that join are read once from where they
-// join, however many identities run through them.
-type bcmrSuffixes map[uint64]*bcmrSuffix
-
 // suffix returns the suffix of the segments from the passed one on, reading
-// the segments it doesn't hold yet.
-func (suffixes bcmrSuffixes) suffix(w *bcmrWriter, id uint64) (*bcmrSuffix, error) {
+// the segments that neither the query nor the cache holds the suffix of, so
+// that authchains that join are read once from where they join, however many
+// identities run through them.
+func (r *bcmrReads) suffix(w *bcmrWriter, id uint64) (*bcmrSuffix, error) {
 	// Only what a suffix takes of each segment is kept on the way, as an
 	// authchain can run through millions of them: the authhead and whether
 	// it burned the identity come from the last.
@@ -723,15 +730,17 @@ func (suffixes bcmrSuffixes) suffix(w *bcmrWriter, id uint64) (*bcmrSuffix, erro
 	var walked []read
 	var head chainhash.Hash
 	var burned bool
+	var after *bcmrSuffix
 	for id != 0 {
-		if _, ok := suffixes[id]; ok {
+		if s, ok := r.lookupSuffix(id); ok {
+			after = s
 			break
 		}
 		if len(walked) >= bcmrMaxPathSegments {
 			return nil, AssertError(fmt.Sprintf("BCMR segment %d leads "+
 				"through too many segments", walked[0].id))
 		}
-		s, err := readBcmrSegment(w, id)
+		s, err := r.segment(w, id)
 		if err != nil {
 			return nil, err
 		}
@@ -739,7 +748,6 @@ func (suffixes bcmrSuffixes) suffix(w *bcmrWriter, id uint64) (*bcmrSuffix, erro
 		head, burned = s.head, s.burned
 		id = s.next
 	}
-	after := suffixes[id]
 	for i := len(walked) - 1; i >= 0; i-- {
 		s := walked[i]
 		suffix := &bcmrSuffix{head: head, burned: burned, pubLink: s.pubLink,
@@ -752,7 +760,7 @@ func (suffixes bcmrSuffixes) suffix(w *bcmrWriter, id uint64) (*bcmrSuffix, erro
 				suffix.pubLink = after.pubLink
 			}
 		}
-		suffixes[walked[i].id] = suffix
+		r.addSuffix(walked[i].id, suffix)
 		after = suffix
 	}
 	return after, nil
@@ -760,10 +768,10 @@ func (suffixes bcmrSuffixes) suffix(w *bcmrWriter, id uint64) (*bcmrSuffix, erro
 
 // fetchBcmrIdentitySummary returns the state of the identity with the passed
 // authbase as fetchBcmrIdentityState does, but without its path, which only a
-// query for the authchain needs, so that the segments in suffixes aren't read
-// again.  Its lengths hold the length of the whole path.
+// query for the authchain needs, so that the segments whose suffixes reads
+// holds aren't read again.  Its lengths hold the length of the whole path.
 func fetchBcmrIdentitySummary(dbTx database.Tx, authbase *chainhash.Hash,
-	suffixes bcmrSuffixes) (*bcmrIdentityState, error) {
+	reads *bcmrReads) (*bcmrIdentityState, error) {
 
 	w, err := newBcmrWriter(dbTx)
 	if err != nil {
@@ -773,7 +781,7 @@ func fetchBcmrIdentitySummary(dbTx database.Tx, authbase *chainhash.Hash,
 	if state == nil || err != nil {
 		return nil, err
 	}
-	first, err := readBcmrSegment(w, segmentID)
+	first, err := reads.segment(w, segmentID)
 	if err != nil {
 		return nil, err
 	}
@@ -786,7 +794,7 @@ func fetchBcmrIdentitySummary(dbTx database.Tx, authbase *chainhash.Hash,
 		state.pubLink = first.pubLink
 	}
 	if first.next != 0 {
-		after, err := suffixes.suffix(w, first.next)
+		after, err := reads.suffix(w, first.next)
 		if err != nil {
 			return nil, err
 		}

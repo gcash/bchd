@@ -383,6 +383,9 @@ type bcmrWriter struct {
 	buckets [bcmrNumBuckets]database.Bucket
 	touched map[string]struct{}
 	undo    []bcmrUndoEntry
+
+	// raised reports that the writer raised the index's generation.
+	raised bool
 }
 
 // newBcmrWriter returns a writer for the index's buckets in dbTx.
@@ -410,12 +413,18 @@ func (w *bcmrWriter) get(b byte, key []byte) []byte {
 
 // put sets the value of key in bucket b.
 func (w *bcmrWriter) put(b byte, key, value []byte) error {
+	if err := w.raiseGeneration(); err != nil {
+		return err
+	}
 	w.record(b, key)
 	return w.buckets[b].Put(key, value)
 }
 
 // delete removes key from bucket b.
 func (w *bcmrWriter) delete(b byte, key []byte) error {
+	if err := w.raiseGeneration(); err != nil {
+		return err
+	}
 	w.record(b, key)
 	return w.buckets[b].Delete(key)
 }
