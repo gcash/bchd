@@ -52,8 +52,9 @@ const (
 	mpFiltersMaxPerReq = 128
 )
 
-// mpTxsMaxBytes is how many bytes of transactions one getmptxs is answered with
-// before stopping prior to the interval that would cross the limit. The peer
+// mpTxsMaxBytes is how many bytes of transactions, and of the IDs of those the
+// mempool no longer has, one getmptxs is answered with before stopping prior
+// to the interval that would cross the limit. The peer
 // sees which intervals came, and asks for the rest.
 var mpTxsMaxBytes = 8000000
 
@@ -550,15 +551,20 @@ func (sp *serverPeer) OnGetMpTxs(_ *peer.Peer, msg *wire.MsgGetMpTxs) {
 			Seq:        iv.seq,
 			Txs:        make([]wire.MpTx, len(iv.txids)),
 		}
+		// Each entry is counted as it is sent: a flag, then the
+		// transaction, or only its ID once the mempool no longer has it,
+		// so that a run of IDs is held to the limit too.
 		ivBytes := 0
 		for i := range iv.txids {
 			reply.Txs[i].TxID = iv.txids[i]
+			entryBytes := 1 + chainhash.HashSize
 			if sp.server.txMemPool != nil {
 				if tx, err := sp.server.txMemPool.FetchTransaction(&iv.txids[i]); err == nil {
 					reply.Txs[i].Tx = tx.MsgTx()
-					ivBytes += tx.MsgTx().SerializeSize()
+					entryBytes = 1 + tx.MsgTx().SerializeSize()
 				}
 			}
+			ivBytes += entryBytes
 		}
 		if sent > 0 && sent+ivBytes > mpTxsMaxBytes {
 			break

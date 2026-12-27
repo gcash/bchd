@@ -539,10 +539,22 @@ func TestMpTxsMaxBytesCap(t *testing.T) {
 	mpTxsMaxBytes = tx1.SerializeSize() - 1
 	t.Cleanup(func() { mpTxsMaxBytes = oldMax })
 
+	// Intervals 3 and 4 hold only IDs of transactions the mempool doesn't
+	// have, each more of them than the limit holds.
+	gone := func(first byte) []chainhash.Hash {
+		ids := make([]chainhash.Hash, mpTxsMaxBytes/(1+chainhash.HashSize)+1)
+		for i := range ids {
+			ids[i] = chainhash.Hash{first, byte(i)}
+		}
+		return ids
+	}
+
 	m := newMpFilters()
 	m.mtx.Lock()
 	m.appendKeptLocked(&mpInterval{seq: 1, txids: []chainhash.Hash{tx1.TxHash()}})
 	m.appendKeptLocked(&mpInterval{seq: 2, txids: []chainhash.Hash{tx2.TxHash()}})
+	m.appendKeptLocked(&mpInterval{seq: 3, txids: gone(3)})
+	m.appendKeptLocked(&mpInterval{seq: 4, txids: gone(4)})
 	m.mtx.Unlock()
 
 	s := &server{
@@ -630,6 +642,12 @@ func TestMpTxsMaxBytesCap(t *testing.T) {
 	got = ask(2, 2, 2)
 	if len(got) != 1 || got[0].Seq != 2 {
 		t.Fatalf("getmptxs(2,2) got %d replies (%+v), want seq 2", len(got), got)
+	}
+	// The IDs of transactions the mempool no longer has count toward the
+	// limit too.
+	got = ask(3, 4, 3)
+	if len(got) != 1 || got[0].Seq != 3 {
+		t.Fatalf("getmptxs(3,4) got %d replies (%+v), want only seq 3", len(got), got)
 	}
 }
 
