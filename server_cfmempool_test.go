@@ -7,6 +7,7 @@ package main
 import (
 	"bytes"
 	"testing"
+	"time"
 
 	"github.com/gcash/bchd/peer"
 	"github.com/gcash/bchd/wire"
@@ -74,6 +75,68 @@ func TestMempoolFilterCache(t *testing.T) {
 	if &removed[0] == &added[0] || !bytes.Equal(removed, fresh()) {
 		t.Fatal("the filter served after a transaction left the " +
 			"mempool is not the mempool's")
+	}
+}
+
+// TestMempoolFiltersBuildApart ensures that a build of the mempool's script
+// filter, which looks up the outputs every mempool transaction spends, doesn't
+// hold up requests for its regular and input prefix filters, and that each of
+// those doesn't hold up the others.
+func TestMempoolFiltersBuildApart(t *testing.T) {
+	h := newMempoolTestHarness(t, 1)
+	s := &server{txMemPool: h.server.cfg.TxMemPool}
+
+	builds := []struct {
+		name  string
+		mtx   func() func()
+		build func() ([]byte, error)
+	}{{
+		name: "regular",
+		mtx: func() func() {
+			s.mempoolFilterMtx.Lock()
+			return s.mempoolFilterMtx.Unlock
+		},
+		build: s.mempoolFilter,
+	}, {
+		name: "input prefix",
+		mtx: func() func() {
+			s.mempoolRPAFilterMtx.Lock()
+			return s.mempoolRPAFilterMtx.Unlock
+		},
+		build: s.mempoolRPAFilter,
+	}, {
+		name: "script",
+		mtx: func() func() {
+			s.mempoolScriptFilterMtx.Lock()
+			return s.mempoolScriptFilterMtx.Unlock
+		},
+		build: s.mempoolScriptFilter,
+	}}
+	for _, busy := range builds {
+		// Holding a filter's mutex stands for a build of it in progress.
+		unlock := busy.mtx()
+		for _, other := range builds {
+			if other.name == busy.name {
+				continue
+			}
+			done := make(chan error, 1)
+			go func() {
+				_, err := other.build()
+				done <- err
+			}()
+			select {
+			case err := <-done:
+				if err != nil {
+					unlock()
+					t.Fatalf("%s filter: %v", other.name, err)
+				}
+			case <-time.After(5 * time.Second):
+				unlock()
+				t.Fatalf("the %s filter waited for a build of the %s "+
+					"filter", other.name, busy.name)
+			}
+		}
+		unlock()
 	}
 }
 

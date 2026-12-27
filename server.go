@@ -360,16 +360,18 @@ type server struct {
 	// getcfmempool serves, as built when the mempool's change count was
 	// mempoolFilterChanges.  mempoolFilterMtx guards both, and is held
 	// while the filter is built, so that peers asking at once share one
-	// build.
+	// build.  Each filter type has a mutex of its own, so that building
+	// one doesn't hold up requests for the others.
 	mempoolFilterBytes   []byte
 	mempoolFilterChanges uint64
+	mempoolFilterMtx     sync.Mutex
 
 	// mempoolRPAFilterBytes caches the input prefix filter (type 2) of the
 	// mempool that getcfmempool serves, as built when the mempool's change
-	// count was mempoolRPAFilterChanges.  Guarded by mempoolFilterMtx.
+	// count was mempoolRPAFilterChanges.  Guarded by mempoolRPAFilterMtx.
 	mempoolRPAFilterBytes   []byte
 	mempoolRPAFilterChanges uint64
-	mempoolFilterMtx        sync.Mutex
+	mempoolRPAFilterMtx     sync.Mutex
 
 	// scriptLeaves keeps the leaves of the block last asked about, so a
 	// peer that settles a disagreement over that block's script filter
@@ -379,10 +381,12 @@ type server struct {
 	scriptLeaves *scriptLeavesCache
 
 	// mempoolScriptFilterBytes caches the script filter of the mempool the
-	// way mempoolFilterBytes does its regular filter, also guarded by
-	// mempoolFilterMtx.
+	// way mempoolFilterBytes does its regular filter, guarded by
+	// mempoolScriptFilterMtx.  Its build looks up the outputs every
+	// mempool transaction spends.
 	mempoolScriptFilterBytes   []byte
 	mempoolScriptFilterChanges uint64
+	mempoolScriptFilterMtx     sync.Mutex
 
 	// mpFilters builds and serves the script filters of the transactions
 	// admitted to the mempool in each short interval. It is nil when
@@ -983,8 +987,8 @@ func (sp *serverPeer) OnGetCFMemPool(_ *peer.Peer, msg *wire.MsgGetCFMempool) {
 // serialized, which getcfmempool serves.  It builds the filter only when the
 // mempool changed since it was last built.  Callers must not modify the bytes.
 func (s *server) mempoolRPAFilter() ([]byte, error) {
-	s.mempoolFilterMtx.Lock()
-	defer s.mempoolFilterMtx.Unlock()
+	s.mempoolRPAFilterMtx.Lock()
+	defer s.mempoolRPAFilterMtx.Unlock()
 
 	changes := s.txMemPool.Changes()
 	if s.mempoolRPAFilterBytes != nil && s.mempoolRPAFilterChanges == changes {

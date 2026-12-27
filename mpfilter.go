@@ -440,8 +440,8 @@ func (s *server) spentScripts(tx *bchutil.Tx) ([][]byte, error) {
 // node still keeps, and to compare what two peers show. It is built again
 // only when the mempool changed.
 func (s *server) mempoolScriptFilter() ([]byte, error) {
-	s.mempoolFilterMtx.Lock()
-	defer s.mempoolFilterMtx.Unlock()
+	s.mempoolScriptFilterMtx.Lock()
+	defer s.mempoolScriptFilterMtx.Unlock()
 
 	changes := s.txMemPool.Changes()
 	if s.mempoolScriptFilterBytes != nil && s.mempoolScriptFilterChanges == changes {
