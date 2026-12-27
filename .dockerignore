@@ -6,6 +6,8 @@
 .vscode
 kube
 pkg
+/bchd
+/bchctl
 Dockerfile
 CHANGELOG.md
 LICENSE
