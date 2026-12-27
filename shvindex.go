@@ -17,9 +17,25 @@ import (
 	"github.com/gcash/bchutil"
 )
 
-// shvBuildBatch is the number of block hashes the SHV index reads from the
-// chain at a time while it builds.
-const shvBuildBatch = 10000
+const (
+	// shvBuildBatch is the number of block hashes the SHV index reads from
+	// the chain at a time while it builds.
+	shvBuildBatch = 10000
+
+	// shvNotifyWaitAttempts is how many attempts a request waits, about half
+	// a second in all, for the chain's notification of a block it
+	// disconnected from the index's tip before it builds the index again.
+	// The chain disconnects the block before it notifies, so a request
+	// in between finds the index's tip off the main chain, and building
+	// from genesis then would hold the index's lock, which the
+	// notification waits on, and with it the chain, while it reads every
+	// block hash.
+	shvNotifyWaitAttempts = 50
+
+	// shvMaxAttempts bounds the attempts a request makes to answer while
+	// the chain changes, about a second in all, after which it fails.
+	shvMaxAttempts = 100
+)
 
 var (
 	// errSHVNotInStep is returned while the SHV index is not in step with
@@ -464,9 +480,11 @@ func (x *shvIndex) responsesLocked(reqs []wire.SHVRequest) ([]wire.SHVResponse, 
 // responses returns the shv entries for a batch of getshv requests against a
 // single consistent snapshot of the main chain, following the status
 // precedence of CHIP-2026-02.  When the index is out of step with the main
-// chain, it brings the index into step under its write lock before answering so
-// that every getshv receives a reply.  It returns false only if syncing fails
-// with a persistent chain error.
+// chain, it brings the index into step under its write lock before answering.
+// An index in step whose tip the chain has just disconnected is left to the
+// chain's notification for a while, rather than built again from genesis.  It
+// returns false if syncing fails with a persistent chain error, or if the
+// chain keeps changing for shvMaxAttempts attempts.
 func (x *shvIndex) responses(reqs []wire.SHVRequest) ([]wire.SHVResponse, bool) {
 	x.mtx.RLock()
 	out, ok, _ := x.responsesLocked(reqs)
@@ -475,13 +493,18 @@ func (x *shvIndex) responses(reqs []wire.SHVRequest) ([]wire.SHVResponse, bool) 
 		return out, true
 	}
 
-	for attempt := 0; ; attempt++ {
+	for attempt := 0; attempt < shvMaxAttempts; attempt++ {
 		delay := min(time.Duration(attempt+1)*time.Millisecond,
 			10*time.Millisecond)
 		x.mtx.Lock()
-		if !x.inStep || x.mmr.LeafCount() == 0 ||
-			!x.chain.MainChainHasBlock(&x.tip) {
-
+		outOfStep := !x.inStep || x.mmr.LeafCount() == 0
+		tipGone := !outOfStep && !x.chain.MainChainHasBlock(&x.tip)
+		if tipGone && attempt < shvNotifyWaitAttempts {
+			x.mtx.Unlock()
+			time.Sleep(delay)
+			continue
+		}
+		if outOfStep || tipGone {
 			if err := x.syncLocked(); err != nil {
 				x.mtx.Unlock()
 				if errors.Is(err, errSHVChainChanged) {
@@ -501,6 +524,7 @@ func (x *shvIndex) responses(reqs []wire.SHVRequest) ([]wire.SHVResponse, bool) 
 		}
 		time.Sleep(delay)
 	}
+	return nil, false
 }
 
 // response returns the shv entry for one getshv request.

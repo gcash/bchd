@@ -897,3 +897,186 @@ func TestSHVIndexP2PVectors(t *testing.T) {
 		}
 	}
 }
+
+// reorgSHVChain is a chain of headers that a test can take blocks off, as
+// the chain does before it notifies, and whose disconnect count can be made
+// to change on every read.  It counts the builds from genesis.
+type reorgSHVChain struct {
+	mtx       sync.Mutex
+	headers   []wire.BlockHeader
+	hashes    []chainhash.Hash
+	byHash    map[chainhash.Hash]int32
+	churn     bool
+	count     uint64
+	fromStart int
+}
+
+// newReorgSHVChain returns a chain of n linked headers.
+func newReorgSHVChain(n int) *reorgSHVChain {
+	c := &reorgSHVChain{byHash: make(map[chainhash.Hash]int32)}
+	var prev chainhash.Hash
+	for i := range n {
+		header := wire.BlockHeader{PrevBlock: prev, Nonce: uint32(i)}
+		prev = header.BlockHash()
+		c.headers = append(c.headers, header)
+		c.hashes = append(c.hashes, prev)
+		c.byHash[prev] = int32(i)
+	}
+	return c
+}
+
+// disconnectTip takes the tip off the chain and returns its block.
+func (c *reorgSHVChain) disconnectTip() *bchutil.Block {
+	c.mtx.Lock()
+	defer c.mtx.Unlock()
+	tip := len(c.hashes) - 1
+	block := bchutil.NewBlock(&wire.MsgBlock{Header: c.headers[tip]})
+	delete(c.byHash, c.hashes[tip])
+	c.headers, c.hashes = c.headers[:tip], c.hashes[:tip]
+	c.count++
+	return block
+}
+
+func (c *reorgSHVChain) builds() int {
+	c.mtx.Lock()
+	defer c.mtx.Unlock()
+	return c.fromStart
+}
+
+func (c *reorgSHVChain) BestSnapshot() *blockchain.BestState {
+	c.mtx.Lock()
+	defer c.mtx.Unlock()
+	tip := len(c.hashes) - 1
+	return &blockchain.BestState{Hash: c.hashes[tip], Height: int32(tip)}
+}
+
+func (c *reorgSHVChain) DisconnectCount() uint64 {
+	c.mtx.Lock()
+	defer c.mtx.Unlock()
+	if c.churn {
+		c.count++
+	}
+	return c.count
+}
+
+func (c *reorgSHVChain) MainChainHasBlock(hash *chainhash.Hash) bool {
+	c.mtx.Lock()
+	defer c.mtx.Unlock()
+	_, ok := c.byHash[*hash]
+	return ok
+}
+
+func (c *reorgSHVChain) HeightRange(startHeight, endHeight int32) ([]chainhash.Hash, error) {
+	c.mtx.Lock()
+	defer c.mtx.Unlock()
+	if startHeight == 0 {
+		c.fromStart++
+	}
+	if startHeight >= int32(len(c.hashes)) {
+		return nil, nil
+	}
+	endHeight = min(endHeight, int32(len(c.hashes)))
+	return slices.Clone(c.hashes[startHeight:endHeight]), nil
+}
+
+func (c *reorgSHVChain) BlockHashByHeight(height int32) (*chainhash.Hash, error) {
+	c.mtx.Lock()
+	defer c.mtx.Unlock()
+	if height < 0 || height >= int32(len(c.hashes)) {
+		return nil, errSHVBlockNotFound
+	}
+	h := c.hashes[height]
+	return &h, nil
+}
+
+func (c *reorgSHVChain) BlockHeightByHash(hash *chainhash.Hash) (int32, error) {
+	c.mtx.Lock()
+	defer c.mtx.Unlock()
+	h, ok := c.byHash[*hash]
+	if !ok {
+		return 0, errSHVBlockNotFound
+	}
+	return h, nil
+}
+
+func (c *reorgSHVChain) HeaderByHeight(height int32) (wire.BlockHeader, error) {
+	c.mtx.Lock()
+	defer c.mtx.Unlock()
+	if height < 0 || height >= int32(len(c.headers)) {
+		return wire.BlockHeader{}, errSHVBlockNotFound
+	}
+	return c.headers[height], nil
+}
+
+func (c *reorgSHVChain) Subscribe(blockchain.NotificationCallback) {}
+
+// TestSHVIndexWaitsForDisconnect ensures a request that comes after the chain
+// disconnected the index's tip, and before the chain notified the index of
+// it, waits for the notification rather than building the index again from
+// genesis, which held the index's lock, and with it the chain, while it read
+// every block hash.
+func TestSHVIndexWaitsForDisconnect(t *testing.T) {
+	quietSHVLog(t)
+	chain := newReorgSHVChain(20)
+	x, err := newSHVIndex(chain)
+	if err != nil {
+		t.Fatal(err)
+	}
+	builds := chain.builds()
+
+	block := chain.disconnectTip()
+	req := wire.NewSHVRequestByHeight(true, 18, 5)
+	done := make(chan bool, 1)
+	go func() {
+		_, ok := x.responses([]wire.SHVRequest{req})
+		done <- ok
+	}()
+	time.Sleep(20 * time.Millisecond)
+	x.handleBlockchainNotification(&blockchain.Notification{
+		Type: blockchain.NTBlockDisconnected, Data: block})
+
+	select {
+	case ok := <-done:
+		if !ok {
+			t.Fatal("request was not answered")
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("request was not answered in time")
+	}
+	if got := chain.builds(); got != builds {
+		t.Fatalf("index was built from genesis %d times, want 0",
+			got-builds)
+	}
+}
+
+// TestSHVIndexRetriesBounded ensures a request gives up once the chain has
+// kept changing for shvMaxAttempts attempts, where it retried forever.
+func TestSHVIndexRetriesBounded(t *testing.T) {
+	quietSHVLog(t)
+	chain := newReorgSHVChain(20)
+	x, err := newSHVIndex(chain)
+	if err != nil {
+		t.Fatal(err)
+	}
+	x.mtx.Lock()
+	x.inStep = false
+	x.mtx.Unlock()
+	chain.mtx.Lock()
+	chain.churn = true
+	chain.mtx.Unlock()
+
+	req := wire.NewSHVRequestByHeight(true, 18, 5)
+	done := make(chan bool, 1)
+	go func() {
+		_, ok := x.responses([]wire.SHVRequest{req})
+		done <- ok
+	}()
+	select {
+	case ok := <-done:
+		if ok {
+			t.Fatal("request answered while the chain kept changing")
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("request kept retrying")
+	}
+}
