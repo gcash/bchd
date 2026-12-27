@@ -9,16 +9,18 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/gcash/bchd/chaincfg"
 	"github.com/gcash/bchd/chaincfg/chainhash"
 	"github.com/gcash/bchd/database"
 	_ "github.com/gcash/bchd/database/ffldb"
 	"github.com/gcash/bchd/wire"
 )
 
-// TestIndexVersions checks that the transaction and slp indexes store their
-// versions when they are created, that one built before indexes stored their
-// versions is marked version 1, that one a later bchd built is refused before
-// it is read, and that dropping an index removes its version.
+// TestIndexVersions checks that the transaction, slp, script filter and input
+// prefix filter indexes store their versions when they are created, that one
+// built before indexes stored their versions is marked version 1, that one a
+// later bchd built is refused before it is read, and that dropping an index
+// removes its version.
 func TestIndexVersions(t *testing.T) {
 	tests := []struct {
 		name     string
@@ -39,6 +41,22 @@ func TestIndexVersions(t *testing.T) {
 			},
 			drop: DropSlpIndex,
 			flag: "--dropslpindex",
+		},
+		{
+			name: "script filter index",
+			newIndex: func(db database.DB) Indexer {
+				return NewScriptFilterIndex(db, &chaincfg.TestNet3Params)
+			},
+			drop: DropScriptFilterIndex,
+			flag: "--dropscriptfilterindex",
+		},
+		{
+			name: "input prefix filter index",
+			newIndex: func(db database.DB) Indexer {
+				return NewRPAFilterIndex(db, &chaincfg.TestNet3Params)
+			},
+			drop: DropRPAFilterIndex,
+			flag: "--droprpafilterindex",
 		},
 	}
 	for _, test := range tests {

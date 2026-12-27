@@ -20,6 +20,9 @@ import (
 const (
 	// rpaFilterIndexName is the human-readable name for the index.
 	rpaFilterIndexName = "input prefix filter index"
+
+	// rpaFilterIndexVersion is the version of the index's records.
+	rpaFilterIndexVersion = 1
 )
 
 // The input prefix filter (filter type 2) of a block holds the first two
@@ -55,9 +58,12 @@ type RPAFilterIndex struct {
 // Ensure the RPAFilterIndex type implements the Indexer interface.
 var _ Indexer = (*RPAFilterIndex)(nil)
 
-// Init initializes the index. This is part of the Indexer interface.
+// Init initializes the index, refusing one that a later bchd built, whose
+// records this one may not read. This is part of the Indexer interface.
 func (idx *RPAFilterIndex) Init() error {
-	return nil
+	_, err := checkIndexVersion(idx.db, rpaFilterIndexParentBucketKey, rpaFilterIndexName,
+		"droprpafilterindex", rpaFilterIndexVersion)
+	return err
 }
 
 // StartBlock returns no start block, so the index is built from genesis.
@@ -67,11 +73,12 @@ func (idx *RPAFilterIndex) StartBlock() (*chainhash.Hash, int32) {
 	return nil, -1
 }
 
-// Migrate has nothing to do: this is the index's first version.
+// Migrate marks an index that development builds made before the index
+// stored its version as version 1, whose records it has.
 //
 // This is part of the Indexer interface.
-func (idx *RPAFilterIndex) Migrate(database.DB, <-chan struct{}) error {
-	return nil
+func (idx *RPAFilterIndex) Migrate(db database.DB, _ <-chan struct{}) error {
+	return stampIndexVersion(db, rpaFilterIndexParentBucketKey, rpaFilterIndexName, rpaFilterIndexVersion)
 }
 
 // Key returns the database key to use for the index as a byte slice. This is
@@ -99,7 +106,7 @@ func (idx *RPAFilterIndex) Create(dbTx database.Tx) error {
 			return err
 		}
 	}
-	return nil
+	return dbPutIndexVersion(dbTx, rpaFilterIndexParentBucketKey, rpaFilterIndexVersion)
 }
 
 // rpaFilterBucket returns one of the index's buckets.

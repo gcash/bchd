@@ -20,6 +20,9 @@ import (
 const (
 	// scriptFilterIndexName is the human-readable name for the index.
 	scriptFilterIndexName = "script filter index"
+
+	// scriptFilterIndexVersion is the version of the index's records.
+	scriptFilterIndexVersion = 1
 )
 
 // The script filter (filter type 1, gcash/bchd#767) lists the scripts of the
@@ -65,9 +68,12 @@ func (idx *ScriptFilterIndex) NeedsInputs() bool {
 	return true
 }
 
-// Init initializes the index. This is part of the Indexer interface.
+// Init initializes the index, refusing one that a later bchd built, whose
+// records this one may not read. This is part of the Indexer interface.
 func (idx *ScriptFilterIndex) Init() error {
-	return nil
+	_, err := checkIndexVersion(idx.db, scriptFilterIndexParentBucketKey, scriptFilterIndexName,
+		"dropscriptfilterindex", scriptFilterIndexVersion)
+	return err
 }
 
 // StartBlock returns no start block, so the index is built from genesis.
@@ -77,11 +83,12 @@ func (idx *ScriptFilterIndex) StartBlock() (*chainhash.Hash, int32) {
 	return nil, -1
 }
 
-// Migrate has nothing to do: this is the index's first version.
+// Migrate marks an index that development builds made before the index
+// stored its version as version 1, whose records it has.
 //
 // This is part of the Indexer interface.
-func (idx *ScriptFilterIndex) Migrate(database.DB, <-chan struct{}) error {
-	return nil
+func (idx *ScriptFilterIndex) Migrate(db database.DB, _ <-chan struct{}) error {
+	return stampIndexVersion(db, scriptFilterIndexParentBucketKey, scriptFilterIndexName, scriptFilterIndexVersion)
 }
 
 // Key returns the database key to use for the index as a byte slice. This is
@@ -109,7 +116,7 @@ func (idx *ScriptFilterIndex) Create(dbTx database.Tx) error {
 			return err
 		}
 	}
-	return nil
+	return dbPutIndexVersion(dbTx, scriptFilterIndexParentBucketKey, scriptFilterIndexVersion)
 }
 
 // scriptFilterBucket returns one of the index's buckets.
