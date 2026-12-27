@@ -114,7 +114,7 @@ This release implements 1-minute blocks for the May 2027 upgrade (CHIP-2025-03 v
   - `rpctest`: `CreateBlock` takes a `TickSchedule`, for which `Harness.TickSchedule` is new. A harness starts bchd with the upgrade never activating unless the test passes `Upgrade2027Arg` or `BCHD_RPCTEST_UPGRADE2027` is set.
 - Add [docs/release_checklist.md](docs/release_checklist.md) documenting gated interop, replay, and pre-release verification steps.
 - The new `bcmr` package has CHIP-BCMR's on-chain rules, for the index and for wallets.
-- The JavaScript client in `bchrpc/pb-js` is generated with `protoc-gen-js` 4.0.3 rather than protoc 3.6.1, and `bchrpc/pb-py` has the new call. Setters in the JavaScript client now return the message.
+- The JavaScript client in `bchrpc/pb-js` is generated with `protoc-gen-js` 4.0.3 rather than protoc 3.6.1, and `bchrpc/pb-py` has the new calls and fields. Setters in the JavaScript client now return the message.
 - The Docker image builds with Go 1.27.3.
 - `bchctl` takes `--testnet4` and `--chipnet`, which connect to the RPC port bchd and bchwallet use on those networks, the same as testnet's.
 - A block the node already has, which each peer that relays blocks directly sends when a new tip arrives, is logged at the debug level instead of as a rejected block. One known to be invalid is still logged as rejected.
