@@ -256,12 +256,18 @@ func (msg *MsgMpTxs) BchDecode(r io.Reader, pver uint32, enc MessageEncoding) er
 	}
 	msg.Txs = make([]MpTx, 0, allocCount(r, count, mpTxMinSize, count))
 	for range count {
-		var inPool bool
-		if err := readElement(r, &inPool); err != nil {
+		// The flag is 1 for a transaction and 0 for an ID; any other
+		// value is refused, so that each message has one encoding.
+		inPool, err := binarySerializer.Uint8(r)
+		if err != nil {
 			return err
 		}
+		if inPool > 1 {
+			str := fmt.Sprintf("bad mptxs flag %d, want 0 or 1", inPool)
+			return messageError("MsgMpTxs.BchDecode", str)
+		}
 		var entry MpTx
-		if inPool {
+		if inPool == 1 {
 			entry.Tx = new(MsgTx)
 			if err := entry.Tx.BchDecode(r, pver, enc); err != nil {
 				return err

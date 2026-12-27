@@ -69,4 +69,14 @@ func TestMpFilterWire(t *testing.T) {
 	if err := new(wire.MsgMpTxs).BchDecode(bytes.NewReader(payload), pver, wire.BaseEncoding); !errors.As(err, &merr) {
 		t.Errorf("too many transactions: %v", err)
 	}
+
+	// The flag in front of each entry is 0 or 1, as written.
+	payload = append([]byte{1, 7, 0, 0, 0, 1, 2}, gone[:]...)
+	if err := new(wire.MsgMpTxs).BchDecode(bytes.NewReader(payload), pver, wire.BaseEncoding); !errors.As(err, &merr) {
+		t.Errorf("flag 2: %v", err)
+	}
+	payload[6] = 0
+	if err := new(wire.MsgMpTxs).BchDecode(bytes.NewReader(payload), pver, wire.BaseEncoding); err != nil {
+		t.Errorf("flag 0: %v", err)
+	}
 }
