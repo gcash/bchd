@@ -1294,6 +1294,17 @@ func loadConfig() (*config, []string, error) {
 		warnListeners("gRPC", cfg.GrpcListeners)
 	}
 
+	// A client certificate authority needs TLS, so it isn't ignored when
+	// TLS is off.
+	if cfg.DisableTLS && cfg.RPCClientCA != "" {
+		str := "%s: the --rpcclientca option needs TLS and can't be " +
+			"used with --notls"
+		err := fmt.Errorf(str, funcName)
+		fmt.Fprintln(os.Stderr, err)
+		fmt.Fprintln(os.Stderr, usageMessage)
+		return nil, nil, err
+	}
+
 	// Only allow TLS to be disabled if the RPC or gRPC is bound to localhost
 	// addresses.
 	if !cfg.DisableRPC && cfg.DisableTLS {

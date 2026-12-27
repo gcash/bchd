@@ -563,6 +563,33 @@ func TestNoSHVOption(t *testing.T) {
 	}
 }
 
+// TestRPCClientCANoTLS ensures --rpcclientca is refused with --notls, which
+// would leave the server without the client certificates it asks for.
+func TestRPCClientCANoTLS(t *testing.T) {
+	// Keep the config file, data and logs out of the home directory.
+	tmpDir := t.TempDir()
+	defer func() { os.Args = []string{"bchd"} }()
+
+	ca := filepath.Join(tmpDir, "ca.pem")
+	for _, test := range []struct {
+		args    []string
+		wantErr bool
+	}{
+		{args: []string{"--rpcclientca=" + ca}},
+		{args: []string{"--notls"}},
+		{args: []string{"--notls", "--rpcclientca=" + ca}, wantErr: true},
+	} {
+		os.Args = append([]string{"bchd",
+			"--configfile=" + filepath.Join(tmpDir, "bchd.conf"),
+			"--datadir=" + tmpDir, "--logdir=" + tmpDir}, test.args...)
+		_, _, err := loadConfig()
+		if (err != nil) != test.wantErr {
+			t.Errorf("%v: error %v, want an error %v", test.args, err,
+				test.wantErr)
+		}
+	}
+}
+
 // TestGrpcMaxFilterEntries ensures --grpcmaxfilterentries defaults to 100000,
 // takes 0 and larger values, and refuses a negative one.
 func TestGrpcMaxFilterEntries(t *testing.T) {
