@@ -32,33 +32,51 @@ A node with SHV advertises `NODE_SHV`, service bit 9, which bchd's `wire`
 package names `SFNodeSHV`.  The bit was the never used `SFNodeXThinner`, which
 remains as a deprecated alias.
 
-`getshv` holds up to 100 requests.  Each starts with a type byte.  Bit 0
-asks for a proof to the root of the commitment, rather than to the peak
-of the block's mountain.  Bit 1 set selects the block by its hash, and
-the request then carries that 32-byte hash.  Bit 1 clear selects it by
-height, as a compact size.  Bits 2 to 7 are reserved.  The commitment
-height is a compact size either way.  Hashes are in internal byte order.
+A `getshv` message is a compact size count of requests, up to 100, followed
+by the requests.  Each request is, in order:
+
+1. A type byte.  Bit 0 asks for a proof to the root of the commitment, rather
+   than to the peak of the block's mountain.  Bit 1 set selects the block by
+   its hash, and clear selects it by height.  Bits 2 to 7 are reserved.
+2. The commitment height, a compact size.
+3. The block: its 32-byte hash when bit 1 is set, and otherwise its height,
+   a compact size.
+
+Hashes are in internal byte order.
 
 One `shv` message answers one `getshv` message, with one entry per
 request, in the same order, generated against a single snapshot of the
-main chain.  The answer is not split across messages.  A `getshv` message
-with no requests gets an `shv` message with no entries, and so does one
-that bchd can't answer at the moment, as while its index fails to follow the
-chain.  Each entry
-starts with a common prefix (the echoed type byte, a status byte, and the
-echoed commitment height as a compact size), followed by the fields for its
-status:
+main chain.  The answer is not split across messages.  It is a compact size
+count of entries followed by the entries.  A `getshv` message with no
+requests gets an `shv` message with no entries, and so does one that bchd
+can't answer at the moment, as while its index fails to follow the chain.
+Each entry starts with a common prefix (the echoed type byte, a status byte,
+and the echoed commitment height as a compact size), followed by the fields
+for its status:
 
 * 0, found.  Continues with the block height (compact size, echoed or
   resolved), the 32-byte commitment hash (the main chain's block hash at the
-  commitment height), the 80-byte header, the proof's sibling hashes from the
-  bottom up, and the target peak or root, in that order.
+  commitment height), the 80-byte header, a compact size count of sibling
+  hashes followed by the 32-byte sibling hashes from the bottom up, and the
+  32-byte target peak or root, in that order.  A proof has at most 64
+  siblings (`MaxSHVProofLength`).
 * 1, not found (by-hash requests only).  Continues with the 32-byte commitment
   hash.
 * 2, above the commitment.  Continues with the block height (compact size) and
   the 32-byte commitment hash.
 * 3, commitment above the tip.  No additional fields.
 * 4, reserved type.  No additional fields.
+
+A proof is checked by climbing from the block hash.  At each level, bit i of
+the block height (counting from bit 0 at the bottom) gives the sibling's
+side: when it is set the sibling is on the left and the parent is the double
+SHA-256 of the sibling followed by the current hash, and when it is clear the
+sibling is on the right and the parent is the double SHA-256 of the current
+hash followed by the sibling.  A proof to the peak has one sibling for each
+level of the block's mountain, none when the block is a peak by itself.  A
+proof to the root of a commitment of n blocks has bit_width(n - 1) siblings;
+where the current hash has no right neighbor at the end of a level, its
+sibling is the current hash itself, as in Bitcoin's Merkle trees.
 
 Statuses are assigned in precedence order: reserved type bits (4), commitment
 above the tip (3), by-height block above the commitment (2), by-hash block not
