@@ -180,6 +180,37 @@ func TestBanListAdd(t *testing.T) {
 	}
 }
 
+// TestBanListAddOverBanScore ensures setban can ban a host banned only for its
+// ban score, as BCHN can, whose ban it replaces with a manual one even when
+// that ends sooner, and that a host in a banned subnet is still refused
+// without its ban changing.
+func TestBanListAddOverBanScore(t *testing.T) {
+	b := newBanList()
+	now := time.Now()
+	b.banPeer("10.0.0.1", now, now.Add(48*time.Hour))
+	if !b.add(mustBanTarget(t, "10.0.0.1"), now, now.Add(time.Hour)) {
+		t.Fatal("a host banned for its ban score couldn't be banned")
+	}
+	entries := b.list(now)
+	if len(entries) != 1 || !entries[0].manual ||
+		!entries[0].until.Equal(now.Add(time.Hour)) {
+
+		t.Fatalf("bans: %+v", entries)
+	}
+	if b.add(mustBanTarget(t, "10.0.0.1"), now, now.Add(2*time.Hour)) {
+		t.Fatal("a host banned manually was banned again")
+	}
+
+	b.add(mustBanTarget(t, "192.168.0.0/24"), now, now.Add(time.Hour))
+	b.banPeer("192.168.0.1", now, now.Add(48*time.Hour))
+	if b.add(mustBanTarget(t, "192.168.0.1"), now, now.Add(time.Hour)) {
+		t.Fatal("a host in a banned subnet was banned")
+	}
+	if until, _ := b.bannedUntil("192.168.0.1", now); !until.Equal(now.Add(48 * time.Hour)) {
+		t.Fatalf("the refused ban changed the host's ban to %v", until)
+	}
+}
+
 // TestBanPeerKeepsLongerBan ensures a peer's ban score doesn't shorten a ban,
 // and that a manual ban it extends stays manual.
 func TestBanPeerKeepsLongerBan(t *testing.T) {

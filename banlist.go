@@ -250,6 +250,12 @@ func (b *banList) findLocked(host string, now time.Time) (time.Time, bool) {
 	if entry, ok := b.hosts[key]; ok && now.Before(entry.until) {
 		return entry.until, true
 	}
+	return b.subnetBanLocked(key, now)
+}
+
+// subnetBanLocked returns when the ban of a subnet that holds the host with
+// the passed key ends, and whether one is in force.
+func (b *banList) subnetBanLocked(key string, now time.Time) (time.Time, bool) {
 	ip := net.ParseIP(key)
 	if ip == nil {
 		return time.Time{}, false
@@ -310,13 +316,24 @@ func (b *banList) banPeer(host string, now, until time.Time) {
 
 // add bans target from now until until, as setban asks for.  It returns false
 // without changing anything if target is banned already: as in BCHN, a host
-// by its own ban or a subnet's, and a subnet by a ban of that same subnet.
+// by its own manual ban or a subnet's, and a subnet by a ban of that same
+// subnet.  A host banned only for its ban score is banned manually, and the
+// manual ban replaces that ban, as BCHN keeps peers it discourages apart from
+// the hosts setban bans.
 func (b *banList) add(target banTarget, now, until time.Time) bool {
 	b.mtx.Lock()
 	defer b.mtx.Unlock()
 	if target.subnet == nil {
-		if _, banned := b.findLocked(target.host, now); banned {
+		key := banHostKey(target.host)
+		old, ok := b.hosts[key]
+		if ok && now.Before(old.until) && old.manual {
 			return false
+		}
+		if _, banned := b.subnetBanLocked(key, now); banned {
+			return false
+		}
+		if ok {
+			delete(b.hosts, key)
 		}
 	} else if old, ok := b.subnets[target.subnet.String()]; ok && now.Before(old.until) {
 		return false
