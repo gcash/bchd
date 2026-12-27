@@ -12,13 +12,24 @@ import (
 	"github.com/gcash/bchd/chaincfg"
 	"github.com/gcash/bchd/database"
 	"github.com/gcash/bchd/wire"
+	"github.com/gcash/bchlog"
 )
 
 // TestScriptFilterIndexPrunedDB ensures a datadir that was pruned before (with
 // block 1 deleted) starts cleanly without --prune or --fastsync, leaving the
 // script filter index disabled instead of failing catch-up inside
-// blockchain.New.
+// blockchain.New, and the committed and mempool filters disabled and not
+// advertised.
 func TestScriptFilterIndexPrunedDB(t *testing.T) {
+	// Nothing sets up the log file when this test runs alone.
+	oldChanLevel, oldIndxLevel := chanLog.Level(), indxLog.Level()
+	chanLog.SetLevel(bchlog.LevelOff)
+	indxLog.SetLevel(bchlog.LevelOff)
+	t.Cleanup(func() {
+		chanLog.SetLevel(oldChanLevel)
+		indxLog.SetLevel(oldIndxLevel)
+	})
+
 	params := &chaincfg.RegressionNetParams
 	dir := t.TempDir()
 	db, err := database.Create("ffldb", filepath.Join(dir, "db"), params.Net)
@@ -85,5 +96,18 @@ func TestScriptFilterIndexPrunedDB(t *testing.T) {
 	}
 	if s.scriptFilterIndex != nil || s.filterIndexFor(wire.GCSFilterScripts) != nil {
 		t.Fatal("expected script filter index to be disabled on previously pruned DB")
+	}
+
+	// The chain runs no index on a pruned database, so the committed
+	// filters, which would stop at the block where the index last ran, and
+	// the mempool filters, which need them, are neither kept nor advertised.
+	if s.cfIndex != nil || s.filterIndexFor(wire.GCSFilterRegular) != nil {
+		t.Fatal("expected committed filter index to be disabled on previously pruned DB")
+	}
+	if s.services&wire.SFNodeCF != 0 {
+		t.Fatal("expected SFNodeCF not to be advertised on previously pruned DB")
+	}
+	if s.mpFilters != nil {
+		t.Fatal("expected mempool filters to be disabled on previously pruned DB")
 	}
 }

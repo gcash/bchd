@@ -1760,17 +1760,19 @@ type filterIndex interface {
 }
 
 // committedFiltersServed reports whether the node keeps the committed filter
-// index and advertises SFNodeCF.  Fast sync skips building the index.
-func committedFiltersServed(cfg *config) bool {
-	return !cfg.NoCFilters && !cfg.FastSync
+// index and advertises SFNodeCF.  The chain runs no index while it is pruned or
+// fast synced, nor once it was, which prunedDB reports, so the index would
+// stop at the block where it last ran.
+func committedFiltersServed(cfg *config, prunedDB bool) bool {
+	return !cfg.NoCFilters && !cfg.FastSync && !cfg.Prune && !prunedDB
 }
 
 // mpFiltersWanted reports whether the node serves the mempool filters by
 // interval.  It does only when it serves committed filters, since getcfmempool,
 // which gives a starting wallet the filter of the whole mempool, needs
 // SFNodeCF.
-func mpFiltersWanted(cfg *config) bool {
-	return !cfg.NoScriptFilters && committedFiltersServed(cfg)
+func mpFiltersWanted(cfg *config, prunedDB bool) bool {
+	return !cfg.NoScriptFilters && committedFiltersServed(cfg, prunedDB)
 }
 
 // scriptFiltersWanted reports whether the node keeps the script filter index.
@@ -4704,9 +4706,14 @@ func newServer(listenAddrs, agentBlacklist, agentWhitelist []string, db database
 		services &^= wire.SFNodeBloom
 	}
 	// Only advertise committed filter support when the index that serves it is
-	// actually maintained.  Fast sync skips building it, so advertising the
-	// service in that mode invites requests that cannot be answered.
-	if !committedFiltersServed(cfg) {
+	// actually maintained.  The chain runs no index once it was pruned or fast
+	// synced, also after a restart without --prune or --fastsync, so
+	// advertising the service then invites requests that cannot be answered.
+	prunedDB, err := blockchain.IsPrunedDB(db)
+	if err != nil {
+		return nil, err
+	}
+	if !committedFiltersServed(cfg, prunedDB) {
 		services &^= wire.SFNodeCF
 	}
 	// The SHV index only needs the block hashes, which the block index
@@ -4806,7 +4813,7 @@ func newServer(listenAddrs, agentBlacklist, agentWhitelist []string, db database
 		s.slpIndex = indexers.NewSlpIndex(db, slpCfg)
 		indexes = append(indexes, s.slpIndex)
 	}
-	if committedFiltersServed(cfg) {
+	if committedFiltersServed(cfg, prunedDB) {
 		indxLog.Info("Committed filter index is enabled")
 		s.cfIndex = indexers.NewCfIndex(db, chainParams)
 		indexes = append(indexes, s.cfIndex)
@@ -4816,14 +4823,10 @@ func newServer(listenAddrs, agentBlacklist, agentWhitelist []string, db database
 		s.bcmrIndex = indexers.NewBcmrIndex(db, chainParams)
 		indexes = append(indexes, s.bcmrIndex)
 	}
-	prunedDB, err := blockchain.IsPrunedDB(db)
-	if err != nil {
-		return nil, err
-	}
 	// Mempool filters are served only with the committed filters, since a
 	// peer that doesn't advertise them is disconnected for asking for the
 	// filter of the mempool, which a wallet needs when it starts.
-	if mpFiltersWanted(cfg) {
+	if mpFiltersWanted(cfg, prunedDB) {
 		s.mpFilters = newMpFilters()
 	}
 	if scriptFiltersWanted(cfg) {

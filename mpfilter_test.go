@@ -728,20 +728,24 @@ func TestMempoolScriptFilterOf(t *testing.T) {
 // wallet needs when it starts.
 func TestMpFiltersWanted(t *testing.T) {
 	tests := []struct {
-		name string
-		cfg  config
-		want bool
+		name     string
+		cfg      config
+		prunedDB bool
+		want     bool
 	}{
-		{"default", config{}, true},
-		{"no script filters", config{NoScriptFilters: true}, false},
-		{"no committed filters", config{NoCFilters: true}, false},
-		{"fast sync", config{FastSync: true}, false},
+		{"default", config{}, false, true},
+		{"no script filters", config{NoScriptFilters: true}, false, false},
+		{"no committed filters", config{NoCFilters: true}, false, false},
+		{"fast sync", config{FastSync: true}, false, false},
+		{"prune", config{Prune: true}, false, false},
+		{"pruned or fast synced before", config{}, true, false},
 	}
 	for _, test := range tests {
-		if got := mpFiltersWanted(&test.cfg); got != test.want {
+		got := mpFiltersWanted(&test.cfg, test.prunedDB)
+		if got != test.want {
 			t.Errorf("%s: mpFiltersWanted %v, want %v", test.name, got, test.want)
 		}
-		if mpFiltersWanted(&test.cfg) && !committedFiltersServed(&test.cfg) {
+		if got && !committedFiltersServed(&test.cfg, test.prunedDB) {
 			t.Errorf("%s: mempool filters served without SFNodeCF", test.name)
 		}
 	}
