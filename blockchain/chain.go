@@ -2100,6 +2100,63 @@ func (b *BlockChain) storeFastSyncPruneHeight(checkpointHeight int32) error {
 	return nil
 }
 
+// storeMissingBlocksPruneHeight stores the height of the lowest block of the
+// main chain after genesis that is stored, when the blocks below it aren't, as
+// the prune height.  A node that finished a fast sync before it stored a prune
+// height for one has no blocks between genesis and the fast sync's
+// checkpoint, and the blocks above them are stored in a row, so the lowest is
+// found by bisection.  A node that has block 1 is done after one lookup.
+//
+// This function MUST be called before the chain is used.
+func (b *BlockChain) storeMissingBlocksPruneHeight() error {
+	tip := b.bestChain.Tip()
+	if tip.height < 1 {
+		return nil
+	}
+	var height int32
+	err := b.db.View(func(dbTx database.Tx) error {
+		stored := func(h int32) (bool, error) {
+			return dbTx.HasBlock(&b.bestChain.NodeByHeight(h).hash)
+		}
+
+		// The lowest stored block is above lo and at or below hi.
+		lo, hi := int32(1), tip.height
+		if ok, err := stored(lo); err != nil || ok {
+			return err
+		}
+		if ok, err := stored(hi); err != nil || !ok {
+			return err
+		}
+		for hi-lo > 1 {
+			mid := lo + (hi-lo)/2
+			ok, err := stored(mid)
+			if err != nil {
+				return err
+			}
+			if ok {
+				hi = mid
+			} else {
+				lo = mid
+			}
+		}
+		height = hi
+		return nil
+	})
+	if err != nil || height == 0 {
+		return err
+	}
+	log.Infof("Blocks 1 to %d are not stored, so they are not offered "+
+		"to peers", height-1)
+	err = b.db.Update(func(dbTx database.Tx) error {
+		return dbPutPruneHeight(dbTx, uint32(height))
+	})
+	if err != nil {
+		return err
+	}
+	b.prunedHeight = height
+	return nil
+}
+
 // locateInventory returns the node of the block after the first known block in
 // the locator along with the number of subsequent nodes needed to either reach
 // the provided stop hash or the provided max number of entries.
@@ -3332,6 +3389,11 @@ func New(config *Config) (*BlockChain, error) {
 		return nil, pruneErr
 	}
 	b.prunedHeight = prunedHeight
+	if b.isPruned && b.prunedHeight == 0 {
+		if err := b.storeMissingBlocksPruneHeight(); err != nil {
+			return nil, err
+		}
+	}
 	if b.pruneMode {
 		if err := b.Prune(); err != nil {
 			return nil, err

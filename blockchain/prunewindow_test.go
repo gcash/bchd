@@ -263,3 +263,65 @@ func TestFastSyncPruneHeight(t *testing.T) {
 		t.Fatalf("prune height %d, %v, want 21", height, err)
 	}
 }
+
+// TestFastSyncedPruneHeight ensures a node that finished a fast sync before it
+// stored a prune height for one stores the lowest block it has as its prune
+// height when it starts, so it doesn't offer peers the blocks below it, and
+// that a node with every block, or one that was never pruned or fast synced,
+// stores none.
+func TestFastSyncedPruneHeight(t *testing.T) {
+	for _, missing := range []int32{0, 1, 20, 39} {
+		for _, pruned := range []bool{false, true} {
+			p := newParkingTest(t, upgrade2027Never, 40, nil)
+
+			// The blocks a fast sync skipped were never stored.
+			err := p.db.Update(func(dbTx database.Tx) error {
+				blockIdx := dbTx.Metadata().Bucket([]byte("ffldb-blockidx"))
+				for h := int32(1); h <= missing; h++ {
+					if err := blockIdx.Delete(p.main[h].Hash()[:]); err != nil {
+						return err
+					}
+				}
+				if pruned {
+					return dbPutBlockchainType(dbTx,
+						prunedBlockchainEntryValue)
+				}
+				return nil
+			})
+			if err != nil {
+				t.Fatal(err)
+			}
+			p.reopen(nil)
+
+			want := int32(0)
+			if pruned && missing > 0 {
+				want = missing + 1
+			}
+			height, err := p.chain.PruneHeight()
+			if err != nil || height != want {
+				t.Errorf("%d missing, pruned %v: prune height %d, %v, "+
+					"want %d", missing, pruned, height, err, want)
+			}
+			if want == 0 {
+				continue
+			}
+			for _, h := range []int32{missing - 1, missing} {
+				if h < 1 {
+					continue
+				}
+				hashes := p.chain.LocateBlocks(BlockLocator{
+					p.main[h].Hash()}, &chainhash.Hash{}, 500)
+				if len(hashes) != 0 {
+					t.Errorf("%d missing: %d blocks offered after "+
+						"block %d", missing, len(hashes), h)
+				}
+			}
+			hashes := p.chain.LocateBlocks(BlockLocator{
+				p.main[missing+1].Hash()}, &chainhash.Hash{}, 500)
+			if want := 40 - int(missing) - 1; len(hashes) != want {
+				t.Errorf("%d missing: %d blocks offered after block %d, "+
+					"want %d", missing, len(hashes), missing+1, want)
+			}
+		}
+	}
+}
