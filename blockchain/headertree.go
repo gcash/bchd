@@ -571,7 +571,7 @@ func (b *BlockChain) reconsiderHeader(hash *chainhash.Hash) error {
 	for ; b.headers.contains(n); n = n.parent {
 		n.status &^= statusValidateFailed | statusInvalidAncestor
 	}
-	b.clearKeptInvalid(node)
+	b.clearKeptInvalid(node, nil)
 	invalid := b.index.NodeStatus(n).KnownInvalid()
 	b.chainLock.Unlock()
 	log.Debugf("Reconsidered header %v (height %d)", node.hash, node.height)
@@ -582,15 +582,35 @@ func (b *BlockChain) reconsiderHeader(hash *chainhash.Hash) error {
 	return nil
 }
 
-// clearKeptInvalid takes the invalid marks off the kept headers built on node.
+// clearKeptInvalid takes the invalid marks off the kept headers built on node,
+// and the invalid ancestor mark off those built on deepest, the deepest block
+// below node whose marks are cleared, or nil, when no block between them
+// that keeps its marks failed itself.
 //
 // This function MUST be called with the chain state lock held (for writes).
-func (b *BlockChain) clearKeptInvalid(node *blockNode) {
+func (b *BlockChain) clearKeptInvalid(node, deepest *blockNode) {
 	for _, e := range b.headers.entries {
-		if e.node.status.KnownInvalid() &&
-			e.node.Ancestor(node.height) == node {
-
+		if !e.node.status.KnownInvalid() {
+			continue
+		}
+		if e.node.Ancestor(node.height) == node {
 			e.node.status &^= statusValidateFailed | statusInvalidAncestor
+			continue
+		}
+		if deepest == nil || e.node.Ancestor(deepest.height) != deepest {
+			continue
+		}
+		failed := false
+		for n := e.node.parent; n != deepest; n = n.parent {
+			if b.index.NodeStatus(n)&statusValidateFailed != 0 &&
+				node.Ancestor(n.height) != n {
+
+				failed = true
+				break
+			}
+		}
+		if !failed {
+			e.node.status &^= statusInvalidAncestor
 		}
 	}
 }

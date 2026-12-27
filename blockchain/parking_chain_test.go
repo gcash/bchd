@@ -1320,3 +1320,71 @@ func TestUnparkKeptHeader(t *testing.T) {
 	}
 	p.requireTip(headers[0], "reopened chain")
 }
+
+// TestReconsiderClearsOtherBranches ensures reconsidering a block built on an
+// invalidated block also takes the invalid ancestor mark off the other blocks
+// built on the invalidated block, as Bitcoin Cash Node's
+// ResetBlockFailureFlags does, but not off those built on a block of theirs
+// that failed itself.
+func TestReconsiderClearsOtherBranches(t *testing.T) {
+	p := newParkingTest(t, upgrade2027Never, 10, nil)
+	other := p.mine(p.main[7], 2)
+	failed := p.mine(p.main[7], 2)
+	p.requireTip(p.main[10], "branches with less work")
+	if err := p.chain.InvalidateBlock(failed[0].Hash()); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.chain.InvalidateBlock(p.main[7].Hash()); err != nil {
+		t.Fatal(err)
+	}
+	p.requireTip(p.main[6], "block 7 invalidated")
+
+	if err := p.chain.ReconsiderBlock(p.main[8].Hash()); err != nil {
+		t.Fatal(err)
+	}
+	p.requireTip(p.main[10], "block 8 reconsidered")
+	status := func(block *bchutil.Block) blockStatus {
+		return p.chain.index.NodeStatus(p.node(block))
+	}
+	for i, block := range other {
+		if status(block).KnownInvalid() {
+			t.Errorf("block %d of the other branch is still invalid", i)
+		}
+	}
+	if status(failed[0])&statusValidateFailed == 0 {
+		t.Error("the block invalidated itself lost its mark")
+	}
+	if status(failed[0])&statusInvalidAncestor != 0 {
+		t.Error("the block invalidated itself has an invalid ancestor")
+	}
+	if status(failed[1])&statusInvalidAncestor == 0 {
+		t.Error("the block on the block invalidated itself lost its mark")
+	}
+}
+
+// TestReconsiderValidParent ensures reconsidering a valid block clears the
+// marks of the blocks built on it and connects the best chain among them, as
+// Bitcoin Cash Node's reconsiderblock does, rather than refusing a block that
+// is already valid.
+func TestReconsiderValidParent(t *testing.T) {
+	p := newParkingTest(t, upgrade2027Never, 10, nil)
+	if err := p.chain.InvalidateBlock(p.main[7].Hash()); err != nil {
+		t.Fatal(err)
+	}
+	p.requireTip(p.main[6], "block 7 invalidated")
+	if err := p.chain.ReconsiderBlock(p.main[6].Hash()); err != nil {
+		t.Fatal(err)
+	}
+	p.requireTip(p.main[10], "block 6 reconsidered")
+	for h := 7; h <= 10; h++ {
+		if p.chain.index.NodeStatus(p.node(p.main[h])).KnownInvalid() {
+			t.Errorf("block %d is still invalid", h)
+		}
+	}
+
+	// A valid block with nothing marked above it is left as it is.
+	if err := p.chain.ReconsiderBlock(p.main[10].Hash()); err != nil {
+		t.Fatal(err)
+	}
+	p.requireTip(p.main[10], "tip reconsidered")
+}

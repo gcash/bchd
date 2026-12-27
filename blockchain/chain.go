@@ -2407,40 +2407,38 @@ func (b *BlockChain) reconsiderBlock(hash *chainhash.Hash) error {
 		return b.reconsiderHeader(hash)
 	}
 
-	// No need to reconsider, it is already valid.  A block can have been
-	// valid before something marked it invalid.
-	if status := b.index.NodeStatus(node); status.KnownValid() && !status.KnownInvalid() {
-		err := fmt.Errorf("block %s is already valid", hash)
-		return err
-	}
-
-	// Find the first node in the chain of invalid blocks, to reprocess it
-	// once the status flags are updated.
-	firstNode := node
-	for n := node; n.status.KnownInvalid(); n = n.parent {
+	// Find the deepest block of its chain that is known to be invalid, to
+	// process it again once the marks are cleared.  There is none when the
+	// block isn't marked, and the marks of the blocks built on it are
+	// cleared all the same, as in Bitcoin Cash Node.
+	var firstNode *blockNode
+	for n := node; n != nil && b.index.NodeStatus(n).KnownInvalid(); n = n.parent {
 		firstNode = n
 	}
 
 	// Read it before anything changes, so that a failure changes nothing.
 	var blk *bchutil.Block
-	err := b.db.View(func(dbTx database.Tx) error {
-		var err error
-		blk, err = dbFetchBlockByNode(dbTx, firstNode)
-		return err
-	})
-	if err != nil {
-		return err
+	if firstNode != nil {
+		err := b.db.View(func(dbTx database.Tx) error {
+			var err error
+			blk, err = dbFetchBlockByNode(dbTx, firstNode)
+			return err
+		})
+		if err != nil {
+			return err
+		}
 	}
 
 	// A block before the finalized block can only be reconsidered once
 	// finalization moves back to where its chain forks.
 	b.chainLock.Lock()
 	b.unfinalizeTo(node)
-	b.clearKeptInvalid(node)
+	b.clearKeptInvalid(node, firstNode)
 	b.chainLock.Unlock()
 
-	// The blocks from there on are no longer known to be invalid.
-	for n := node; n.status.KnownInvalid(); n = n.parent {
+	// The block and the blocks below it are no longer known to be invalid,
+	// as in Bitcoin Cash Node's ResetBlockFailureFlags.
+	for n := node; n != nil && b.index.NodeStatus(n).KnownInvalid(); n = n.parent {
 		b.index.UnsetStatusFlags(n, statusInvalidAncestor)
 		b.index.UnsetStatusFlags(n, statusValidateFailed)
 	}
@@ -2451,16 +2449,29 @@ func (b *BlockChain) reconsiderBlock(hash *chainhash.Hash) error {
 		b.index.UnsetStatusFlags(n, statusValidateFailed)
 	}
 
+	// Nor do the blocks of other chains built on the deepest block cleared
+	// have an invalid ancestor any more, unless a block between them that
+	// failed itself still is.  descendants returns parents before their
+	// children.
+	if firstNode != nil {
+		for _, n := range b.index.descendants(firstNode) {
+			if !b.index.NodeStatus(n.parent).KnownInvalid() {
+				b.index.UnsetStatusFlags(n, statusInvalidAncestor)
+			}
+		}
+	}
+
 	// Process it all again. This will take care of the
 	// orphans as well.  The caller holds processLock already.
-	_, _, err = b.lockAndProcessBlock(blk, BFNoDupBlockCheck)
-	if err != nil {
-		return err
+	if blk != nil {
+		if _, _, err := b.lockAndProcessBlock(blk, BFNoDupBlockCheck); err != nil {
+			return err
+		}
 	}
 
 	// Processing the block connects at most that block, and the blocks
 	// built on it can make a better chain.
-	err = b.reorganizeToBestKnown()
+	err := b.reorganizeToBestKnown()
 
 	if writeErr := b.index.flushToDB(); writeErr != nil {
 		log.Warnf("Error flushing block index changes to disk: %v", writeErr)
