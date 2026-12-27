@@ -1759,6 +1759,20 @@ type filterIndex interface {
 	FilterHashesByBlockHashes([]*chainhash.Hash, wire.FilterType) ([][]byte, error)
 }
 
+// committedFiltersServed reports whether the node keeps the committed filter
+// index and advertises SFNodeCF.  Fast sync skips building the index.
+func committedFiltersServed(cfg *config) bool {
+	return !cfg.NoCFilters && !cfg.FastSync
+}
+
+// mpFiltersWanted reports whether the node serves the mempool filters by
+// interval.  It does only when it serves committed filters, since getcfmempool,
+// which gives a starting wallet the filter of the whole mempool, needs
+// SFNodeCF.
+func mpFiltersWanted(cfg *config) bool {
+	return !cfg.NoScriptFilters && committedFiltersServed(cfg)
+}
+
 // scriptFiltersWanted reports whether the node keeps the script filter index.
 // It does by default, beside the committed filter index, unless that index is
 // off or the node keeps no old blocks: the script filter of a block needs the
@@ -4692,7 +4706,7 @@ func newServer(listenAddrs, agentBlacklist, agentWhitelist []string, db database
 	// Only advertise committed filter support when the index that serves it is
 	// actually maintained.  Fast sync skips building it, so advertising the
 	// service in that mode invites requests that cannot be answered.
-	if cfg.NoCFilters || cfg.FastSync {
+	if !committedFiltersServed(cfg) {
 		services &^= wire.SFNodeCF
 	}
 	// The SHV index only needs the block hashes, which the block index
@@ -4792,7 +4806,7 @@ func newServer(listenAddrs, agentBlacklist, agentWhitelist []string, db database
 		s.slpIndex = indexers.NewSlpIndex(db, slpCfg)
 		indexes = append(indexes, s.slpIndex)
 	}
-	if !cfg.FastSync && !cfg.NoCFilters {
+	if committedFiltersServed(cfg) {
 		indxLog.Info("Committed filter index is enabled")
 		s.cfIndex = indexers.NewCfIndex(db, chainParams)
 		indexes = append(indexes, s.cfIndex)
@@ -4806,8 +4820,10 @@ func newServer(listenAddrs, agentBlacklist, agentWhitelist []string, db database
 	if err != nil {
 		return nil, err
 	}
-	// Mempool filters need no old blocks, so a pruned node serves them too.
-	if !cfg.NoScriptFilters && !cfg.NoCFilters {
+	// Mempool filters are served only with the committed filters, since a
+	// peer that doesn't advertise them is disconnected for asking for the
+	// filter of the mempool, which a wallet needs when it starts.
+	if mpFiltersWanted(cfg) {
 		s.mpFilters = newMpFilters()
 	}
 	if scriptFiltersWanted(cfg) {

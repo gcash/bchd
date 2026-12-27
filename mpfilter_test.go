@@ -721,3 +721,28 @@ func TestMempoolScriptFilterOf(t *testing.T) {
 		t.Errorf("after a failed lookup: filter %x, err %v", got, err)
 	}
 }
+
+// TestMpFiltersWanted ensures the mempool filters by interval are served only
+// with the committed filters, since a node that doesn't advertise SFNodeCF
+// disconnects a peer asking for the filter of the whole mempool, which a
+// wallet needs when it starts.
+func TestMpFiltersWanted(t *testing.T) {
+	tests := []struct {
+		name string
+		cfg  config
+		want bool
+	}{
+		{"default", config{}, true},
+		{"no script filters", config{NoScriptFilters: true}, false},
+		{"no committed filters", config{NoCFilters: true}, false},
+		{"fast sync", config{FastSync: true}, false},
+	}
+	for _, test := range tests {
+		if got := mpFiltersWanted(&test.cfg); got != test.want {
+			t.Errorf("%s: mpFiltersWanted %v, want %v", test.name, got, test.want)
+		}
+		if mpFiltersWanted(&test.cfg) && !committedFiltersServed(&test.cfg) {
+			t.Errorf("%s: mempool filters served without SFNodeCF", test.name)
+		}
+	}
+}
