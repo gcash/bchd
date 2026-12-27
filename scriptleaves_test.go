@@ -486,3 +486,75 @@ func TestScriptLeavesOfBlockTxBranch(t *testing.T) {
 		}
 	}
 }
+
+// TestScriptLeavesCacheMaxBuilds checks that no more than
+// scriptLeavesMaxBuilds builds run at once, that the others wait for a slot
+// and then run, and that a caller for a block whose build waits for a slot
+// shares that build.
+func TestScriptLeavesCacheMaxBuilds(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		cache := newScriptLeavesCache(time.Hour)
+		defer stopScriptLeavesCache(cache)
+
+		const blocks = scriptLeavesMaxBuilds + 2
+		release := make(chan struct{})
+		var running, most, builds atomic.Int32
+		build := func(block *bchutil.Block) func() (*scriptLeavesOfBlock, error) {
+			return func() (*scriptLeavesOfBlock, error) {
+				builds.Add(1)
+				n := running.Add(1)
+				for {
+					m := most.Load()
+					if n <= m || most.CompareAndSwap(m, n) {
+						break
+					}
+				}
+				<-release
+				running.Add(-1)
+				return newScriptLeavesOfBlock(block, nil, nil), nil
+			}
+		}
+
+		var wg sync.WaitGroup
+		errs := make(chan error, blocks+1)
+		get := func(block *bchutil.Block) {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				_, err := cache.get(block.Hash(), build(block))
+				errs <- err
+			}()
+		}
+		testBlocks := make([]*bchutil.Block, blocks)
+		for i := range testBlocks {
+			testBlocks[i] = scriptLeavesTestBlock(t, uint32(i+1))
+			get(testBlocks[i])
+		}
+		synctest.Wait()
+		if n := running.Load(); n != scriptLeavesMaxBuilds {
+			close(release)
+			t.Fatalf("%d builds running, want %d", n, scriptLeavesMaxBuilds)
+		}
+
+		// Every block's build is registered, so another caller for any of
+		// them waits for that build rather than starting one.
+		get(testBlocks[blocks-1])
+		synctest.Wait()
+
+		close(release)
+		wg.Wait()
+		close(errs)
+		for err := range errs {
+			if err != nil {
+				t.Fatalf("get: %v", err)
+			}
+		}
+		if n := most.Load(); n > scriptLeavesMaxBuilds {
+			t.Fatalf("%d builds ran at once, want at most %d", n,
+				scriptLeavesMaxBuilds)
+		}
+		if n := builds.Load(); n != blocks {
+			t.Fatalf("%d builds ran, want %d", n, blocks)
+		}
+	})
+}

@@ -39,6 +39,13 @@ func (e *scriptLeavesOfBlock) txBranch(index int) []chainhash.Hash {
 // nobody asks about any more is not held in memory.
 const scriptLeavesKept = 2 * time.Minute
 
+// scriptLeavesMaxBuilds is how many blocks' leaves are built at once.  Each
+// build holds a whole block and the outputs it spends, so peers asking for
+// different blocks at the same time could otherwise hold as many of them as
+// there are peers.  A build for a block already being built is shared and
+// does not count again.
+const scriptLeavesMaxBuilds = 4
+
 // scriptLeavesCall is one build of a block's leaves. Waiters block on done
 // and then read got and err.
 type scriptLeavesCall struct {
@@ -59,6 +66,10 @@ type scriptLeavesCache struct {
 	timer    *time.Timer
 	building map[chainhash.Hash]*scriptLeavesCall
 	keep     time.Duration
+
+	// builds holds a slot for each build running, up to
+	// scriptLeavesMaxBuilds.
+	builds chan struct{}
 }
 
 // newScriptLeavesCache returns a cache that drops its kept block after keep.
@@ -66,6 +77,7 @@ func newScriptLeavesCache(keep time.Duration) *scriptLeavesCache {
 	return &scriptLeavesCache{
 		building: make(map[chainhash.Hash]*scriptLeavesCall),
 		keep:     keep,
+		builds:   make(chan struct{}, scriptLeavesMaxBuilds),
 	}
 }
 
@@ -74,7 +86,9 @@ func newScriptLeavesCache(keep time.Duration) *scriptLeavesCache {
 // entry kept before, and returns it. Callers that ask for hash while a build
 // for that same hash is in flight wait for that build and get its result,
 // error included. A build for another hash does not make them wait, and
-// neither does a caller whose hash is the one kept. An error is not kept.
+// neither does a caller whose hash is the one kept, but no more than
+// scriptLeavesMaxBuilds builds run at once, and a build waits for a slot. An
+// error is not kept.
 func (c *scriptLeavesCache) get(hash *chainhash.Hash, build func() (*scriptLeavesOfBlock, error)) (*scriptLeavesOfBlock, error) {
 	// Copy the key before build runs. The caller keeps the pointer, and the
 	// map entry has to be removed under the same key it was stored with.
@@ -97,7 +111,11 @@ func (c *scriptLeavesCache) get(hash *chainhash.Hash, build func() (*scriptLeave
 	// build runs without the lock, so a slow block read does not stall a
 	// request for another block or for the one already kept. A caller that
 	// found a build in flight waited on done above, also without the lock.
+	// The build is registered before it waits for a slot, so callers for
+	// the same block share it rather than queue for slots of their own.
+	c.builds <- struct{}{}
 	got, err := build()
+	<-c.builds
 
 	c.mtx.Lock()
 	delete(c.building, key)
