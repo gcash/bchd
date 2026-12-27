@@ -1080,3 +1080,35 @@ func TestCalcAsertTargetExtremeShifts(t *testing.T) {
 		t.Fatalf("extreme negative: got %v, want 1", gotNeg)
 	}
 }
+
+// TestCalcAsertTargetBadArguments ensures CalcAsertTarget returns powLimit,
+// rather than dividing by zero, when an interval, the half-life or the anchor
+// target isn't positive.
+func TestCalcAsertTargetBadArguments(t *testing.T) {
+	powLimit := chaincfg.MainNetParams.PowLimit
+	anchor := new(big.Int).Rsh(powLimit, 10)
+	const halfLife = int64(2 * 24 * 3600)
+	tests := []struct {
+		name                         string
+		anchor                       *big.Int
+		anchorInterval, nextInterval int64
+		halfLife                     int64
+	}{
+		{"zero anchor interval", anchor, 0, 600, halfLife},
+		{"zero next interval", anchor, 600, 0, halfLife},
+		{"negative interval", anchor, -60, 600, halfLife},
+		{"zero half-life", anchor, 600, 600, 0},
+		{"zero anchor target", new(big.Int), 600, 600, halfLife},
+		{"nil anchor target", nil, 600, 600, halfLife},
+	}
+	for _, test := range tests {
+		got := CalcAsertTarget(test.anchor, test.anchorInterval,
+			test.nextInterval, 600, 0, test.halfLife, powLimit)
+		if got.Cmp(powLimit) != 0 {
+			t.Errorf("%s: got %x, want powLimit", test.name, got)
+		}
+		if got == powLimit {
+			t.Errorf("%s: returned powLimit itself, not a copy", test.name)
+		}
+	}
+}

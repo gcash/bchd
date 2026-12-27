@@ -326,13 +326,18 @@ func (b *BlockChain) calcAsertRequiredDifficulty(lastNode *blockNode, anchorBloc
 // (halfLife > 0), and the network proof-of-work limit (powLimit).
 //
 // Callers must pass positive anchorTarget, powLimit, anchorInterval,
-// nextInterval and halfLife.  The larger of the two intervals must be a
-// multiple of the smaller one, as the target is scaled by their integer
-// quotient.  These are not checked.  The returned target is clamped to
-// [1, powLimit].
+// nextInterval and halfLife, or get powLimit, the easiest target, rather than
+// a division by zero.  The larger of the two intervals must be a multiple of
+// the smaller one, as the target is scaled by their integer quotient, which
+// is not checked.  The returned target is clamped to [1, powLimit].
 func CalcAsertTarget(anchorTarget *big.Int, anchorInterval, nextInterval,
 	tDelta, tickDelta, halfLife int64, powLimit *big.Int) *big.Int {
 
+	if anchorInterval <= 0 || nextInterval <= 0 || halfLife <= 0 ||
+		anchorTarget == nil || anchorTarget.Sign() <= 0 {
+
+		return new(big.Int).Set(powLimit)
+	}
 	return calcAsertTarget(anchorTarget, anchorInterval, nextInterval,
 		tDelta, tickDelta, halfLife, powLimit)
 }
