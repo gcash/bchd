@@ -768,3 +768,69 @@ func TestMpFiltersWanted(t *testing.T) {
 		}
 	}
 }
+
+// TestQueueMempoolTxs checks that relaying admitted transactions only queues
+// them for the mempool filters, with no lookup of the outputs they spend, and
+// that mpFilterTxHandler puts them in the open interval with those outputs'
+// scripts.
+func TestQueueMempoolTxs(t *testing.T) {
+	h := newMempoolTestHarness(t, 1)
+	pool := h.server.cfg.TxMemPool
+	m := newMpFilters()
+	sp, _ := newConnectedMpPeer(t)
+	m.subscribe(sp)
+
+	// With no mempool to look the outputs up in, a lookup would panic.
+	s := &server{
+		mpFilters:   m,
+		mpFilterTxs: make(chan []*mempool.TxDesc, 1),
+		quit:        make(chan struct{}),
+	}
+	tx := bchutil.NewTx(h.spend(t, h.outputs[0], 1000))
+	if _, err := pool.ProcessTransaction(tx, false, 0); err != nil {
+		t.Fatal(err)
+	}
+	txDescs := pool.TxDescs()
+	s.queueMempoolTxs(txDescs)
+	m.mtx.Lock()
+	gathered := len(m.txs)
+	m.mtx.Unlock()
+	if gathered != 0 || len(s.mpFilterTxs) != 1 {
+		t.Fatalf("queueing gathered %d transactions and queued %d batches, "+
+			"want 0 and 1", gathered, len(s.mpFilterTxs))
+	}
+
+	s.txMemPool = pool
+	s.wg.Add(1)
+	go s.mpFilterTxHandler()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		m.mtx.Lock()
+		gathered = len(m.txs)
+		scripts := len(m.prevOutScripts)
+		m.mtx.Unlock()
+		if gathered == 1 {
+			if scripts != len(tx.MsgTx().TxIn) {
+				t.Fatalf("%d spent output scripts for %d inputs", scripts,
+					len(tx.MsgTx().TxIn))
+			}
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the handler did not gather the queued transaction")
+		}
+		time.Sleep(time.Millisecond)
+	}
+	close(s.quit)
+	s.wg.Wait()
+
+	// Nothing is queued when no peer has subscribed.
+	sp.Disconnect()
+	sp.WaitForDisconnect()
+	m.tick()
+	s.mpFilterTxs = make(chan []*mempool.TxDesc, 1)
+	s.queueMempoolTxs(txDescs)
+	if len(s.mpFilterTxs) != 0 {
+		t.Fatal("transactions were queued with no subscriber")
+	}
+}

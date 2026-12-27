@@ -376,6 +376,46 @@ func (m *mpFilters) serve(quit <-chan struct{}) {
 	}
 }
 
+// mpFilterTxsQueued is how many batches of admitted transactions wait for
+// mpFilterTxHandler before queueing another waits for it.  The batches are
+// pointers to transactions the mempool already holds.
+const mpFilterTxsQueued = 1000
+
+// queueMempoolTxs queues transactions the mempool just admitted for
+// mpFilterTxHandler, which puts them in the open interval of the mempool
+// filters.  The transactions are relayed from the goroutine that admitted
+// them, as the sync manager's, which then does not look up the outputs they
+// spend a second time.  When no peer has subscribed with sendmpfilter,
+// nothing is queued.  A server with no queue adds them at once.
+func (s *server) queueMempoolTxs(txns []*mempool.TxDesc) {
+	if s.mpFilters == nil || !s.mpFilters.hasSubscribers() {
+		return
+	}
+	if s.mpFilterTxs == nil {
+		s.addMempoolTxs(txns)
+		return
+	}
+	select {
+	case s.mpFilterTxs <- txns:
+	case <-s.quit:
+	}
+}
+
+// mpFilterTxHandler puts the transactions queueMempoolTxs queued in the open
+// interval of the mempool filters, in the order they were queued, until the
+// server quits.  It must be run as a goroutine.
+func (s *server) mpFilterTxHandler() {
+	defer s.wg.Done()
+	for {
+		select {
+		case txns := <-s.mpFilterTxs:
+			s.addMempoolTxs(txns)
+		case <-s.quit:
+			return
+		}
+	}
+}
+
 // addMempoolTxs puts transactions the mempool just admitted in the open
 // interval of the mempool filters. When no peer has subscribed with
 // sendmpfilter, no UTXO lookups or interval work is done. A transaction whose

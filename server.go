@@ -393,6 +393,13 @@ type server struct {
 	// script filters are off.
 	mpFilters *mpFilters
 
+	// mpFilterTxs queues the transactions the mempool admitted for
+	// mpFilterTxHandler, which looks up the outputs they spend and puts
+	// them in the open interval of mpFilters, so that the lookups are not
+	// done where the transactions are relayed.  It is nil when mpFilters
+	// is.
+	mpFilterTxs chan []*mempool.TxDesc
+
 	// agentBlacklist is a list of blacklisted substrings by which to filter
 	// user agents.
 	agentBlacklist []string
@@ -2742,7 +2749,7 @@ func (s *server) RemoveRebroadcastInventory(iv *wire.InvVect) {
 // passed transactions to all connected peers.
 func (s *server) relayTransactions(txns []*mempool.TxDesc) {
 	// Put them in the open interval of the mempool filters too.
-	s.addMempoolTxs(txns)
+	s.queueMempoolTxs(txns)
 
 	for _, txD := range txns {
 		iv := wire.NewInvVect(wire.InvTypeTx, txD.Tx.Hash())
@@ -4413,6 +4420,8 @@ func (s *server) Start() {
 			defer s.wg.Done()
 			s.mpFilters.serve(s.quit)
 		}()
+		s.wg.Add(1)
+		go s.mpFilterTxHandler()
 	}
 
 	if !cfg.NoDoubleSpendProof {
@@ -4854,6 +4863,7 @@ func newServer(listenAddrs, agentBlacklist, agentWhitelist []string, db database
 	// filter of the mempool, which a wallet needs when it starts.
 	if mpFiltersWanted(cfg, prunedDB) {
 		s.mpFilters = newMpFilters()
+		s.mpFilterTxs = make(chan []*mempool.TxDesc, mpFilterTxsQueued)
 	}
 	if scriptFiltersWanted(cfg) {
 		if prunedDB {
