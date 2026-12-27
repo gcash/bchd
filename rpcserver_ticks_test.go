@@ -237,6 +237,15 @@ func TestChainInfoTickFields(t *testing.T) {
 					regime.targetTime[tip], regime.nextTargetTime[tip])
 			}
 
+			// The server's blockmaxsize, 1 MB, scaled to the interval of
+			// the next block, as in BCHN.
+			wantSize := uint64(1000000 * regime.nextTargetTime[tip] / 600)
+			if mi.MiningBlockSizeLimit != wantSize {
+				t.Errorf("%s: tip %d: getmininginfo miningblocksizelimit "+
+					"%d, want %d", regime.name, tip,
+					mi.MiningBlockSizeLimit, wantSize)
+			}
+
 			// Verify getblockstats, getchaintips and getindexinfo tick fields
 			// across both pre- and post-activation regimes.
 			bsRes, err := handleGetBlockStats(s, btcjson.NewGetBlockStatsCmd(

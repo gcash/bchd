@@ -4012,20 +4012,26 @@ func handleGetMiningInfo(s *rpcServer, cmd interface{}, closeNotifier <-chan str
 	}
 
 	best := s.cfg.Chain.BestSnapshot()
+	miningBlockSize, err := s.cfg.Generator.MiningBlockSizeLimit()
+	if err != nil {
+		return nil, internalRPCError("Unable to get the mining block "+
+			"size limit: "+err.Error(), "")
+	}
 	result := btcjson.GetMiningInfoResult{
-		Blocks:           int64(best.Height),
-		BlocksTicks:      best.Ticks,
-		CurrentBlockSize: best.BlockSize,
-		CurrentBlockTx:   best.NumTxns,
-		Difficulty:       getDifficultyRatio(best.Bits, s.cfg.ChainParams),
-		TargetTime:       tipTargetTime(best),
-		NextTargetTime:   best.NextBlockInterval,
-		Generate:         s.cfg.CPUMiner.IsMining(),
-		GenProcLimit:     s.cfg.CPUMiner.NumWorkers(),
-		HashesPerSec:     int64(s.cfg.CPUMiner.HashesPerSecond()),
-		NetworkHashPS:    networkHashesPerSec,
-		PooledTx:         uint64(s.cfg.TxMemPool.Count()),
-		TestNet:          isTestNet(s.cfg.ChainParams),
+		Blocks:               int64(best.Height),
+		BlocksTicks:          best.Ticks,
+		CurrentBlockSize:     best.BlockSize,
+		CurrentBlockTx:       best.NumTxns,
+		Difficulty:           getDifficultyRatio(best.Bits, s.cfg.ChainParams),
+		MiningBlockSizeLimit: miningBlockSize,
+		TargetTime:           tipTargetTime(best),
+		NextTargetTime:       best.NextBlockInterval,
+		Generate:             s.cfg.CPUMiner.IsMining(),
+		GenProcLimit:         s.cfg.CPUMiner.NumWorkers(),
+		HashesPerSec:         int64(s.cfg.CPUMiner.HashesPerSecond()),
+		NetworkHashPS:        networkHashesPerSec,
+		PooledTx:             uint64(s.cfg.TxMemPool.Count()),
+		TestNet:              isTestNet(s.cfg.ChainParams),
 	}
 	return &result, nil
 }

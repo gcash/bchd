@@ -424,6 +424,31 @@ func (g *BlkTmplGenerator) NewBlockTemplate(payToAddress bchutil.Address) (*Bloc
 	return template, err
 }
 
+// generatedBlockSize returns the most bytes a block on the tip of best is
+// built with: the configured size, scaled to the interval of the next block,
+// but no more than maxBlockSize, the limit block validation applies to it.
+func (g *BlkTmplGenerator) generatedBlockSize(best *blockchain.BestState,
+	maxBlockSize uint64) uint64 {
+
+	if g.policy.BlockMaxSize == 0 {
+		return maxBlockSize
+	}
+	return min(maxBlockSize, g.policy.blockMaxSize(best.NextBlockInterval))
+}
+
+// MiningBlockSizeLimit returns the most bytes a block on the current tip is
+// built with, BCHN's miningblocksizelimit: the configured block size, scaled
+// to the interval of the next block, but no more than the block size limit
+// block validation applies to it.
+func (g *BlkTmplGenerator) MiningBlockSizeLimit() (uint64, error) {
+	best := g.chain.BestSnapshot()
+	maxBlockSize, err := g.chain.NextBlockSizeLimit(&best.Hash)
+	if err != nil {
+		return 0, err
+	}
+	return g.generatedBlockSize(best, maxBlockSize), nil
+}
+
 // newBlockTemplate builds a block template on the current tip.  See
 // NewBlockTemplate.
 func (g *BlkTmplGenerator) newBlockTemplate(payToAddress bchutil.Address) (*BlockTemplate, error) {
@@ -445,11 +470,8 @@ func (g *BlkTmplGenerator) newBlockTemplate(payToAddress bchutil.Address) (*Bloc
 	// Select transactions up to the configured size, scaled to the
 	// interval of the next block, but no further than the limit less room
 	// for the coinbase.
-	selectMaxSize := maxBlockSize - 1000
-	if g.policy.BlockMaxSize != 0 {
-		selectMaxSize = min(selectMaxSize,
-			g.policy.blockMaxSize(best.NextBlockInterval))
-	}
+	selectMaxSize := min(g.generatedBlockSize(best, maxBlockSize),
+		maxBlockSize-1000)
 	selectMaxSize = min(max(selectMaxSize, 1000), math.MaxUint32)
 
 	// Create a standard coinbase transaction paying to the provided

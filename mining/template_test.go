@@ -664,3 +664,41 @@ func TestTemplateBuiltAgainWhenTipMoves(t *testing.T) {
 			tip.Hash, tip.Height+1)
 	}
 }
+
+// TestMiningBlockSizeLimit ensures the mining block size limit is
+// blockmaxsize, scaled to the interval of the next block, but no more than the
+// block size limit, as BCHN's miningblocksizelimit is, and the block size
+// limit without blockmaxsize.
+func TestMiningBlockSizeLimit(t *testing.T) {
+	for _, test := range []struct {
+		name   string
+		policy Policy
+		want   uint64 // 0 for the block size limit
+	}{
+		{"configured", Policy{BlockMaxSize: 2000000}, 2000000},
+		{"limit", Policy{BlockMaxSize: 64000000}, 0},
+		{"unset", Policy{}, 0},
+	} {
+		h := newTemplateHarness(t, templateParams(), 32000000, test.policy)
+		best := h.chain.BestSnapshot()
+		limit, err := h.chain.NextBlockSizeLimit(&best.Hash)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if test.want == 0 {
+			test.want = limit
+		}
+		if test.want > limit {
+			t.Fatalf("%s: want %d over the limit %d", test.name,
+				test.want, limit)
+		}
+		got, err := h.gen.MiningBlockSizeLimit()
+		if err != nil {
+			t.Fatalf("%s: %v", test.name, err)
+		}
+		if got != test.want {
+			t.Errorf("%s: miningblocksizelimit %d, want %d", test.name,
+				got, test.want)
+		}
+	}
+}

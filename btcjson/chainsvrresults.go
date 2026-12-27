@@ -774,20 +774,21 @@ type Vout struct {
 
 // GetMiningInfoResult models the data from the getmininginfo command.
 type GetMiningInfoResult struct {
-	Blocks           int64   `json:"blocks"`
-	BlocksTicks      int64   `json:"blocks_ticks"`
-	CurrentBlockSize uint64  `json:"currentblocksize"`
-	CurrentBlockTx   uint64  `json:"currentblocktx"`
-	Difficulty       float64 `json:"difficulty"`
-	TargetTime       int64   `json:"target_time"`
-	NextTargetTime   int64   `json:"next_target_time"`
-	Errors           string  `json:"errors"`
-	Generate         bool    `json:"generate"`
-	GenProcLimit     int32   `json:"genproclimit"`
-	HashesPerSec     int64   `json:"hashespersec"`
-	NetworkHashPS    float64 `json:"networkhashps"`
-	PooledTx         uint64  `json:"pooledtx"`
-	TestNet          bool    `json:"testnet"`
+	Blocks               int64   `json:"blocks"`
+	BlocksTicks          int64   `json:"blocks_ticks"`
+	CurrentBlockSize     uint64  `json:"currentblocksize"`
+	CurrentBlockTx       uint64  `json:"currentblocktx"`
+	Difficulty           float64 `json:"difficulty"`
+	MiningBlockSizeLimit uint64  `json:"miningblocksizelimit"`
+	TargetTime           int64   `json:"target_time"`
+	NextTargetTime       int64   `json:"next_target_time"`
+	Errors               string  `json:"errors"`
+	Generate             bool    `json:"generate"`
+	GenProcLimit         int32   `json:"genproclimit"`
+	HashesPerSec         int64   `json:"hashespersec"`
+	NetworkHashPS        float64 `json:"networkhashps"`
+	PooledTx             uint64  `json:"pooledtx"`
+	TestNet              bool    `json:"testnet"`
 }
 
 // GetWorkResult models the data from the getwork command.
