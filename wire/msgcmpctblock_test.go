@@ -357,6 +357,58 @@ func TestNewMsgCmpctBlockFromBlockHashes(t *testing.T) {
 	}
 }
 
+// TestCmpctBlockPrefillLimit checks that a cmpctblock prefills an unknown
+// coinbase and then unknown transactions only while they stay within
+// MaxPrefilledTxBytes, as BIP 152 asks, and sends the rest as short IDs,
+// keeping the transactions that still fit after one that doesn't.
+func TestCmpctBlockPrefillLimit(t *testing.T) {
+	newTx := func(lockTime uint32, scriptSize int) *MsgTx {
+		tx := NewMsgTx(1)
+		tx.LockTime = lockTime
+		tx.AddTxOut(&TxOut{PkScript: make([]byte, scriptSize)})
+		return tx
+	}
+	// A coinbase over the limit is still prefilled, then 4 KB, 4 KB, 4 KB
+	// (over the limit with the first two) and a small transaction.
+	block := MsgBlock{Header: blockOne.Header}
+	block.Transactions = []*MsgTx{newTx(0, 12000), newTx(1, 4000),
+		newTx(2, 4000), newTx(3, 4000), newTx(4, 100)}
+	msg, err := NewMsgCmpctBlockFromBlock(&block, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(msg.PrefilledTxs) != 1 || msg.PrefilledTxs[0].Tx != block.Transactions[0] {
+		t.Fatalf("got %d prefilled txs with a large coinbase, want only the coinbase",
+			len(msg.PrefilledTxs))
+	}
+
+	block.Transactions[0] = newTx(0, 100)
+	msg, err = NewMsgCmpctBlockFromBlock(&block, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []*MsgTx
+	size := 0
+	for _, ptx := range msg.PrefilledTxs {
+		got = append(got, ptx.Tx)
+		size += ptx.Tx.SerializeSize()
+	}
+	want := []*MsgTx{block.Transactions[0], block.Transactions[1],
+		block.Transactions[2], block.Transactions[4]}
+	if !reflect.DeepEqual(got, want) || size > MaxPrefilledTxBytes {
+		t.Fatalf("prefilled %d txs of %d bytes, want txs 0, 1, 2 and 4 "+
+			"within %d bytes", len(got), size, MaxPrefilledTxBytes)
+	}
+	if len(msg.ShortIDs) != 1 {
+		t.Fatalf("got %d short IDs, want 1", len(msg.ShortIDs))
+	}
+	// Indexes are differentially encoded, so the last skips tx 3.
+	if msg.PrefilledTxs[3].Index != 1 {
+		t.Fatalf("index of the last prefilled tx %d, want 1",
+			msg.PrefilledTxs[3].Index)
+	}
+}
+
 // BenchmarkCmpctBlockRelayPerBlock performs a benchmark on how long it takes
 // to build cmpctblocks for 8 peers, hashing the block's txs once.
 func BenchmarkCmpctBlockRelayPerBlock(b *testing.B) {

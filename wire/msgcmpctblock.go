@@ -177,10 +177,19 @@ func (msg *MsgCmpctBlock) TotalTransactions() int {
 	return len(msg.ShortIDs) + len(msg.PrefilledTxs)
 }
 
+// MaxPrefilledTxBytes is the size of the transactions a cmpctblock message
+// built here prefills, past an unknown coinbase, which is prefilled whatever
+// its size.  BIP 152 says senders SHOULD limit prefilledtxn to 10KB of
+// transactions.
+const MaxPrefilledTxBytes = 10000
+
 // NewMsgCmpctBlockFromBlock builds a cmpctblock message from a block
-// using a known inventory map. If a given transaction is not in the
-// known inventory map, we will append it as a PrefilledTx. Otherwise
-// we'll add the short ID of the transaction.
+// using a known inventory map. Transactions that are not in the known
+// inventory map are appended as a PrefilledTx: the coinbase, and the others
+// while their size and that of those before them stays within
+// MaxPrefilledTxBytes.  The
+// others get the short ID of the transaction, which the peer asks for with
+// getblocktxn if its mempool doesn't have them.
 func NewMsgCmpctBlockFromBlock(block *MsgBlock, knownInventory map[chainhash.Hash]bool) (*MsgCmpctBlock, error) {
 	txHashes, err := block.TxHashes()
 	if err != nil {
@@ -229,22 +238,33 @@ func NewMsgCmpctBlockFromBlockHashes(block *MsgBlock, txHashes []chainhash.Hash,
 	key1 := binary.LittleEndian.Uint64(headerHash[8:16])
 
 	lastIndex := 0
+	prefilledBytes := 0
 	for i, tx := range block.Transactions {
-		if knownInventory[txHashes[i]] { // The other peer knows the transaction so we can just send the short IDs.
-			sum64 := siphash.Hash(key0, key1, txHashes[i][:])
-			shortIDBytes := make([]byte, 8)
-			binary.LittleEndian.PutUint64(shortIDBytes, sum64)
-			var shortID [ShortIDSize]byte
-			copy(shortID[:], shortIDBytes[:ShortIDSize])
-			msg.ShortIDs = append(msg.ShortIDs, shortID)
-		} else { // The other peer doesn't know the transaction so we just send the full tx.
+		// A transaction the other peer doesn't know is sent in full
+		// while the prefilled transactions stay within
+		// MaxPrefilledTxBytes, and the coinbase, which no peer has in
+		// its mempool, whatever its size.
+		var prefill bool
+		if !knownInventory[txHashes[i]] {
+			prefill = i == 0 ||
+				prefilledBytes+tx.SerializeSize() <= MaxPrefilledTxBytes
+		}
+		if prefill {
 			ptx := &PrefilledTx{
 				Index: uint32(i - lastIndex),
 				Tx:    tx,
 			}
 			lastIndex = i + 1
+			prefilledBytes += tx.SerializeSize()
 			msg.PrefilledTxs = append(msg.PrefilledTxs, ptx)
+			continue
 		}
+		sum64 := siphash.Hash(key0, key1, txHashes[i][:])
+		shortIDBytes := make([]byte, 8)
+		binary.LittleEndian.PutUint64(shortIDBytes, sum64)
+		var shortID [ShortIDSize]byte
+		copy(shortID[:], shortIDBytes[:ShortIDSize])
+		msg.ShortIDs = append(msg.ShortIDs, shortID)
 	}
 	return msg, nil
 }

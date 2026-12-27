@@ -62,6 +62,7 @@ This release implements 1-minute blocks for the May 2027 upgrade (CHIP-2025-03 v
 - The DNS seeds follow Bitcoin Cash Node's, without those that no longer answer and without Bitcoin Unlimited's, which no longer serves BCH nodes: mainnet adds seed.flowee.cash, bchseed.c3-soft.com and bch.bitjson.com, testnet4 adds testnet4.bitjson.com, and testnet3 keeps testnet-seed.bchd.cash, which now serves only BCH nodes, where it served eCash's testnet nodes, with seed.tbch.loping.net in case it answers again.
 - A node that is pruned, or was pruned or fast synced before, no longer keeps the committed filter index or advertises committed filters (`SFNodeCF`). The chain runs no index then, so the filters stopped at the block where the index last ran, while peers were told they could ask for them.
 - A `getblocktxn` request with an index past the block's transactions adds 100 to the peer's ban score, as Bitcoin Cash Node's `out-of-bound-tx-index` does, rather than being ignored.
+- A compact block that bchd sends prefills the transactions the peer isn't known to have only up to 10 KB past the coinbase, as BIP 152 asks, and sends the rest as short IDs, which a peer that lacks them asks for with `getblocktxn`. A large block of transactions the peer hadn't seen was sent almost whole.
 
 ### RPC & gRPC
 

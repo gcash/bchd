@@ -596,10 +596,18 @@ func TestPayloadLimits(t *testing.T) {
 	getBlockTxns := NewMsgGetBlockTxns(block.BlockHash(), make([]uint32, n))
 	blockTxns := NewMsgBlockTxns(block.BlockHash(), block.Transactions)
 
-	// The largest block with every transaction prefilled.
+	// The largest block with every transaction prefilled, which another
+	// node may send, though this one prefills only up to
+	// MaxPrefilledTxBytes.
 	cmpctBlock, err := NewMsgCmpctBlockFromBlock(block, nil)
 	if err != nil {
 		t.Fatal(err)
+	}
+	cmpctBlock.ShortIDs = nil
+	cmpctBlock.PrefilledTxs = cmpctBlock.PrefilledTxs[:0]
+	for _, tx := range block.Transactions {
+		cmpctBlock.PrefilledTxs = append(cmpctBlock.PrefilledTxs,
+			&PrefilledTx{Tx: tx})
 	}
 
 	// As many filter headers as a cfcheckpt can have.
