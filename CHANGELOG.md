@@ -61,6 +61,7 @@ This release implements 1-minute blocks for the May 2027 upgrade (CHIP-2025-03 v
 - Serve Simplified Header Verification (CHIP-2026-02) header proofs over P2P, so BIP37 and Neutrino wallets can check headers against a small accumulator instead of storing them: the `NODE_SHV` service bit (bit 9, `SFNodeSHV`, which replaces the unused `SFNodeXThinner`, kept as a deprecated alias) and the `getshv` and `shv` messages. See [docs/shv.md](docs/shv.md).
 - The DNS seeds follow Bitcoin Cash Node's, without those that no longer answer and without Bitcoin Unlimited's, which no longer serves BCH nodes: mainnet adds seed.flowee.cash, bchseed.c3-soft.com and bch.bitjson.com, testnet4 adds testnet4.bitjson.com, and testnet3 keeps testnet-seed.bchd.cash, which now serves only BCH nodes, where it served eCash's testnet nodes, with seed.tbch.loping.net in case it answers again.
 - A node that is pruned, or was pruned or fast synced before, no longer keeps the committed filter index or advertises committed filters (`SFNodeCF`). The chain runs no index then, so the filters stopped at the block where the index last ran, while peers were told they could ask for them.
+- A `getblocktxn` request with an index past the block's transactions adds 100 to the peer's ban score, as Bitcoin Cash Node's `out-of-bound-tx-index` does, rather than being ignored.
 
 ### RPC & gRPC
 

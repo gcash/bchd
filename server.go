@@ -1459,7 +1459,11 @@ func (sp *serverPeer) OnGetBlockTxns(_ *peer.Peer, msg *wire.MsgGetBlockTxns) {
 	if block := sp.server.recentBlockByHash(&hash); block != nil {
 		requestedTxs, err := msg.RequestedTransactions(block)
 		if err != nil {
-			peerLog.Tracef("Unable to extract requested transactions: %v", err)
+			// An index past the block's transactions, which BCHN
+			// scores as misbehaving with 100.
+			peerLog.Debugf("Peer %v sent getblocktxns with out-of-bounds "+
+				"tx indices: %v", sp, err)
+			sp.addBanScore(100, 0, "out-of-bound-tx-index")
 			return
 		}
 		sp.QueueMessage(wire.NewMsgBlockTxns(hash, requestedTxs), doneChan)

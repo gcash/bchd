@@ -291,6 +291,29 @@ func TestGetBlockTxnsNoIndexes(t *testing.T) {
 	}
 }
 
+// TestGetBlockTxnsOutOfBounds ensures an index past the transactions of the
+// most recent block adds 100 to the peer's ban score, as BCHN's
+// "out-of-bound-tx-index" does, and gets no reply.
+func TestGetBlockTxnsOutOfBounds(t *testing.T) {
+	h := newBlockTxnsHarness(t, false)
+	h.remote.QueueMessage(wire.NewMsgGetBlockTxns(*h.tipHash, []uint32{1}),
+		nil)
+	deadline := time.Now().Add(5 * time.Second)
+	for h.sp.banScore.Int() < 100 {
+		if time.Now().After(deadline) {
+			t.Fatalf("ban score is %d, want 100", h.sp.banScore.Int())
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	select {
+	case msg := <-h.replies:
+		t.Fatalf("got blocktxns for %v, want no reply", msg.BlockHash)
+	case <-h.blocks:
+		t.Fatal("got a block, want no reply")
+	default:
+	}
+}
+
 // TestGetBlockTxnsRecentBlockNotStored ensures the most recent block, which is
 // relayed early as a compact block before it is stored, answers getblocktxns.
 func TestGetBlockTxnsRecentBlockNotStored(t *testing.T) {
