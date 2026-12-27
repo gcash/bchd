@@ -3139,12 +3139,14 @@ func (state *gbtWorkState) blockTemplateResult(useCoinbaseValue bool, submitOld 
 		}
 	}
 	if header.Timestamp.After(maxTime) {
+		// No time is valid for the block at this clock, which is likely
+		// skewed.  The code and message are BCHN's.
+		rpcsLog.Debugf("The template time %v is after the maximum time "+
+			"for a block %v", header.Timestamp, maxTime)
 		return nil, &btcjson.RPCError{
-			Code: btcjson.ErrRPCOutOfRange,
-			Message: fmt.Sprintf("The template time is after the "+
-				"maximum allowed time for a block - template "+
-				"time %v, maximum time %v", header.Timestamp,
-				maxTime),
+			Code: btcjson.ErrRPCMisc,
+			Message: "time-too-new, no block timestamp is valid " +
+				"against this node's system clock",
 		}
 	}
 

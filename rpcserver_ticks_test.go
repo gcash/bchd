@@ -8,6 +8,7 @@ import (
 	"bytes"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"slices"
 	"testing"
 	"time"
@@ -564,5 +565,19 @@ func TestGetBlockTemplateMutableTime(t *testing.T) {
 	if tmpl.CurTime != tmpl.MinTime || tmpl.MinTime != tmpl.MaxTime {
 		t.Fatalf("curtime %d, mintime %d, maxtime %d; want all %d",
 			tmpl.CurTime, tmpl.MinTime, tmpl.MaxTime, minTime.Unix())
+	}
+
+	// No valid time: the template's time is after the latest allowed,
+	// which fails with BCHN's error.
+	state.maxBlockTime = func(*chainhash.Hash) (time.Time, error) {
+		return minTime.Add(-time.Second), nil
+	}
+	_, err = state.blockTemplateResult(true, nil)
+	var rpcErr *btcjson.RPCError
+	if !errors.As(err, &rpcErr) || rpcErr.Code != btcjson.ErrRPCMisc ||
+		rpcErr.Message != "time-too-new, no block timestamp is valid "+
+			"against this node's system clock" {
+
+		t.Fatalf("no valid time: got %v, want BCHN's time-too-new", err)
 	}
 }
